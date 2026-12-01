@@ -1,0 +1,687 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Reusable Hardened Primitives ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidSlug(slug) {
+      return slug is string && slug.size() >= 2 && slug.size() <= 80 && slug.matches('^[a-z0-9\\-]+$');
+    }
+
+    function isValidCurrency(val) {
+      return val is string && val in ['INR', 'USD', 'AED', 'GBP', 'EUR'];
+    }
+
+    function isBootstrappedSuperAdmin() {
+      return isVerifiedUser()
+        && request.auth.token.email == 'krishna0202thakur@gmail.com';
+    }
+
+    function isSuperAdmin() {
+      return isBootstrappedSuperAdmin() || (
+        isVerifiedUser()
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'super_admin'
+      );
+    }
+
+    function isTenantActive(tenantId) {
+      return exists(/databases/$(database)/documents/tenants/$(tenantId))
+        && get(/databases/$(database)/documents/tenants/$(tenantId)).data.status == 'active';
+    }
+
+    function isTenantOwner(tenantId) {
+      return isVerifiedUser()
+        && exists(/databases/$(database)/documents/tenants/$(tenantId))
+        && get(/databases/$(database)/documents/tenants/$(tenantId)).data.ownerUid == request.auth.uid;
+    }
+
+    function isTenantMember(tenantId) {
+      return isVerifiedUser()
+        && exists(/databases/$(database)/documents/tenants/$(tenantId))
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.tenantId == tenantId;
+    }
+
+    function isTenantStaff(tenantId) {
+      return isTenantOwner(tenantId) || (
+        isTenantMember(tenantId)
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role in ['owner', 'trainer']
+      );
+    }
+
+    function hasLinkedMemberId(memberId) {
+      return isVerifiedUser()
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && ('memberId' in get(/databases/$(database)/documents/users/$(request.auth.uid)).data)
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.memberId == memberId;
+    }
+
+    // --- Validation Blueprints (Anti-Update-Gap) ---
+    function isValidUserProfile(data, uid) {
+      return data.keys().hasAll(['uid', 'name', 'email', 'role', 'tenantId', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'name', 'email', 'role', 'tenantId', 'memberId', 'createdAt'])
+        && data.uid is string && data.uid == uid && isValidId(data.uid)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 254
+        && data.role is string && data.role in ['super_admin', 'owner', 'trainer', 'member']
+        && (data.tenantId == null || (data.tenantId is string && isValidId(data.tenantId)))
+        && (!('memberId' in data) || data.memberId == null || (data.memberId is string && isValidId(data.memberId)))
+        && data.createdAt is timestamp;
+    }
+
+    function isValidTenant(data) {
+      return data.keys().hasAll([
+          'name', 'slug', 'city', 'currency', 'saasPlan', 'status', 'ownerUid', 'primaryColor', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'name', 'slug', 'city', 'currency', 'saasPlan', 'status', 'ownerUid', 'primaryColor',
+          'address', 'phone', 'taxLabel', 'taxNumber', 'taxRate', 'whatsappTemplate', 'createdAt'
+        ])
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 120
+        && isValidSlug(data.slug)
+        && data.city is string && data.city.size() >= 2 && data.city.size() <= 80
+        && isValidCurrency(data.currency)
+        && data.saasPlan is string && data.saasPlan in ['starter', 'pro']
+        && data.status is string && data.status in ['active', 'suspended']
+        && data.ownerUid is string && isValidId(data.ownerUid)
+        && data.primaryColor is string && data.primaryColor.size() == 7 && data.primaryColor.matches('^#[0-9a-fA-F]{6}$')
+        && (!('address' in data) || data.address == null || (data.address is string && data.address.size() <= 240))
+        && (!('phone' in data) || data.phone == null || (data.phone is string && data.phone.size() <= 30))
+        && (!('taxLabel' in data) || data.taxLabel == null || (data.taxLabel is string && data.taxLabel.size() <= 20))
+        && (!('taxNumber' in data) || data.taxNumber == null || (data.taxNumber is string && data.taxNumber.size() <= 40))
+        && (!('taxRate' in data) || data.taxRate == null || (data.taxRate is number && data.taxRate >= 0 && data.taxRate <= 100))
+        && (!('whatsappTemplate' in data) || data.whatsappTemplate == null || (data.whatsappTemplate is string && data.whatsappTemplate.size() <= 600))
+        && data.createdAt is timestamp;
+    }
+
+    function isValidTenantSlug(data, slug) {
+      return data.keys().hasAll(['tenantId', 'slug', 'name', 'ownerUid', 'createdAt'])
+        && data.keys().hasOnly(['tenantId', 'slug', 'name', 'ownerUid', 'createdAt'])
+        && isValidId(data.tenantId)
+        && isValidSlug(data.slug) && data.slug == slug
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 120
+        && data.ownerUid is string && isValidId(data.ownerUid)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidPlan(data, tenantId) {
+      return data.keys().hasAll(['tenantId', 'name', 'durationDays', 'price', 'currency', 'description', 'isActive', 'createdAt'])
+        && data.keys().hasOnly(['tenantId', 'name', 'durationDays', 'price', 'currency', 'description', 'isActive', 'createdAt'])
+        && data.tenantId is string && data.tenantId == tenantId && isValidId(data.tenantId)
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 100
+        && data.durationDays is int && data.durationDays >= 1 && data.durationDays <= 3650
+        && data.price is number && data.price >= 0 && data.price <= 10000000
+        && isValidCurrency(data.currency)
+        && data.description is string && data.description.size() <= 300
+        && data.isActive is bool
+        && data.createdAt is timestamp;
+    }
+
+    function isValidMember(data, tenantId) {
+      return data.keys().hasAll(['tenantId', 'name', 'email', 'status', 'expiryDate', 'createdAt'])
+        && data.keys().hasOnly([
+          'tenantId', 'uid', 'name', 'email', 'phone', 'planId', 'planName',
+          'status', 'startDate', 'expiryDate', 'qrCodeToken', 'lastReminderSentAt', 'createdAt'
+        ])
+        && data.tenantId is string && data.tenantId == tenantId && isValidId(data.tenantId)
+        && (!('uid' in data) || data.uid == null || (data.uid is string && isValidId(data.uid)))
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && data.email is string && data.email.size() <= 254
+        && (!('phone' in data) || data.phone == null || (data.phone is string && data.phone.size() <= 30))
+        && (!('planId' in data) || data.planId == null || (data.planId is string && data.planId.size() <= 128))
+        && (!('planName' in data) || data.planName == null || (data.planName is string && data.planName.size() <= 100))
+        && data.status is string && data.status in ['active', 'expiring', 'expired', 'paused', 'pending']
+        && (!('startDate' in data) || data.startDate == null || (data.startDate is string && data.startDate.size() >= 4 && data.startDate.size() <= 40))
+        && data.expiryDate is string && data.expiryDate.size() >= 4 && data.expiryDate.size() <= 40
+        && (!('qrCodeToken' in data) || data.qrCodeToken == null || (data.qrCodeToken is string && data.qrCodeToken.size() >= 4 && data.qrCodeToken.size() <= 80))
+        && (!('lastReminderSentAt' in data) || data.lastReminderSentAt == null || (data.lastReminderSentAt is string && data.lastReminderSentAt.size() <= 40))
+        && data.createdAt is timestamp;
+    }
+
+    function isValidMemberLookup(data, tenantId) {
+      return data.keys().hasAll(['tenantId', 'memberId', 'createdAt'])
+        && data.keys().hasOnly(['tenantId', 'memberId', 'createdAt'])
+        && data.tenantId is string && data.tenantId == tenantId && isValidId(data.tenantId)
+        && isValidId(data.memberId)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidPayment(data, tenantId) {
+      return data.keys().hasAll(['tenantId', 'memberId', 'memberName', 'amount', 'currency', 'method', 'status', 'createdAt'])
+        && data.keys().hasOnly([
+          'tenantId', 'memberId', 'memberName', 'planId', 'planName',
+          'amount', 'currency', 'method', 'status', 'paidAt', 'invoiceNo', 'createdAt'
+        ])
+        && data.tenantId is string && data.tenantId == tenantId && isValidId(data.tenantId)
+        && isValidId(data.memberId)
+        && data.memberName is string && data.memberName.size() >= 1 && data.memberName.size() <= 120
+        && (!('planId' in data) || data.planId == null || (data.planId is string && data.planId.size() <= 128))
+        && (!('planName' in data) || data.planName == null || (data.planName is string && data.planName.size() <= 100))
+        && data.amount is number && data.amount >= 0 && data.amount <= 10000000
+        && isValidCurrency(data.currency)
+        && data.method is string && data.method in ['upi', 'card', 'cash', 'bank_transfer', 'UPI', 'Card', 'Cash']
+        && data.status is string && data.status in ['paid', 'pending', 'failed']
+        && (!('paidAt' in data) || data.paidAt == null || (data.paidAt is string && data.paidAt.size() >= 4 && data.paidAt.size() <= 40))
+        && (!('invoiceNo' in data) || data.invoiceNo == null || (data.invoiceNo is string && data.invoiceNo.size() >= 2 && data.invoiceNo.size() <= 60))
+        && data.createdAt is timestamp;
+    }
+
+    function isValidAttendance(data, tenantId) {
+      return data.keys().hasAll(['tenantId', 'memberId', 'memberName', 'method', 'checkedInAt', 'createdAt'])
+        && data.keys().hasOnly(['tenantId', 'memberId', 'memberName', 'method', 'checkInTime', 'checkedInAt', 'createdAt'])
+        && data.tenantId is string && data.tenantId == tenantId && isValidId(data.tenantId)
+        && isValidId(data.memberId)
+        && data.memberName is string && data.memberName.size() >= 1 && data.memberName.size() <= 120
+        && data.method is string && data.method in ['qr', 'staff', 'QR', 'Manual']
+        && (!('checkInTime' in data) || data.checkInTime == null || (data.checkInTime is string && data.checkInTime.size() >= 4 && data.checkInTime.size() <= 40))
+        && data.checkedInAt is timestamp
+        && data.createdAt is timestamp;
+    }
+
+    function isValidLead(data, tenantId) {
+      return data.keys().hasAll(['tenantId', 'name', 'status', 'createdAt'])
+        && data.keys().hasOnly([
+          'tenantId', 'name', 'phone', 'email', 'source', 'status',
+          'interestPlanId', 'interestPlanName', 'followUpDate', 'notes', 'convertedMemberId', 'createdAt'
+        ])
+        && data.tenantId is string && data.tenantId == tenantId && isValidId(data.tenantId)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && (!('phone' in data) || data.phone == null || (data.phone is string && data.phone.size() <= 30))
+        && (!('email' in data) || data.email == null || (data.email is string && data.email.size() <= 254))
+        && (!('source' in data) || data.source == null || (data.source is string && data.source.size() <= 60))
+        && data.status is string && data.status in [
+          'New Inquiry', 'Trial Scheduled', 'Follow-Up', 'Converted',
+          'new', 'contacted', 'trial', 'converted', 'lost'
+        ]
+        && (!('interestPlanId' in data) || data.interestPlanId == null || (data.interestPlanId is string && data.interestPlanId.size() <= 128))
+        && (!('interestPlanName' in data) || data.interestPlanName == null || (data.interestPlanName is string && data.interestPlanName.size() <= 100))
+        && (!('followUpDate' in data) || data.followUpDate == null || (data.followUpDate is string && data.followUpDate.size() <= 40))
+        && (!('notes' in data) || data.notes == null || (data.notes is string && data.notes.size() <= 500))
+        && (!('convertedMemberId' in data) || data.convertedMemberId == null || (data.convertedMemberId is string && data.convertedMemberId.size() <= 128))
+        && data.createdAt is timestamp;
+    }
+
+    function isValidWorkoutMacros(macros) {
+      return macros is map
+        && macros.keys().hasAll(['proteinG', 'carbsG', 'fatsG'])
+        && macros.keys().hasOnly(['proteinG', 'carbsG', 'fatsG'])
+        && macros.proteinG is number && macros.proteinG >= 0 && macros.proteinG <= 1500
+        && macros.carbsG is number && macros.carbsG >= 0 && macros.carbsG <= 2000
+        && macros.fatsG is number && macros.fatsG >= 0 && macros.fatsG <= 1000;
+    }
+
+    function isValidWorkout(data, tenantId) {
+      return data.keys().hasAll([
+          'tenantId', 'memberId', 'memberName', 'assignedByUid', 'planTitle',
+          'dailyCalories', 'macros', 'workoutDays', 'dietMeals', 'coachTips', 'isActive', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'tenantId', 'memberId', 'memberUid', 'memberName', 'assignedByUid', 'planTitle',
+          'dailyCalories', 'macros', 'workoutDays', 'dietMeals', 'coachTips',
+          'goal', 'experienceLevel', 'daysPerWeek', 'dietPreference', 'isActive', 'createdAt'
+        ])
+        && data.tenantId is string && data.tenantId == tenantId && isValidId(data.tenantId)
+        && isValidId(data.memberId)
+        && (!('memberUid' in data) || data.memberUid == null || (data.memberUid is string && isValidId(data.memberUid)))
+        && data.memberName is string && data.memberName.size() >= 1 && data.memberName.size() <= 120
+        && isValidId(data.assignedByUid)
+        && data.planTitle is string && data.planTitle.size() >= 2 && data.planTitle.size() <= 160
+        && data.dailyCalories is number && data.dailyCalories >= 500 && data.dailyCalories <= 10000
+        && isValidWorkoutMacros(data.macros)
+        && data.workoutDays is list && data.workoutDays.size() <= 14
+        && data.dietMeals is list && data.dietMeals.size() <= 12
+        && data.coachTips is list && data.coachTips.size() <= 15
+        && (!('goal' in data) || data.goal == null || (data.goal is string && data.goal.size() <= 80))
+        && (!('experienceLevel' in data) || data.experienceLevel == null || (data.experienceLevel is string && data.experienceLevel.size() <= 40))
+        && (!('daysPerWeek' in data) || data.daysPerWeek == null || (data.daysPerWeek is number && data.daysPerWeek >= 1 && data.daysPerWeek <= 7))
+        && (!('dietPreference' in data) || data.dietPreference == null || (data.dietPreference is string && data.dietPreference.size() <= 80))
+        && data.isActive is bool
+        && data.createdAt is timestamp;
+    }
+
+    // --- /users/{uid} (PII Strictly Isolated to Self or Super Admin) ---
+    match /users/{uid} {
+      allow get: if isSignedIn() && isValidId(uid) && (
+        request.auth.uid == uid || isSuperAdmin()
+      );
+      allow list: if isSuperAdmin();
+
+      allow create: if isVerifiedUser()
+        && isValidId(uid)
+        && request.auth.uid == uid
+        && isValidUserProfile(incoming(), uid)
+        && incoming().email == request.auth.token.email
+        && incoming().createdAt == request.time
+        && (
+          (isBootstrappedSuperAdmin() && incoming().role == 'super_admin') ||
+          (
+            incoming().role == 'owner'
+            && incoming().tenantId != null
+            && existsAfter(/databases/$(database)/documents/tenants/$(incoming().tenantId))
+            && getAfter(/databases/$(database)/documents/tenants/$(incoming().tenantId)).data.ownerUid == request.auth.uid
+          ) ||
+          (
+            incoming().role == 'trainer'
+            && incoming().tenantId != null
+            && isTenantActive(incoming().tenantId)
+          ) ||
+          (
+            incoming().role == 'member'
+            && incoming().tenantId != null
+            && isTenantActive(incoming().tenantId)
+            && (
+              !('memberId' in incoming())
+              || incoming().memberId == null
+              || (
+                existsAfter(/databases/$(database)/documents/tenants/$(incoming().tenantId)/members/$(incoming().memberId))
+                && getAfter(/databases/$(database)/documents/tenants/$(incoming().tenantId)/members/$(incoming().memberId)).data.uid == request.auth.uid
+              )
+            )
+          )
+        );
+
+      allow update: if isVerifiedUser()
+        && isValidId(uid)
+        && isValidUserProfile(incoming(), uid)
+        && incoming().uid == existing().uid
+        && incoming().email == existing().email
+        && incoming().createdAt == existing().createdAt
+        && (
+          isSuperAdmin() ||
+          (
+            request.auth.uid == uid
+            && incoming().role == existing().role
+            && incoming().tenantId == existing().tenantId
+            && incoming().diff(existing()).affectedKeys().hasOnly(['name'])
+          )
+        );
+
+      allow delete: if isSuperAdmin() && isValidId(uid);
+    }
+
+    // --- /tenants/{tenantId} ---
+    match /tenants/{tenantId} {
+      allow get: if isSignedIn() && isValidId(tenantId) && (
+        isSuperAdmin()
+        || existing().ownerUid == request.auth.uid
+        || isTenantMember(tenantId)
+        || (isVerifiedUser() && existing().status == 'active')
+      );
+
+      allow list: if isSignedIn() && (
+        isSuperAdmin()
+        || existing().ownerUid == request.auth.uid
+      );
+
+      allow create: if isVerifiedUser()
+        && isValidId(tenantId)
+        && isValidTenant(incoming())
+        && incoming().ownerUid == request.auth.uid
+        && incoming().saasPlan == 'starter'
+        && incoming().status == 'active'
+        && incoming().createdAt == request.time
+        && existsAfter(/databases/$(database)/documents/users/$(request.auth.uid));
+
+      allow update: if isVerifiedUser()
+        && isValidId(tenantId)
+        && isValidTenant(incoming())
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && (
+          (
+            isSuperAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'saasPlan', 'name', 'city', 'currency', 'primaryColor'])
+          ) ||
+          (
+            existing().ownerUid == request.auth.uid
+            && existing().status == 'active'
+            && incoming().status == existing().status
+            && incoming().saasPlan == existing().saasPlan
+            && incoming().slug == existing().slug
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'city', 'currency', 'primaryColor',
+              'address', 'phone', 'taxLabel', 'taxNumber', 'taxRate', 'whatsappTemplate'
+            ])
+          )
+        );
+
+      allow delete: if isSuperAdmin() && isValidId(tenantId);
+
+      // --- /tenants/{tenantId}/plans/{planId} ---
+      match /plans/{planId} {
+        allow get: if isSignedIn() && isValidId(tenantId) && isValidId(planId) && (
+          isSuperAdmin() || isTenantMember(tenantId) || isTenantOwner(tenantId)
+        );
+        allow list: if isSignedIn() && existing().tenantId == tenantId && (
+          isSuperAdmin() || isTenantMember(tenantId) || isTenantOwner(tenantId)
+        );
+
+        allow create: if isVerifiedUser()
+          && isValidId(tenantId)
+          && isValidId(planId)
+          && isValidPlan(incoming(), tenantId)
+          && incoming().createdAt == request.time
+          && (
+            isSuperAdmin()
+            || (isTenantOwner(tenantId) && isTenantActive(tenantId))
+            || (
+              existsAfter(/databases/$(database)/documents/tenants/$(tenantId))
+              && getAfter(/databases/$(database)/documents/tenants/$(tenantId)).data.ownerUid == request.auth.uid
+              && getAfter(/databases/$(database)/documents/tenants/$(tenantId)).data.status == 'active'
+            )
+          );
+
+        allow update: if isVerifiedUser()
+          && isValidId(tenantId)
+          && isValidId(planId)
+          && isValidPlan(incoming(), tenantId)
+          && incoming().tenantId == existing().tenantId
+          && incoming().createdAt == existing().createdAt
+          && (isSuperAdmin() || (isTenantOwner(tenantId) && isTenantActive(tenantId)))
+          && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'durationDays', 'price', 'currency', 'description', 'isActive']);
+
+        allow delete: if isVerifiedUser() && isValidId(tenantId) && isValidId(planId) && (
+          isSuperAdmin() || (isTenantOwner(tenantId) && isTenantActive(tenantId))
+        );
+      }
+
+      // --- /tenants/{tenantId}/members/{memberId} ---
+      match /members/{memberId} {
+        allow get: if isSignedIn() && isValidId(tenantId) && isValidId(memberId) && (
+          isSuperAdmin()
+          || isTenantStaff(tenantId)
+          || (isTenantMember(tenantId) && (existing().uid == request.auth.uid || hasLinkedMemberId(memberId)))
+          || (isVerifiedUser() && existing().tenantId == tenantId && existing().email == request.auth.token.email)
+        );
+        allow list: if isSignedIn() && existing().tenantId == tenantId && (
+          isSuperAdmin()
+          || existing().uid == request.auth.uid
+          || isTenantStaff(tenantId)
+          || (isVerifiedUser() && existing().email == request.auth.token.email)
+        );
+
+        allow create: if isVerifiedUser()
+          && isValidId(tenantId)
+          && isValidId(memberId)
+          && isValidMember(incoming(), tenantId)
+          && incoming().createdAt == request.time
+          && (
+            isSuperAdmin()
+            || (isTenantOwner(tenantId) && isTenantActive(tenantId))
+            || (
+              memberId == request.auth.uid
+              && incoming().uid == request.auth.uid
+              && isTenantActive(tenantId)
+            )
+          );
+
+        allow update: if isVerifiedUser()
+          && isValidId(tenantId)
+          && isValidId(memberId)
+          && isValidMember(incoming(), tenantId)
+          && incoming().tenantId == existing().tenantId
+          && incoming().createdAt == existing().createdAt
+          && (
+            isSuperAdmin()
+            || (
+              isTenantOwner(tenantId)
+              && isTenantActive(tenantId)
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'name', 'email', 'phone', 'planId', 'planName', 'status',
+                'startDate', 'expiryDate', 'qrCodeToken', 'lastReminderSentAt'
+              ])
+            ) ||
+            (
+              existing().uid == request.auth.uid
+              && isTenantActive(tenantId)
+              && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'phone'])
+            ) ||
+            (
+              isTenantActive(tenantId)
+              && (!('uid' in existing()) || existing().uid == null)
+              && incoming().uid == request.auth.uid
+              && incoming().diff(existing()).affectedKeys().hasOnly(['uid'])
+              && existsAfter(/databases/$(database)/documents/users/$(request.auth.uid))
+              && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.tenantId == tenantId
+              && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.memberId == memberId
+            )
+          );
+
+        allow delete: if isVerifiedUser() && isValidId(tenantId) && isValidId(memberId) && (
+          isSuperAdmin() || (isTenantOwner(tenantId) && isTenantActive(tenantId))
+        );
+      }
+
+      // --- /tenants/{tenantId}/memberLookups/{lookupKey} (Exact-key phone auto-link lookup, zero PII) ---
+      match /memberLookups/{lookupKey} {
+        allow get: if isVerifiedUser() && isValidId(tenantId) && isValidId(lookupKey) && (
+          isSuperAdmin() || isTenantActive(tenantId)
+        );
+        allow list: if false;
+
+        allow create, update: if isVerifiedUser()
+          && isValidId(tenantId)
+          && isValidId(lookupKey)
+          && isValidMemberLookup(incoming(), tenantId)
+          && incoming().createdAt == request.time
+          && (isSuperAdmin() || (isTenantOwner(tenantId) && isTenantActive(tenantId)));
+
+        allow delete: if isVerifiedUser() && isValidId(tenantId) && isValidId(lookupKey) && (
+          isSuperAdmin() || (isTenantOwner(tenantId) && isTenantActive(tenantId))
+        );
+      }
+
+      // --- /tenants/{tenantId}/payments/{paymentId} ---
+      match /payments/{paymentId} {
+        allow get: if isSignedIn() && isValidId(tenantId) && isValidId(paymentId) && (
+          isSuperAdmin()
+          || isTenantOwner(tenantId)
+          || (isTenantMember(tenantId) && (existing().memberId == request.auth.uid || hasLinkedMemberId(existing().memberId)))
+        );
+        allow list: if isSignedIn() && existing().tenantId == tenantId && (
+          isSuperAdmin()
+          || existing().memberId == request.auth.uid
+          || hasLinkedMemberId(existing().memberId)
+          || isTenantOwner(tenantId)
+        );
+
+        allow create: if isVerifiedUser()
+          && isValidId(tenantId)
+          && isValidId(paymentId)
+          && isValidPayment(incoming(), tenantId)
+          && incoming().createdAt == request.time
+          && (isSuperAdmin() || (isTenantOwner(tenantId) && isTenantActive(tenantId)));
+
+        allow update: if isVerifiedUser()
+          && isValidId(tenantId)
+          && isValidId(paymentId)
+          && isValidPayment(incoming(), tenantId)
+          && incoming().tenantId == existing().tenantId
+          && incoming().memberId == existing().memberId
+          && incoming().createdAt == existing().createdAt
+          && (
+            isSuperAdmin()
+            || (
+              isTenantOwner(tenantId)
+              && isTenantActive(tenantId)
+              && existing().status != 'paid'
+              && incoming().diff(existing()).affectedKeys().hasOnly(['status'])
+            )
+          );
+
+        allow delete: if isSuperAdmin() && isValidId(tenantId) && isValidId(paymentId);
+      }
+
+      // --- /tenants/{tenantId}/attendance/{attendanceId} ---
+      match /attendance/{attendanceId} {
+        allow get: if isSignedIn() && isValidId(tenantId) && isValidId(attendanceId) && (
+          isSuperAdmin()
+          || isTenantStaff(tenantId)
+          || (isTenantMember(tenantId) && (existing().memberId == request.auth.uid || hasLinkedMemberId(existing().memberId)))
+        );
+        allow list: if isSignedIn() && existing().tenantId == tenantId && (
+          isSuperAdmin()
+          || existing().memberId == request.auth.uid
+          || hasLinkedMemberId(existing().memberId)
+          || isTenantStaff(tenantId)
+        );
+
+        allow create: if isVerifiedUser()
+          && isValidId(tenantId)
+          && isValidId(attendanceId)
+          && isValidAttendance(incoming(), tenantId)
+          && incoming().createdAt == request.time
+          && (
+            isSuperAdmin()
+            || (
+              isTenantActive(tenantId)
+              && (
+                isTenantStaff(tenantId)
+                || (
+                  isTenantMember(tenantId)
+                  && (incoming().memberId == request.auth.uid || hasLinkedMemberId(incoming().memberId))
+                  && incoming().method in ['qr', 'QR']
+                )
+              )
+            )
+          );
+
+        allow update: if isSuperAdmin()
+          && isValidId(tenantId)
+          && isValidId(attendanceId)
+          && isValidAttendance(incoming(), tenantId)
+          && incoming().tenantId == existing().tenantId
+          && incoming().createdAt == existing().createdAt
+          && incoming().diff(existing()).affectedKeys().hasOnly(['method']);
+
+        allow delete: if isSuperAdmin() && isValidId(tenantId) && isValidId(attendanceId);
+      }
+
+      // --- /tenants/{tenantId}/leads/{leadId} ---
+      match /leads/{leadId} {
+        allow get: if isSignedIn() && isValidId(tenantId) && isValidId(leadId) && (
+          isSuperAdmin() || isTenantOwner(tenantId)
+        );
+        allow list: if isSignedIn() && existing().tenantId == tenantId && (
+          isSuperAdmin() || isTenantOwner(tenantId)
+        );
+
+        allow create: if isVerifiedUser()
+          && isValidId(tenantId)
+          && isValidId(leadId)
+          && isValidLead(incoming(), tenantId)
+          && incoming().createdAt == request.time
+          && (isSuperAdmin() || (isTenantOwner(tenantId) && isTenantActive(tenantId)));
+
+        allow update: if isVerifiedUser()
+          && isValidId(tenantId)
+          && isValidId(leadId)
+          && isValidLead(incoming(), tenantId)
+          && incoming().tenantId == existing().tenantId
+          && incoming().createdAt == existing().createdAt
+          && (isSuperAdmin() || (isTenantOwner(tenantId) && isTenantActive(tenantId)))
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'phone', 'email', 'source', 'status',
+            'interestPlanId', 'interestPlanName', 'followUpDate', 'notes', 'convertedMemberId'
+          ]);
+
+        allow delete: if isVerifiedUser() && isValidId(tenantId) && isValidId(leadId) && (
+          isSuperAdmin() || (isTenantOwner(tenantId) && isTenantActive(tenantId))
+        );
+      }
+
+      // --- /tenants/{tenantId}/workouts/{workoutId} ---
+      match /workouts/{workoutId} {
+        allow get: if isSignedIn() && isValidId(tenantId) && isValidId(workoutId) && (
+          isSuperAdmin()
+          || isTenantStaff(tenantId)
+          || (
+            isTenantMember(tenantId)
+            && (
+              existing().memberId == request.auth.uid
+              || existing().memberUid == request.auth.uid
+              || hasLinkedMemberId(existing().memberId)
+            )
+          )
+        );
+        allow list: if isSignedIn() && existing().tenantId == tenantId && (
+          isSuperAdmin()
+          || isTenantStaff(tenantId)
+          || existing().memberId == request.auth.uid
+          || existing().memberUid == request.auth.uid
+          || hasLinkedMemberId(existing().memberId)
+        );
+
+        allow create: if isVerifiedUser()
+          && isValidId(tenantId)
+          && isValidId(workoutId)
+          && isValidWorkout(incoming(), tenantId)
+          && incoming().assignedByUid == request.auth.uid
+          && incoming().createdAt == request.time
+          && (isSuperAdmin() || (isTenantStaff(tenantId) && isTenantActive(tenantId)));
+
+        allow update: if isVerifiedUser()
+          && isValidId(tenantId)
+          && isValidId(workoutId)
+          && isValidWorkout(incoming(), tenantId)
+          && incoming().tenantId == existing().tenantId
+          && incoming().memberId == existing().memberId
+          && incoming().assignedByUid == existing().assignedByUid
+          && incoming().createdAt == existing().createdAt
+          && (isSuperAdmin() || (isTenantStaff(tenantId) && isTenantActive(tenantId)))
+          && incoming().diff(existing()).affectedKeys().hasOnly(['isActive']);
+
+        allow delete: if isVerifiedUser() && isValidId(tenantId) && isValidId(workoutId) && (
+          isSuperAdmin() || (isTenantStaff(tenantId) && isTenantActive(tenantId))
+        );
+      }
+    }
+
+    // --- /tenantSlugs/{slug} (Exact-key lookup for gym join code) ---
+    match /tenantSlugs/{slug} {
+      allow get: if isVerifiedUser() && isValidSlug(slug);
+      allow list: if false;
+
+      allow create: if isVerifiedUser()
+        && isValidSlug(slug)
+        && isValidTenantSlug(incoming(), slug)
+        && incoming().ownerUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && existsAfter(/databases/$(database)/documents/tenants/$(incoming().tenantId));
+
+      allow update: if isSuperAdmin()
+        && isValidSlug(slug)
+        && isValidTenantSlug(incoming(), slug)
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name']);
+
+      allow delete: if isSuperAdmin() && isValidSlug(slug);
+    }
+  }
+}

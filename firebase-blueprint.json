@@ -1,0 +1,659 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user profile with tenant membership and RBAC role.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID matching the document ID."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Display name of the user."
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 254,
+          "description": "Verified email address of the user."
+        },
+        "role": {
+          "type": "string",
+          "enum": ["super_admin", "owner", "trainer", "member"],
+          "description": "Assigned role within the platform or gym tenant."
+        },
+        "tenantId": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "Associated tenant document ID, or null for platform super admin."
+        },
+        "memberId": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "Linked member document ID inside tenants/{tenantId}/members for member accounts."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        }
+      },
+      "required": ["uid", "name", "email", "role", "tenantId", "createdAt"]
+    },
+    "Tenant": {
+      "title": "Tenant",
+      "description": "A fitness business / gym organization operating on the SaaS platform.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120,
+          "description": "Commercial name of the gym."
+        },
+        "slug": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80,
+          "pattern": "^[a-z0-9\\-]+$",
+          "description": "Unique lowercase gym code / slug used for joining."
+        },
+        "city": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80,
+          "description": "Primary city where the gym operates."
+        },
+        "currency": {
+          "type": "string",
+          "enum": ["INR", "USD", "AED", "GBP", "EUR"],
+          "description": "ISO currency code used for membership pricing."
+        },
+        "saasPlan": {
+          "type": "string",
+          "enum": ["starter", "pro"],
+          "description": "Active SaaS subscription tier for this gym."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["active", "suspended"],
+          "description": "Operational lifecycle status controlled by Super Admin."
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of the Gym Owner who registered this tenant."
+        },
+        "primaryColor": {
+          "type": "string",
+          "minLength": 7,
+          "maxLength": 7,
+          "pattern": "^#[0-9a-fA-F]{6}$",
+          "description": "Primary brand accent hex color."
+        },
+        "address": {
+          "type": "string",
+          "maxLength": 240,
+          "description": "Street address printed on member GST/tax receipts."
+        },
+        "phone": {
+          "type": "string",
+          "maxLength": 30,
+          "description": "Front-desk phone number printed on receipts."
+        },
+        "taxLabel": {
+          "type": "string",
+          "maxLength": 20,
+          "description": "Tax label displayed on invoices (e.g., GST, VAT)."
+        },
+        "taxNumber": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "Optional tax registration number (e.g., GSTIN)."
+        },
+        "taxRate": {
+          "type": "number",
+          "description": "Tax percentage rate applied on receipts (0-100)."
+        },
+        "whatsappTemplate": {
+          "type": "string",
+          "maxLength": 600,
+          "description": "Customizable WhatsApp renewal reminder template."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        }
+      },
+      "required": [
+        "name",
+        "slug",
+        "city",
+        "currency",
+        "saasPlan",
+        "status",
+        "ownerUid",
+        "primaryColor",
+        "createdAt"
+      ]
+    },
+    "TenantSlug": {
+      "title": "TenantSlug",
+      "description": "Non-PII lookup record mapping a gym slug to its tenantId for onboarding joins.",
+      "type": "object",
+      "properties": {
+        "tenantId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "slug": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80,
+          "pattern": "^[a-z0-9\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["tenantId", "slug", "name", "ownerUid", "createdAt"]
+    },
+    "Plan": {
+      "title": "Plan",
+      "description": "Membership billing plan scoped strictly under a gym tenant.",
+      "type": "object",
+      "properties": {
+        "tenantId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "durationDays": {
+          "type": "number"
+        },
+        "price": {
+          "type": "number"
+        },
+        "currency": {
+          "type": "string",
+          "enum": ["INR", "USD", "AED", "GBP", "EUR"]
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "isActive": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "tenantId",
+        "name",
+        "durationDays",
+        "price",
+        "currency",
+        "description",
+        "isActive",
+        "createdAt"
+      ]
+    },
+    "Member": {
+      "title": "Member",
+      "description": "Gym member record scoped under a tenant.",
+      "type": "object",
+      "properties": {
+        "tenantId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "uid": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 254
+        },
+        "phone": {
+          "type": "string",
+          "maxLength": 30
+        },
+        "planId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "planName": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "status": {
+          "type": "string",
+          "enum": ["active", "expiring", "expired", "paused", "pending"]
+        },
+        "startDate": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "expiryDate": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "qrCodeToken": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "lastReminderSentAt": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "tenantId",
+        "name",
+        "email",
+        "status",
+        "expiryDate",
+        "createdAt"
+      ]
+    },
+    "Payment": {
+      "title": "Payment",
+      "description": "Fee payment record scoped under a gym tenant.",
+      "type": "object",
+      "properties": {
+        "tenantId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "memberId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "memberName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "planId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "planName": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "amount": {
+          "type": "number"
+        },
+        "currency": {
+          "type": "string",
+          "enum": ["INR", "USD", "AED", "GBP", "EUR"]
+        },
+        "method": {
+          "type": "string",
+          "enum": ["upi", "card", "cash", "bank_transfer", "UPI", "Card", "Cash"]
+        },
+        "status": {
+          "type": "string",
+          "enum": ["paid", "pending", "failed"]
+        },
+        "paidAt": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "invoiceNo": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "tenantId",
+        "memberId",
+        "memberName",
+        "amount",
+        "currency",
+        "method",
+        "status",
+        "createdAt"
+      ]
+    },
+    "Attendance": {
+      "title": "Attendance",
+      "description": "Member check-in record scoped under a gym tenant.",
+      "type": "object",
+      "properties": {
+        "tenantId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "memberId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "memberName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "method": {
+          "type": "string",
+          "enum": ["qr", "staff", "QR", "Manual"]
+        },
+        "checkInTime": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "checkedInAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "tenantId",
+        "memberId",
+        "memberName",
+        "method",
+        "checkedInAt",
+        "createdAt"
+      ]
+    },
+    "Lead": {
+      "title": "Lead",
+      "description": "Prospective gym member lead scoped under a tenant.",
+      "type": "object",
+      "properties": {
+        "tenantId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "phone": {
+          "type": "string",
+          "maxLength": 30
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 254
+        },
+        "source": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "New Inquiry",
+            "Trial Scheduled",
+            "Follow-Up",
+            "Converted",
+            "new",
+            "contacted",
+            "trial",
+            "converted",
+            "lost"
+          ]
+        },
+        "interestPlanId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "interestPlanName": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "followUpDate": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "convertedMemberId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["tenantId", "name", "status", "createdAt"]
+    },
+    "WorkoutPlan": {
+      "title": "WorkoutPlan",
+      "description": "AI-generated or trainer-assigned workout split and meal plan scoped under a gym tenant.",
+      "type": "object",
+      "properties": {
+        "tenantId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "memberId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "memberUid": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "memberName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "assignedByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "planTitle": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 160
+        },
+        "dailyCalories": {
+          "type": "number"
+        },
+        "macros": {
+          "type": "object",
+          "properties": {
+            "proteinG": { "type": "number" },
+            "carbsG": { "type": "number" },
+            "fatsG": { "type": "number" }
+          },
+          "required": ["proteinG", "carbsG", "fatsG"]
+        },
+        "workoutDays": {
+          "type": "array",
+          "items": { "type": "object" }
+        },
+        "dietMeals": {
+          "type": "array",
+          "items": { "type": "object" }
+        },
+        "coachTips": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "goal": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "experienceLevel": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "daysPerWeek": {
+          "type": "number"
+        },
+        "dietPreference": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "isActive": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "tenantId",
+        "memberId",
+        "memberName",
+        "assignedByUid",
+        "planTitle",
+        "dailyCalories",
+        "macros",
+        "workoutDays",
+        "dietMeals",
+        "coachTips",
+        "isActive",
+        "createdAt"
+      ]
+    },
+    "MemberLookup": {
+      "title": "MemberLookup",
+      "description": "Non-PII exact-key phone lookup record mapping phone_<last10> to a memberId within a tenant.",
+      "type": "object",
+      "properties": {
+        "tenantId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "memberId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["tenantId", "memberId", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{uid}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Authenticated user profile storing role and tenant association."
+    },
+    "/tenants/{tenantId}": {
+      "schema": { "$ref": "#/entities/Tenant" },
+      "description": "Gym tenant root document."
+    },
+    "/tenantSlugs/{slug}": {
+      "schema": { "$ref": "#/entities/TenantSlug" },
+      "description": "Slug-to-tenantId lookup table for joining an existing gym."
+    },
+    "/tenants/{tenantId}/plans/{planId}": {
+      "schema": { "$ref": "#/entities/Plan" },
+      "description": "Membership plans scoped strictly to a tenant."
+    },
+    "/tenants/{tenantId}/members/{memberId}": {
+      "schema": { "$ref": "#/entities/Member" },
+      "description": "Member directory records scoped strictly to a tenant."
+    },
+    "/tenants/{tenantId}/memberLookups/{lookupKey}": {
+      "schema": { "$ref": "#/entities/MemberLookup" },
+      "description": "Non-PII exact-key lookup records for auto-linking pre-registered members by phone."
+    },
+    "/tenants/{tenantId}/payments/{paymentId}": {
+      "schema": { "$ref": "#/entities/Payment" },
+      "description": "Payment records scoped strictly to a tenant."
+    },
+    "/tenants/{tenantId}/attendance/{attendanceId}": {
+      "schema": { "$ref": "#/entities/Attendance" },
+      "description": "Check-in attendance logs scoped strictly to a tenant."
+    },
+    "/tenants/{tenantId}/leads/{leadId}": {
+      "schema": { "$ref": "#/entities/Lead" },
+      "description": "Prospective member CRM leads scoped strictly to a tenant."
+    },
+    "/tenants/{tenantId}/workouts/{workoutId}": {
+      "schema": { "$ref": "#/entities/WorkoutPlan" },
+      "description": "AI-generated workout and diet plans assigned to members within a tenant."
+    }
+  }
+}

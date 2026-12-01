@@ -1,0 +1,198 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  buildSampleSeedPlans,
+  calculateOwnerKpis,
+  calculatePlatformMetrics,
+  canAddActiveMember,
+  canCreateAiWorkoutPlan,
+  countMonthlyAiPlans,
+  formatCurrency,
+  getDefaultRouteForRole,
+  isBootstrappedSuperAdminEmail,
+  isDesktopRole,
+  isMobileRole,
+  isTenantSuspended,
+  isValidFirestoreId,
+  slugifyGymName,
+  validateNewGymInput,
+} from './tenant';
+
+test('slugifyGymName creates clean blueprint-compliant lowercase slugs', () => {
+  assert.equal(slugifyGymName('IronForge Fitness — Bengaluru!'), 'ironforge-fitness-bengaluru');
+  assert.equal(slugifyGymName('   '), 'gym-club');
+  assert.equal(slugifyGymName('A'), 'gym-a');
+});
+
+test('formatCurrency formats INR and international currencies cleanly', () => {
+  assert.equal(formatCurrency(125000, 'INR'), '₹1,25,000');
+  assert.equal(formatCurrency(2999, 'INR'), '₹2,999');
+  assert.equal(formatCurrency(129, 'USD'), '$129');
+});
+
+test('calculatePlatformMetrics sums only active gyms into Platform MRR', () => {
+  const metrics = calculatePlatformMetrics([
+    { status: 'active', saasPlan: 'starter' },
+    { status: 'active', saasPlan: 'pro' },
+    { status: 'suspended', saasPlan: 'pro' },
+  ]);
+
+  assert.equal(metrics.totalGyms, 3);
+  assert.equal(metrics.activeSubscriptions, 2);
+  assert.equal(metrics.suspendedGyms, 1);
+  assert.equal(metrics.proGyms, 2);
+  assert.equal(metrics.platformMrrInr, 2999 + 6999);
+});
+
+test('calculateOwnerKpis computes active members, paid revenue, today check-ins, and expiring soon', () => {
+  const now = new Date('2026-12-01T10:00:00.000Z');
+  const kpis = calculateOwnerKpis({
+    now,
+    members: [
+      { status: 'active', expiryDate: '2026-12-25' },
+      { status: 'active', expiryDate: '2026-12-05' },
+      { status: 'expired', expiryDate: '2026-11-10' },
+      { status: 'pending', expiryDate: '2026-12-30' },
+    ],
+    payments: [
+      { status: 'paid', amount: 2499 },
+      { status: 'paid', amount: 6499 },
+      { status: 'pending', amount: 3000 },
+    ],
+    attendance: [
+      { checkedInAt: '2026-12-01T06:30:00.000Z' },
+      { checkedInAt: '2026-12-01T08:15:00.000Z' },
+      { checkedInAt: '2026-11-30T18:00:00.000Z' },
+    ],
+  });
+
+  assert.equal(kpis.activeMembers, 2);
+  assert.equal(kpis.monthlyRevenue, 8998);
+  assert.equal(kpis.todaysCheckIns, 2);
+  assert.equal(kpis.expiringSoon, 1);
+});
+
+test('role routing and shell classification map cleanly across all 4 roles', () => {
+  assert.equal(isDesktopRole('super_admin'), true);
+  assert.equal(isDesktopRole('owner'), true);
+  assert.equal(isMobileRole('trainer'), true);
+  assert.equal(isMobileRole('member'), true);
+  assert.equal(getDefaultRouteForRole('super_admin'), '/super-admin/overview');
+  assert.equal(getDefaultRouteForRole('owner'), '/owner/dashboard');
+  assert.equal(getDefaultRouteForRole('trainer'), '/trainer/sessions');
+  assert.equal(getDefaultRouteForRole('member'), '/member/pass');
+});
+
+test('buildSampleSeedPlans generates Monthly and Quarterly plans scoped to tenantId', () => {
+  const plans = buildSampleSeedPlans('gym_abc123', 'INR');
+  assert.equal(plans.length, 2);
+  assert.equal(plans[0].id, 'monthly');
+  assert.equal(plans[0].tenantId, 'gym_abc123');
+  assert.equal(plans[1].id, 'quarterly');
+  assert.equal(plans[1].durationDays, 90);
+});
+
+test('validation helpers enforce blueprint bounds and safe IDs', () => {
+  assert.equal(isValidFirestoreId('ironforge-01_a'), true);
+  assert.equal(isValidFirestoreId('../evil'), false);
+  assert.equal(validateNewGymInput({ name: 'A', city: 'Mumbai', currency: 'INR' }) !== null, true);
+  assert.equal(validateNewGymInput({ name: 'Pulse Athletic', city: 'Mumbai', currency: 'INR' }), null);
+});
+
+test('canAddActiveMember enforces 75 active member cap on Starter and unlimited on Pro', () => {
+  const now = new Date('2026-12-01T10:00:00.000Z');
+  const makeMembers = (activeCount: number, expiredCount: number, pendingCount: number) => [
+    ...Array.from({ length: activeCount }, () => ({
+      status: 'active' as const,
+      expiryDate: '2026-12-25',
+    })),
+    ...Array.from({ length: expiredCount }, () => ({
+      status: 'expired' as const,
+      expiryDate: '2026-11-01',
+    })),
+    ...Array.from({ length: pendingCount }, () => ({
+      status: 'pending' as const,
+      expiryDate: '2026-12-25',
+    })),
+  ];
+
+  // 74 active + 10 expired + 5 pending -> still allowed on Starter
+  const starterAllowed = canAddActiveMember(
+    { status: 'active', saasPlan: 'starter' },
+    makeMembers(74, 10, 5),
+    now,
+  );
+  assert.equal(starterAllowed.allowed, true);
+  assert.equal(starterAllowed.activeCount, 74);
+  assert.equal(starterAllowed.limit, 75);
+
+  // 75 active -> blocked on Starter
+  const starterBlocked = canAddActiveMember(
+    { status: 'active', saasPlan: 'starter' },
+    makeMembers(75, 2, 1),
+    now,
+  );
+  assert.equal(starterBlocked.allowed, false);
+  assert.match(starterBlocked.reason ?? '', /75\/75/);
+
+  // 75 active on Pro -> unlimited
+  const proAllowed = canAddActiveMember(
+    { status: 'active', saasPlan: 'pro' },
+    makeMembers(75, 0, 0),
+    now,
+  );
+  assert.equal(proAllowed.allowed, true);
+  assert.equal(proAllowed.limit, null);
+
+  // Suspended tenant always blocked
+  const suspended = canAddActiveMember(
+    { status: 'suspended', saasPlan: 'pro' },
+    makeMembers(5, 0, 0),
+    now,
+  );
+  assert.equal(suspended.allowed, false);
+  assert.equal(isTenantSuspended({ status: 'suspended' }), true);
+});
+
+test('canCreateAiWorkoutPlan enforces 2 plans/month on Starter and unlimited on Pro', () => {
+  const now = new Date(2026, 11, 15, 10, 0, 0); // Dec 2026 local
+  const dec1 = new Date(2026, 11, 1, 9, 0, 0).toISOString();
+  const dec5 = new Date(2026, 11, 5, 9, 0, 0).toISOString();
+  const nov28 = new Date(2026, 10, 28, 9, 0, 0).toISOString();
+
+  assert.equal(
+    countMonthlyAiPlans([{ createdAt: dec1 }, { createdAt: nov28 }], now),
+    1,
+  );
+
+  const starterOk = canCreateAiWorkoutPlan(
+    { status: 'active', saasPlan: 'starter' },
+    [{ createdAt: dec1 }, { createdAt: nov28 }],
+    now,
+  );
+  assert.equal(starterOk.allowed, true);
+  assert.equal(starterOk.usedThisMonth, 1);
+  assert.equal(starterOk.limit, 2);
+
+  const starterBlocked = canCreateAiWorkoutPlan(
+    { status: 'active', saasPlan: 'starter' },
+    [{ createdAt: dec1 }, { createdAt: dec5 }, { createdAt: nov28 }],
+    now,
+  );
+  assert.equal(starterBlocked.allowed, false);
+  assert.match(starterBlocked.reason ?? '', /2\/2/);
+
+  const proAllowed = canCreateAiWorkoutPlan(
+    { status: 'active', saasPlan: 'pro' },
+    [{ createdAt: dec1 }, { createdAt: dec5 }],
+    now,
+  );
+  assert.equal(proAllowed.allowed, true);
+});
+
+test('isBootstrappedSuperAdminEmail identifies configured super admin emails case-insensitively', () => {
+  assert.equal(isBootstrappedSuperAdminEmail('krishna0202thakur@gmail.com'), true);
+  assert.equal(isBootstrappedSuperAdminEmail('  Krishna0202Thakur@Gmail.com '), true);
+  assert.equal(isBootstrappedSuperAdminEmail('owner@ironforge.in'), false);
+  assert.equal(isBootstrappedSuperAdminEmail(null), false);
+});
