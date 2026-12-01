@@ -3,6 +3,7 @@ import { NavLink } from 'react-router-dom';
 import { Dumbbell, type LucideIcon } from 'lucide-react';
 import { RolePreviewSwitcher } from '../components/RolePreviewSwitcher';
 import { ThemeToggle } from '../components/ThemeToggle';
+import { PWAInstallButton } from '../components/PWAInstallButton';
 
 export interface MobileTabItem {
   to: string;
@@ -37,6 +38,7 @@ export function MobileShell({ title, subtitle, tabs, children }: MobileShellProp
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
+            <PWAInstallButton compact />
             <RolePreviewSwitcher compact />
             <ThemeToggle className="h-9 w-9" />
           </div>

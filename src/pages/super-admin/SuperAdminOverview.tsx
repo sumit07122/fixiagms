@@ -67,7 +67,7 @@ export function SuperAdminOverview() {
             {loading ? '—' : formatCurrency(metrics.platformMrrInr, 'INR')}
           </p>
           <p className="mt-1.5 text-xs text-zinc-500 dark:text-zinc-400">
-            Starter ₹2,999/mo · Pro ₹6,999/mo
+            Starter ₹999/mo · Pro ₹2,499/mo
           </p>
         </div>
       </div>

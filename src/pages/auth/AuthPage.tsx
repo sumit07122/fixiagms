@@ -1,15 +1,27 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import {
   ArrowRight,
+  Check,
   CheckCircle2,
+  ChevronDown,
+  CreditCard,
   Dumbbell,
   Loader2,
   Mail,
+  MessageSquare,
+  QrCode,
   RefreshCw,
   ShieldCheck,
+  Sparkles,
+  Users,
+  X,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { ThemeToggle } from '../../components/ThemeToggle';
+import { PWAInstallButton } from '../../components/PWAInstallButton';
+import heroGymFloorImg from '../../assets/images/hero_gym_floor_1796146269965.jpg';
+import featureQrCheckinImg from '../../assets/images/feature_qr_checkin_1796146271864.jpg';
+import featureAiCoachImg from '../../assets/images/feature_ai_coach_1796146271855.jpg';
 
 function formatAuthError(error: unknown): string {
   const raw = error instanceof Error ? error.message : String(error);
@@ -31,6 +43,34 @@ function formatAuthError(error: unknown): string {
   return raw.replace(/^Firebase:\s*/i, '');
 }
 
+interface FaqItem {
+  question: string;
+  answer: string;
+}
+
+const FAQ_ITEMS: readonly FaqItem[] = [
+  {
+    question: 'How do gym members connect to their existing profile when they sign in?',
+    answer:
+      'When a member signs in via Join Existing Gym using your Gym Code, FIXIA GymOS automatically matches their verified email or phone number against your member roster so their QR pass, renewal dates, and assigned workouts appear immediately.',
+  },
+  {
+    question: 'What is included in the Starter ₹999/month plan vs Pro ₹2,499/month?',
+    answer:
+      'Starter supports up to 75 active members and 2 AI Coach workout plans per month—ideal for single-studio launches. Pro removes member and AI plan limits and unlocks full GST/tax invoice customization, Leads CRM, and WhatsApp renewal templates.',
+  },
+  {
+    question: 'Does QR check-in prevent accidental double scans at the front desk?',
+    answer:
+      'Yes. Both the webcam QR scanner and manual front-desk check-in verify active membership expiry status and enforce a 2-hour duplicate check-in guard automatically.',
+  },
+  {
+    question: 'Can trainers and members install the mobile portal like a native app?',
+    answer:
+      'Yes. FIXIA GymOS ships as an installable Progressive Web App (PWA) with offline Firestore persistence, separate mobile bottom-tab interfaces for trainers and members, and desktop consoles for gym owners.',
+  },
+];
+
 export function AuthPage() {
   const {
     firebaseUser,
@@ -43,6 +83,8 @@ export function AuthPage() {
     logout,
   } = useAuth();
 
+  const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [selectedPlanHint, setSelectedPlanHint] = useState<'starter' | 'pro' | null>(null);
   const [mode, setMode] = useState<'signin' | 'signup'>('signin');
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
@@ -51,6 +93,34 @@ export function AuthPage() {
   const [googleLoading, setGoogleLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [infoMessage, setInfoMessage] = useState<string | null>(null);
+  const [openFaqIndex, setOpenFaqIndex] = useState<number | null>(0);
+
+  const isVerificationActive = Boolean(needsEmailVerification && firebaseUser);
+  const isModalVisible = authModalOpen || isVerificationActive;
+
+  useEffect(() => {
+    if (!isModalVisible || isVerificationActive) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setAuthModalOpen(false);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isModalVisible, isVerificationActive]);
+
+  const openAuthModal = (initialMode: 'signin' | 'signup', plan?: 'starter' | 'pro') => {
+    setMode(initialMode);
+    setSelectedPlanHint(plan ?? null);
+    setError(null);
+    setInfoMessage(null);
+    setAuthModalOpen(true);
+  };
+
+  const closeAuthModal = () => {
+    if (isVerificationActive) return;
+    setAuthModalOpen(false);
+  };
 
   const handleGoogleSignIn = async () => {
     setError(null);
@@ -125,60 +195,598 @@ export function AuthPage() {
 
   return (
     <div className="min-h-screen flex flex-col bg-zinc-50 dark:bg-zinc-950 text-zinc-950 dark:text-zinc-50">
-      <header className="h-16 px-4 sm:px-8 border-b border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 flex items-center justify-between gap-4">
-        <div className="flex items-center gap-2.5">
-          <div className="h-9 w-9 rounded-lg bg-zinc-950 dark:bg-lime-400 text-lime-400 dark:text-zinc-950 flex items-center justify-center shrink-0">
-            <Dumbbell className="h-5 w-5" aria-hidden="true" />
+      {/* Sticky Single-Row Top Bar (Brand | Nav Links | Primary CTA) */}
+      <header className="sticky top-0 z-40 h-16 border-b border-zinc-200/80 dark:border-zinc-800/80 bg-white/90 dark:bg-zinc-950/90 backdrop-blur-md">
+        <div className="max-w-7xl mx-auto h-full px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-8">
+          <a
+            href="#top"
+            className="flex items-center gap-2.5 shrink-0 focus:outline-none"
+          >
+            <span className="h-9 w-9 rounded-lg bg-zinc-950 dark:bg-lime-400 text-lime-400 dark:text-zinc-950 flex items-center justify-center shrink-0">
+              <Dumbbell className="h-5 w-5" aria-hidden="true" />
+            </span>
+            <span className="font-display font-bold text-base tracking-tight whitespace-nowrap">
+              FIXIA GymOS
+            </span>
+          </a>
+
+          <nav aria-label="Primary navigation" className="hidden md:flex items-center gap-8">
+            <a
+              href="#features"
+              className="text-sm font-medium text-zinc-600 dark:text-zinc-300 hover:text-zinc-950 dark:hover:text-zinc-50 transition-colors whitespace-nowrap shrink-0"
+            >
+              Features
+            </a>
+            <a
+              href="#workflow"
+              className="text-sm font-medium text-zinc-600 dark:text-zinc-300 hover:text-zinc-950 dark:hover:text-zinc-50 transition-colors whitespace-nowrap shrink-0"
+            >
+              Portals
+            </a>
+            <a
+              href="#pricing"
+              className="text-sm font-medium text-zinc-600 dark:text-zinc-300 hover:text-zinc-950 dark:hover:text-zinc-50 transition-colors whitespace-nowrap shrink-0"
+            >
+              Pricing
+            </a>
+            <a
+              href="#faq"
+              className="text-sm font-medium text-zinc-600 dark:text-zinc-300 hover:text-zinc-950 dark:hover:text-zinc-50 transition-colors whitespace-nowrap shrink-0"
+            >
+              FAQ
+            </a>
+          </nav>
+
+          <div className="flex items-center gap-2.5 shrink-0">
+            <ThemeToggle />
+            <button
+              type="button"
+              onClick={() => openAuthModal('signin')}
+              className="h-10 px-4 rounded-lg bg-emerald-600 hover:bg-emerald-700 dark:bg-emerald-500 dark:hover:bg-emerald-400 text-white dark:text-zinc-950 text-sm font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              Sign In
+            </button>
           </div>
-          <span className="font-display font-bold text-base tracking-tight whitespace-nowrap">
-            FIXIA GymOS
-          </span>
         </div>
-        <ThemeToggle />
       </header>
 
-      <main className="flex-1 flex items-center justify-center p-4 sm:p-8">
-        <div className="w-full max-w-5xl grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-stretch">
-          {/* Left brand narrative panel */}
-          <section className="lg:col-span-6 flex flex-col justify-between rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-zinc-950 text-zinc-50 p-8 sm:p-10">
-            <div className="space-y-6">
-              <p className="text-xs font-medium text-lime-400 tracking-wide">
-                Multi-Tenant Fitness Operating System
+      <main id="top" className="flex-1">
+        {/* Hero Section */}
+        <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-10 pb-16 lg:pt-16 lg:pb-24">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-center">
+            <div className="lg:col-span-5 space-y-6">
+              <p className="text-xs font-semibold uppercase tracking-widest text-emerald-700 dark:text-lime-400">
+                Multi-Tenant Gym Operating System
               </p>
-              <h1 className="text-3xl sm:text-4xl font-bold tracking-tight leading-[1.15]">
-                Run every gym, trainer, and member from one unified workspace.
+              <h1 className="font-display font-bold tracking-tight leading-[1.06] text-balance text-[clamp(2.25rem,4vw,3.5rem)] text-zinc-950 dark:text-zinc-50">
+                Every member, check-in, GST invoice, and training plan in one workspace.
               </h1>
-              <p className="text-sm sm:text-base text-zinc-400 leading-relaxed max-w-md">
-                Isolated tenant databases in Cloud Firestore, dedicated desktop consoles for
-                owners and platform admins, and app-like mobile portals for trainers and members.
+              <p className="text-base text-zinc-600 dark:text-zinc-400 leading-relaxed max-w-lg">
+                Built for independent gyms and multi-branch strength studios. Run front-desk QR
+                scanning, 1-click WhatsApp renewals, walk-in leads, and AI coaching across isolated
+                tenant consoles.
+              </p>
+
+              <div className="flex flex-wrap items-center gap-3 pt-1">
+                <button
+                  type="button"
+                  onClick={() => openAuthModal('signup', 'starter')}
+                  className="h-12 px-6 rounded-lg bg-emerald-600 hover:bg-emerald-700 dark:bg-emerald-500 dark:hover:bg-emerald-400 text-white dark:text-zinc-950 text-sm font-semibold inline-flex items-center gap-2 transition-colors whitespace-nowrap cursor-pointer"
+                >
+                  Start Free Workspace
+                  <ArrowRight className="h-4 w-4" aria-hidden="true" />
+                </button>
+                <a
+                  href="#pricing"
+                  className="h-12 px-5 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 hover:bg-zinc-100 dark:hover:bg-zinc-800 text-sm font-semibold text-zinc-900 dark:text-zinc-100 inline-flex items-center transition-colors whitespace-nowrap"
+                >
+                  Compare Plans
+                </a>
+              </div>
+
+              <div className="pt-4 border-t border-zinc-200 dark:border-zinc-800 grid grid-cols-3 gap-3 sm:gap-4">
+                <div>
+                  <p className="font-mono text-base sm:text-lg font-bold tabular-nums whitespace-nowrap text-zinc-950 dark:text-zinc-50">
+                    4 Portals
+                  </p>
+                  <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
+                    Owner · Trainer · Member
+                  </p>
+                </div>
+                <div>
+                  <p className="font-mono text-base sm:text-lg font-bold tabular-nums whitespace-nowrap text-zinc-950 dark:text-zinc-50">
+                    QR Guard
+                  </p>
+                  <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
+                    2-hr duplicate block
+                  </p>
+                </div>
+                <div>
+                  <p className="font-mono text-base sm:text-lg font-bold tabular-nums whitespace-nowrap text-emerald-700 dark:text-lime-400">
+                    ₹999/mo
+                  </p>
+                  <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
+                    Starter · No lock-in
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            <div className="lg:col-span-7">
+              <div className="rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-zinc-900 overflow-hidden shadow-xl">
+                <div className="aspect-video w-full overflow-hidden bg-zinc-900">
+                  <img
+                    src={heroGymFloorImg}
+                    alt="Modern strength and conditioning studio floor managed with FIXIA GymOS"
+                    referrerPolicy="no-referrer"
+                    className="w-full h-full object-cover"
+                  />
+                </div>
+                <div className="px-5 py-3.5 bg-zinc-950 text-zinc-300 border-t border-zinc-800 flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <span className="font-medium text-zinc-100">
+                    FIXIA GymOS · Live Floor Operations
+                  </span>
+                  <span className="font-mono text-zinc-400">
+                    Front Desk QR · GST Receipts · Offline PWA Ready
+                  </span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* Asymmetric Feature Showcase */}
+        <section
+          id="features"
+          className="border-t border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900/50 py-16 lg:py-24"
+        >
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-12">
+            <div className="max-w-2xl space-y-3">
+              <p className="text-xs font-semibold uppercase tracking-widest text-emerald-700 dark:text-lime-400">
+                Core Modules
+              </p>
+              <h2 className="font-display text-3xl sm:text-4xl font-bold tracking-tight text-balance">
+                Purpose-built tooling from front-desk scan to renewal receipt.
+              </h2>
+            </div>
+
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+              {/* Feature 1 (7 cols) */}
+              <article className="lg:col-span-7 rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900 overflow-hidden flex flex-col justify-between">
+                <div className="p-6 sm:p-8 space-y-3">
+                  <div className="flex items-center justify-between text-xs font-mono text-zinc-500 dark:text-zinc-400">
+                    <span>01 · FRONT DESK ACCESS</span>
+                    <QrCode className="h-4 w-4 text-emerald-600 dark:text-lime-400" aria-hidden="true" />
+                  </div>
+                  <h3 className="text-xl sm:text-2xl font-bold tracking-tight">
+                    Webcam QR Check-In &amp; Auto-Expiry
+                  </h3>
+                  <p className="text-sm text-zinc-600 dark:text-zinc-400 leading-relaxed max-w-xl">
+                    Members display their scannable pass in the mobile PWA. Reception scans via any
+                    laptop or tablet webcam—verifying active status, blocking expired accounts, and
+                    preventing duplicate entries within 2 hours.
+                  </p>
+                </div>
+                <div className="aspect-[16/10] w-full overflow-hidden border-t border-zinc-200 dark:border-zinc-800 bg-zinc-900">
+                  <img
+                    src={featureQrCheckinImg}
+                    alt="Member scanning digital QR membership pass at a gym reception desk"
+                    referrerPolicy="no-referrer"
+                    className="w-full h-full object-cover"
+                  />
+                </div>
+              </article>
+
+              {/* Feature 2 (5 cols) */}
+              <article className="lg:col-span-5 rounded-2xl border border-zinc-800 bg-zinc-950 text-zinc-50 p-6 sm:p-8 flex flex-col justify-between gap-8">
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between text-xs font-mono text-zinc-400">
+                    <span>02 · BILLING &amp; GST</span>
+                    <CreditCard className="h-4 w-4 text-lime-400" aria-hidden="true" />
+                  </div>
+                  <h3 className="text-xl sm:text-2xl font-bold tracking-tight">
+                    Payments Ledger &amp; Printable Tax Invoices
+                  </h3>
+                  <p className="text-sm text-zinc-400 leading-relaxed">
+                    Log UPI, Cash, or Card payments in one click. Automatically calculate GST/tax
+                    breakdowns from your gym settings and print clean thermal or A4 receipts.
+                  </p>
+                </div>
+
+                <div className="rounded-xl border border-zinc-800 bg-zinc-900 p-5 font-mono text-xs space-y-3">
+                  <div className="flex items-center justify-between border-b border-zinc-800 pb-3">
+                    <span className="font-semibold text-zinc-100">TAX INVOICE · INV-2026-0108</span>
+                    <span className="text-lime-400">PAID · UPI</span>
+                  </div>
+                  <div className="space-y-1.5 text-zinc-400">
+                    <div className="flex justify-between">
+                      <span>Quarterly Strength Pass (90d)</span>
+                      <span className="tabular-nums text-zinc-200">₹5,508</span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span>GST (18%) · GSTIN Verified</span>
+                      <span className="tabular-nums text-zinc-200">₹991</span>
+                    </div>
+                  </div>
+                  <div className="flex justify-between border-t border-zinc-800 pt-3 text-sm font-bold text-white">
+                    <span>Grand Total</span>
+                    <span className="tabular-nums text-lime-400">₹6,499</span>
+                  </div>
+                </div>
+              </article>
+
+              {/* Feature 3 (5 cols) */}
+              <article className="lg:col-span-5 rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900 p-6 sm:p-8 flex flex-col justify-between gap-8">
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between text-xs font-mono text-zinc-500 dark:text-zinc-400">
+                    <span>03 · RETENTION &amp; LEADS</span>
+                    <MessageSquare className="h-4 w-4 text-emerald-600 dark:text-lime-400" aria-hidden="true" />
+                  </div>
+                  <h3 className="text-xl sm:text-2xl font-bold tracking-tight">
+                    1-Click WhatsApp Reminders &amp; Walk-In CRM
+                  </h3>
+                  <p className="text-sm text-zinc-600 dark:text-zinc-400 leading-relaxed">
+                    Spot memberships expiring in the next 7 days and open a pre-filled WhatsApp
+                    renewal message with the member&apos;s name, plan, and expiry date. Convert
+                    walk-in trial leads straight into paid members.
+                  </p>
+                </div>
+
+                <div className="space-y-2.5 border-t border-zinc-200 dark:border-zinc-800 pt-5 text-sm">
+                  <div className="flex items-center justify-between">
+                    <span className="font-medium text-zinc-900 dark:text-zinc-100">
+                      New Inquiry · Instagram / Walk-In
+                    </span>
+                    <span className="font-mono text-xs text-zinc-500 dark:text-zinc-400">Stage 01</span>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span className="font-medium text-zinc-900 dark:text-zinc-100">
+                      Trial Scheduled · Follow-Up Date
+                    </span>
+                    <span className="font-mono text-xs text-zinc-500 dark:text-zinc-400">Stage 02</span>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span className="font-medium text-emerald-700 dark:text-lime-400">
+                      Converted &rarr; Auto-Created Member &amp; QR Pass
+                    </span>
+                    <span className="font-mono text-xs text-emerald-700 dark:text-lime-400">Done</span>
+                  </div>
+                </div>
+              </article>
+
+              {/* Feature 4 (7 cols) */}
+              <article className="lg:col-span-7 rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900 overflow-hidden flex flex-col justify-between">
+                <div className="p-6 sm:p-8 space-y-3">
+                  <div className="flex items-center justify-between text-xs font-mono text-zinc-500 dark:text-zinc-400">
+                    <span>04 · TRAINER &amp; MEMBER PORTAL</span>
+                    <Sparkles className="h-4 w-4 text-emerald-600 dark:text-lime-400" aria-hidden="true" />
+                  </div>
+                  <h3 className="text-xl sm:text-2xl font-bold tracking-tight">
+                    AI Workout &amp; Diet Coach for Trainers
+                  </h3>
+                  <p className="text-sm text-zinc-600 dark:text-zinc-400 leading-relaxed max-w-xl">
+                    Trainers generate structured multi-day splits and Indian or global meal plans
+                    tailored around injuries and calorie targets, then assign them directly to the
+                    member&apos;s interactive workout checklist.
+                  </p>
+                </div>
+                <div className="aspect-[16/10] w-full overflow-hidden border-t border-zinc-200 dark:border-zinc-800 bg-zinc-900">
+                  <img
+                    src={featureAiCoachImg}
+                    alt="Strength coach reviewing an AI-generated workout split on a tablet with a gym member"
+                    referrerPolicy="no-referrer"
+                    className="w-full h-full object-cover"
+                  />
+                </div>
+              </article>
+            </div>
+          </div>
+        </section>
+
+        {/* Workflow & 4-Role Architecture */}
+        <section id="workflow" className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-16 lg:py-24 space-y-12">
+          <div className="max-w-2xl space-y-3">
+            <p className="text-xs font-semibold uppercase tracking-widest text-emerald-700 dark:text-lime-400">
+              Multi-Role Architecture
+            </p>
+            <h2 className="font-display text-3xl sm:text-4xl font-bold tracking-tight text-balance">
+              Dedicated interfaces for every role on your floor.
+            </h2>
+            <p className="text-sm sm:text-base text-zinc-600 dark:text-zinc-400">
+              Every gym gets a unique Gym Code and strict tenant-scoped Firestore isolation. Staff
+              and members automatically link to their roster profile upon sign-in.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
+            <div className="rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-6 space-y-3">
+              <p className="font-mono text-xs text-emerald-700 dark:text-lime-400">DESKTOP CONSOLE</p>
+              <h3 className="text-lg font-bold">Gym Owner</h3>
+              <p className="text-sm text-zinc-600 dark:text-zinc-400 leading-relaxed">
+                Live revenue KPIs, membership plans, member CRUD, GST receipts, WhatsApp reminders,
+                and walk-in lead tracking.
               </p>
             </div>
 
-            <div className="mt-10 pt-6 border-t border-zinc-800 grid grid-cols-2 gap-6">
-              <div>
-                <p className="text-2xl font-bold font-mono tabular-nums text-lime-400">4 Roles</p>
-                <p className="text-xs text-zinc-400 mt-1">
-                  Super Admin, Owner, Trainer &amp; Member
-                </p>
+            <div className="rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-6 space-y-3">
+              <p className="font-mono text-xs text-emerald-700 dark:text-lime-400">MOBILE PWA</p>
+              <h3 className="text-lg font-bold">Floor Trainer</h3>
+              <p className="text-sm text-zinc-600 dark:text-zinc-400 leading-relaxed">
+                Client roster, live floor check-ins, and AI Workout &amp; Diet Coach plan builder
+                with WhatsApp plan sharing.
+              </p>
+            </div>
+
+            <div className="rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-6 space-y-3">
+              <p className="font-mono text-xs text-emerald-700 dark:text-lime-400">MOBILE PWA</p>
+              <h3 className="text-lg font-bold">Gym Member</h3>
+              <p className="text-sm text-zinc-600 dark:text-zinc-400 leading-relaxed">
+                Auto-linked scannable QR entry pass, interactive exercise &amp; meal checklist, and
+                full attendance and payment history.
+              </p>
+            </div>
+
+            <div className="rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-6 space-y-3">
+              <p className="font-mono text-xs text-emerald-700 dark:text-lime-400">PLATFORM ADMIN</p>
+              <h3 className="text-lg font-bold">SaaS Control</h3>
+              <p className="text-sm text-zinc-600 dark:text-zinc-400 leading-relaxed">
+                Manage multi-tenant subscriptions, Starter vs Pro limits, and active/suspended gym
+                states across the platform.
+              </p>
+            </div>
+          </div>
+        </section>
+
+        {/* Pricing Section */}
+        <section
+          id="pricing"
+          className="border-t border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900/50 py-16 lg:py-24"
+        >
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-12">
+            <div className="max-w-2xl mx-auto text-center space-y-3">
+              <p className="text-xs font-semibold uppercase tracking-widest text-emerald-700 dark:text-lime-400">
+                Simple SaaS Pricing
+              </p>
+              <h2 className="font-display text-3xl sm:text-4xl font-bold tracking-tight text-balance">
+                Start lean, upgrade when your floor fills up.
+              </h2>
+              <p className="text-sm sm:text-base text-zinc-600 dark:text-zinc-400">
+                Transparent monthly plans billed per gym tenant. No per-check-in fees.
+              </p>
+            </div>
+
+            <div className="max-w-4xl mx-auto grid grid-cols-1 md:grid-cols-2 gap-6 items-stretch">
+              {/* Starter Tier */}
+              <div className="rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900 p-8 flex flex-col justify-between gap-8">
+                <div className="space-y-5">
+                  <div>
+                    <p className="font-mono text-xs uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
+                      Starter
+                    </p>
+                    <div className="mt-2 flex items-baseline gap-1.5">
+                      <span className="font-display text-4xl font-bold tabular-nums">₹999</span>
+                      <span className="text-sm text-zinc-500 dark:text-zinc-400">/ month</span>
+                    </div>
+                    <p className="mt-2 text-sm text-zinc-600 dark:text-zinc-400">
+                      For neighborhood gyms &amp; personal training studios launching digital
+                      check-ins.
+                    </p>
+                  </div>
+
+                  <ul className="space-y-3 text-sm text-zinc-700 dark:text-zinc-300 border-t border-zinc-200 dark:border-zinc-800 pt-5">
+                    <li className="flex items-start gap-2.5">
+                      <Check className="h-4 w-4 text-emerald-600 dark:text-lime-400 mt-0.5 shrink-0" />
+                      <span>Up to 75 active members</span>
+                    </li>
+                    <li className="flex items-start gap-2.5">
+                      <Check className="h-4 w-4 text-emerald-600 dark:text-lime-400 mt-0.5 shrink-0" />
+                      <span>2 AI Coach workout &amp; diet plans / month</span>
+                    </li>
+                    <li className="flex items-start gap-2.5">
+                      <Check className="h-4 w-4 text-emerald-600 dark:text-lime-400 mt-0.5 shrink-0" />
+                      <span>Webcam QR Pass scanner &amp; attendance log</span>
+                    </li>
+                    <li className="flex items-start gap-2.5">
+                      <Check className="h-4 w-4 text-emerald-600 dark:text-lime-400 mt-0.5 shrink-0" />
+                      <span>Membership plans &amp; UPI / Cash payment ledger</span>
+                    </li>
+                  </ul>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => openAuthModal('signup', 'starter')}
+                  className="w-full h-11 rounded-lg border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-950 hover:bg-zinc-100 dark:hover:bg-zinc-800 text-sm font-semibold transition-colors cursor-pointer"
+                >
+                  Start with Starter
+                </button>
               </div>
-              <div>
-                <p className="text-2xl font-bold font-mono tabular-nums text-white">Offline Ready</p>
-                <p className="text-xs text-zinc-400 mt-1">
-                  Firestore local persistence enabled
-                </p>
+
+              {/* Pro Tier */}
+              <div className="rounded-2xl border-2 border-emerald-600 dark:border-lime-400 bg-zinc-950 text-zinc-50 p-8 flex flex-col justify-between gap-8 shadow-xl">
+                <div className="space-y-5">
+                  <div>
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="font-mono text-xs uppercase tracking-wider text-lime-400">
+                        Pro
+                      </p>
+                      <span className="font-mono text-xs text-zinc-400">Full Operations Suite</span>
+                    </div>
+                    <div className="mt-2 flex items-baseline gap-1.5">
+                      <span className="font-display text-4xl font-bold tabular-nums text-white">
+                        ₹2,499
+                      </span>
+                      <span className="text-sm text-zinc-400">/ month</span>
+                    </div>
+                    <p className="mt-2 text-sm text-zinc-400">
+                      For growing commercial gyms needing unlimited capacity, GST invoicing, and
+                      AI coaching.
+                    </p>
+                  </div>
+
+                  <ul className="space-y-3 text-sm text-zinc-200 border-t border-zinc-800 pt-5">
+                    <li className="flex items-start gap-2.5">
+                      <Check className="h-4 w-4 text-lime-400 mt-0.5 shrink-0" />
+                      <span>Unlimited active members</span>
+                    </li>
+                    <li className="flex items-start gap-2.5">
+                      <Check className="h-4 w-4 text-lime-400 mt-0.5 shrink-0" />
+                      <span>Unlimited Gemini AI Workout &amp; Diet plans</span>
+                    </li>
+                    <li className="flex items-start gap-2.5">
+                      <Check className="h-4 w-4 text-lime-400 mt-0.5 shrink-0" />
+                      <span>Printable GST / tax invoices &amp; custom GSTIN</span>
+                    </li>
+                    <li className="flex items-start gap-2.5">
+                      <Check className="h-4 w-4 text-lime-400 mt-0.5 shrink-0" />
+                      <span>Walk-in Leads CRM &amp; 1-click WhatsApp renewals</span>
+                    </li>
+                  </ul>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => openAuthModal('signup', 'pro')}
+                  className="w-full h-11 rounded-lg bg-lime-400 hover:bg-lime-300 text-zinc-950 text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                >
+                  Start with Pro
+                  <ArrowRight className="h-4 w-4" aria-hidden="true" />
+                </button>
               </div>
             </div>
-          </section>
+          </div>
+        </section>
 
-          {/* Right auth card */}
-          <section className="lg:col-span-6 rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-6 sm:p-8 flex flex-col justify-center">
-            {needsEmailVerification && firebaseUser ? (
+        {/* FAQ Section */}
+        <section id="faq" className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-16 lg:py-24 space-y-8">
+          <div className="space-y-2">
+            <p className="text-xs font-semibold uppercase tracking-widest text-emerald-700 dark:text-lime-400">
+              FAQ
+            </p>
+            <h2 className="font-display text-3xl font-bold tracking-tight">
+              Common setup questions
+            </h2>
+          </div>
+
+          <div className="divide-y divide-zinc-200 dark:divide-zinc-800 border-y border-zinc-200 dark:border-zinc-800">
+            {FAQ_ITEMS.map((item, idx) => {
+              const isOpen = openFaqIndex === idx;
+              return (
+                <div key={item.question} className="py-4">
+                  <button
+                    type="button"
+                    aria-expanded={isOpen}
+                    onClick={() => setOpenFaqIndex(isOpen ? null : idx)}
+                    className="w-full flex items-center justify-between gap-4 text-left py-1 cursor-pointer"
+                  >
+                    <span className="text-base font-semibold text-zinc-950 dark:text-zinc-50">
+                      {item.question}
+                    </span>
+                    <ChevronDown
+                      className={[
+                        'h-4 w-4 shrink-0 text-zinc-500 transition-transform duration-200',
+                        isOpen ? 'rotate-180' : '',
+                      ].join(' ')}
+                      aria-hidden="true"
+                    />
+                  </button>
+                  {isOpen && (
+                    <p className="mt-2.5 text-sm text-zinc-600 dark:text-zinc-400 leading-relaxed pr-8">
+                      {item.answer}
+                    </p>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+
+          {/* Bottom Conversion Banner */}
+          <div className="rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-8 sm:p-10 flex flex-col sm:flex-row sm:items-center justify-between gap-6">
+            <div className="space-y-1.5">
+              <h3 className="font-display text-2xl font-bold tracking-tight">
+                Ready to move off spreadsheets?
+              </h3>
+              <p className="text-sm text-zinc-600 dark:text-zinc-400">
+                Create your gym workspace or sign in with an existing Gym Code in under a minute.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-3 shrink-0">
+              <PWAInstallButton />
+              <button
+                type="button"
+                onClick={() => openAuthModal('signup')}
+                className="h-11 px-5 rounded-lg bg-emerald-600 hover:bg-emerald-700 dark:bg-emerald-500 dark:hover:bg-emerald-400 text-white dark:text-zinc-950 text-sm font-semibold inline-flex items-center gap-2 transition-colors whitespace-nowrap cursor-pointer"
+              >
+                Create Account
+                <ArrowRight className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
+          </div>
+        </section>
+      </main>
+
+      {/* Quiet Footer */}
+      <footer className="border-t border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-950 py-8">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-zinc-500 dark:text-zinc-400">
+          <div className="flex items-center gap-2.5">
+            <Users className="h-4 w-4 text-emerald-600 dark:text-lime-400" aria-hidden="true" />
+            <span>FIXIA GymOS · Multi-Tenant Gym Operations Platform</span>
+          </div>
+          <div className="flex items-center gap-5">
+            <a href="#features" className="hover:text-zinc-900 dark:hover:text-zinc-200">
+              Features
+            </a>
+            <a href="#pricing" className="hover:text-zinc-900 dark:hover:text-zinc-200">
+              Pricing
+            </a>
+            <button
+              type="button"
+              onClick={() => openAuthModal('signin')}
+              className="hover:text-zinc-900 dark:hover:text-zinc-200 cursor-pointer"
+            >
+              Sign In
+            </button>
+          </div>
+        </div>
+      </footer>
+
+      {/* Sign In / Create Account / Verification Modal */}
+      {isModalVisible && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="auth-modal-title"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-zinc-950/70 backdrop-blur-xs"
+        >
+          {!isVerificationActive && (
+            <div
+              className="fixed inset-0"
+              aria-hidden="true"
+              onClick={closeAuthModal}
+            />
+          )}
+
+          <div className="relative z-10 w-full max-w-md rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-6 sm:p-8 shadow-2xl max-h-[92vh] overflow-y-auto">
+            {!isVerificationActive && (
+              <button
+                type="button"
+                onClick={closeAuthModal}
+                aria-label="Close authentication modal"
+                className="absolute top-4 right-4 h-9 w-9 rounded-lg inline-flex items-center justify-center text-zinc-500 hover:text-zinc-950 dark:hover:text-zinc-50 hover:bg-zinc-100 dark:hover:bg-zinc-800 cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            )}
+
+            {isVerificationActive && firebaseUser ? (
               <div className="space-y-5">
                 <div className="h-11 w-11 rounded-xl bg-emerald-500/10 text-emerald-600 dark:text-lime-400 flex items-center justify-center">
                   <Mail className="h-5 w-5" aria-hidden="true" />
                 </div>
                 <div className="space-y-1.5">
-                  <h2 className="text-xl font-bold tracking-tight">Verify your email address</h2>
+                  <h2 id="auth-modal-title" className="text-xl font-bold tracking-tight">
+                    Verify your email address
+                  </h2>
                   <p className="text-sm text-zinc-600 dark:text-zinc-400">
                     We sent a verification link to{' '}
                     <span className="font-medium text-zinc-950 dark:text-zinc-100">
@@ -236,15 +844,17 @@ export function AuthPage() {
                 </button>
               </div>
             ) : (
-              <div className="space-y-6">
-                <div className="space-y-1">
-                  <h2 className="text-2xl font-bold tracking-tight">
-                    {mode === 'signin' ? 'Sign in to your workspace' : 'Create your account'}
+              <div className="space-y-5">
+                <div className="space-y-1 pr-8">
+                  <h2 id="auth-modal-title" className="text-2xl font-bold tracking-tight">
+                    {mode === 'signin' ? 'Sign in to FIXIA GymOS' : 'Create your account'}
                   </h2>
                   <p className="text-sm text-zinc-600 dark:text-zinc-400">
                     {mode === 'signin'
                       ? 'Continue with Google or your email credentials.'
-                      : 'Sign up to register your gym or join with a Gym Code.'}
+                      : selectedPlanHint === 'pro'
+                        ? 'Create your account to launch on the Pro ₹2,499/mo tier.'
+                        : 'Sign up to register your gym or join with a Gym Code.'}
                   </p>
                 </div>
 
@@ -420,13 +1030,13 @@ export function AuthPage() {
 
                 <div className="flex items-center gap-2 text-xs text-zinc-500 dark:text-zinc-400 pt-1">
                   <ShieldCheck className="h-4 w-4 text-emerald-600 dark:text-lime-400 shrink-0" />
-                  <span>Protected by Firebase Authentication &amp; tenant-scoped Firestore rules.</span>
+                  <span>Protected by Firebase Authentication &amp; tenant-scoped rules.</span>
                 </div>
               </div>
             )}
-          </section>
+          </div>
         </div>
-      </main>
+      )}
     </div>
   );
 }

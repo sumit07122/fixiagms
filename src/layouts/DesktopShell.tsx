@@ -12,6 +12,7 @@ import {
 import { useAuth } from '../context/AuthContext';
 import { RolePreviewSwitcher } from '../components/RolePreviewSwitcher';
 import { ThemeToggle } from '../components/ThemeToggle';
+import { PWAInstallButton } from '../components/PWAInstallButton';
 
 export interface DesktopNavItem {
   to: string;
@@ -223,6 +224,7 @@ export function DesktopShell({
           </div>
 
           <div className="flex items-center gap-2.5 shrink-0">
+            <PWAInstallButton compact />
             <RolePreviewSwitcher />
             <ThemeToggle />
           </div>

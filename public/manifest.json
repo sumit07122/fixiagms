@@ -1,0 +1,32 @@
+{
+  "id": "/",
+  "name": "FIXIA GymOS — Multi-Tenant Gym Operations",
+  "short_name": "FIXIA GymOS",
+  "description": "Multi-tenant Gym Management OS for owners, trainers, and members with QR check-ins, billing, and AI coaching.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#09090b",
+  "theme_color": "#09090b",
+  "orientation": "portrait-primary",
+  "icons": [
+    {
+      "src": "/pwa-192x192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-maskable-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

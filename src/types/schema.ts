@@ -232,8 +232,8 @@ export const CURRENCY_OPTIONS: ReadonlyArray<{
 ];
 
 export const SAAS_PLAN_PRICING_INR: Record<SaasPlan, number> = {
-  starter: 2999,
-  pro: 6999,
+  starter: 999,
+  pro: 2499,
 };
 
 export const STARTER_PLAN_LIMITS = {
