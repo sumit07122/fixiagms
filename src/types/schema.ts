@@ -5,7 +5,15 @@ export type SaasPlan = 'starter' | 'pro';
 export type TenantStatus = 'active' | 'suspended';
 export type CurrencyCode = 'INR' | 'USD' | 'AED' | 'GBP' | 'EUR';
 export type MemberStatus = 'active' | 'expiring' | 'expired' | 'paused' | 'pending';
-export type PaymentMethod = 'UPI' | 'Cash' | 'Card' | 'upi' | 'card' | 'cash' | 'bank_transfer';
+export type PaymentMethod =
+  | 'UPI'
+  | 'Cash'
+  | 'Card'
+  | 'Razorpay'
+  | 'upi'
+  | 'card'
+  | 'cash'
+  | 'bank_transfer';
 export type PaymentStatus = 'paid' | 'pending' | 'failed';
 export type AttendanceMethod = 'QR' | 'Manual' | 'qr' | 'staff';
 export type LeadStage = 'New Inquiry' | 'Trial Scheduled' | 'Follow-Up' | 'Converted';
@@ -17,6 +25,8 @@ export type LeadStatus =
   | 'converted'
   | 'lost';
 export type LeadSource = 'Walk-in' | 'Instagram' | 'Referral' | 'Google';
+export type SessionStatus = 'scheduled' | 'completed' | 'cancelled';
+export type InquiryStatus = 'new' | 'contacted' | 'onboarded';
 
 export interface UserProfile {
   uid: string;
@@ -25,6 +35,7 @@ export interface UserProfile {
   role: UserRole;
   tenantId: string | null;
   memberId?: string | null;
+  trainerInviteCode?: string | null;
   createdAt: Timestamp | string;
 }
 
@@ -44,6 +55,19 @@ export interface Tenant {
   taxNumber?: string | null;
   taxRate?: number | null;
   whatsappTemplate?: string | null;
+  createdAt: Timestamp | string;
+}
+
+export interface TrainerInvite {
+  id: string;
+  tenantId: string;
+  code: string;
+  label?: string | null;
+  allowedEmail?: string | null;
+  isActive: boolean;
+  usedByUid?: string | null;
+  usedAt?: string | null;
+  createdByUid: string;
   createdAt: Timestamp | string;
 }
 
@@ -73,6 +97,7 @@ export interface Member {
   expiryDate: string;
   qrCodeToken?: string;
   lastReminderSentAt?: string | null;
+  claimedLookupKey?: string | null;
   createdAt: Timestamp | string;
 }
 
@@ -100,6 +125,15 @@ export interface Payment {
   status: PaymentStatus;
   paidAt?: string;
   invoiceNo?: string;
+  // Immutable invoice tax snapshot captured at payment creation time
+  taxLabel?: string | null;
+  taxNumber?: string | null;
+  taxRate?: number | null;
+  subtotal?: number | null;
+  taxAmount?: number | null;
+  gateway?: string | null;
+  gatewayOrderId?: string | null;
+  gatewayPaymentId?: string | null;
   createdAt: Timestamp | string;
 }
 
@@ -116,6 +150,47 @@ export interface Lead {
   followUpDate?: string | null;
   notes?: string | null;
   convertedMemberId?: string | null;
+  createdAt: Timestamp | string;
+}
+
+export interface PtSession {
+  id: string;
+  tenantId: string;
+  trainerUid: string;
+  trainerName: string;
+  memberId: string;
+  memberName: string;
+  sessionDate: string; // YYYY-MM-DD
+  startTime: string; // HH:mm
+  durationMin: number;
+  focus: string;
+  notes?: string | null;
+  status: SessionStatus;
+  createdAt: Timestamp | string;
+}
+
+export interface WorkoutLog {
+  id: string;
+  tenantId: string;
+  memberId: string;
+  memberUid?: string | null;
+  workoutId: string;
+  dateIso: string; // YYYY-MM-DD
+  completedKeys: string[];
+  totalExercises: number;
+  updatedAt: Timestamp | string;
+  createdAt: Timestamp | string;
+}
+
+export interface OnboardingInquiry {
+  id: string;
+  gymName: string;
+  ownerName: string;
+  email: string;
+  phone?: string | null;
+  memberScale: string;
+  notes?: string | null;
+  status: InquiryStatus;
   createdAt: Timestamp | string;
 }
 
@@ -209,6 +284,7 @@ export const SCHEMA_LIMITS = {
   slugMinLength: 2,
   slugMaxLength: 80,
   slugPattern: /^[a-z0-9-]+$/,
+  inviteCodePattern: /^[A-Z0-9-]{4,32}$/,
   tenantNameMinLength: 2,
   tenantNameMaxLength: 120,
   cityMinLength: 2,

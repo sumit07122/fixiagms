@@ -131,6 +131,38 @@ export function calculateTaxBreakdown(
   };
 }
 
+export interface PaymentTaxSnapshot {
+  taxLabel: string;
+  taxNumber: string | null;
+  taxRate: number;
+  subtotal: number;
+  taxAmount: number;
+}
+
+/**
+ * Snapshots the tenant's active tax configuration onto a payment document so
+ * historical invoices remain immutable if the gym later updates its tax settings.
+ */
+export function buildPaymentTaxSnapshot(
+  amount: number,
+  tenant: {
+    taxLabel?: string | null;
+    taxNumber?: string | null;
+    taxRate?: number | null;
+  } | null | undefined,
+): PaymentTaxSnapshot {
+  const taxLabel = (tenant?.taxLabel?.trim() || 'GST').slice(0, 20);
+  const taxNumber = tenant?.taxNumber?.trim().slice(0, 40) || null;
+  const breakdown = calculateTaxBreakdown(amount, tenant?.taxRate ?? 0);
+  return {
+    taxLabel,
+    taxNumber,
+    taxRate: breakdown.taxRate,
+    subtotal: breakdown.subtotal,
+    taxAmount: breakdown.taxAmount,
+  };
+}
+
 export function isRemindedToday(
   lastReminderSentAt?: string | null,
   now: Date = new Date(),
