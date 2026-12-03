@@ -27,7 +27,15 @@ test('every collection in firebase-blueprint.json has an explicit match block in
     'match /attendance/{attendanceId}',
     'match /leads/{leadId}',
     'match /workouts/{workoutId}',
+    'match /trainerInvites/{inviteId}',
+    'match /ptSessions/{sessionId}',
+    'match /workoutLogs/{logId}',
+    'match /classes/{classId}',
+    'match /classBookings/{bookingId}',
     'match /tenantSlugs/{slug}',
+    'match /saasPayments/{paymentId}',
+    'match /platformConfig/{docId}',
+    'match /onboardingInquiries/{inquiryId}',
   ];
   for (const fragment of expectedMatchFragments) {
     assert.equal(rulesContent.includes(fragment), true, `Missing match block: ${fragment}`);
@@ -94,5 +102,15 @@ test('member auto-linking, pending profiles, and suspended tenant write lockout 
   assert.match(rulesContent, /'memberId'/);
   assert.match(rulesContent, /isTenantActive\(tenantId\)/);
   assert.match(rulesContent, /allow list: if false;/);
+});
+
+test('open trainer self-join is blocked and trial onboarding bounds are enforced', () => {
+  assert.doesNotMatch(rulesContent, /incoming\(\)\.role == 'trainer'/);
+  assert.match(rulesContent, /incoming\(\)\.onboardingFeePaid == false/);
+  assert.match(rulesContent, /incoming\(\)\.subscriptionStatus == 'trialing'/);
+  assert.match(rulesContent, /duration\.value\(15, 'd'\)/);
+  assert.match(rulesContent, /'gymUpiVpa'/);
+  assert.match(rulesContent, /'pending_verification'/);
+  assert.match(rulesContent, /'rejected'/);
 });
 

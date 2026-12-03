@@ -40,6 +40,11 @@
           "maxLength": 128,
           "description": "Linked member document ID inside tenants/{tenantId}/members for member accounts."
         },
+        "trainerInviteCode": {
+          "type": "string",
+          "maxLength": 32,
+          "description": "Consumed trainer invite code when joining a gym."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time",
@@ -79,14 +84,27 @@
         },
         "saasPlan": {
           "type": "string",
-          "enum": ["starter", "pro"],
+          "enum": ["all_in_one", "starter", "pro"],
           "description": "Active SaaS subscription tier for this gym."
         },
         "status": {
           "type": "string",
           "enum": ["active", "suspended"],
-          "description": "Operational lifecycle status controlled by Super Admin."
+          "description": "Moderation lifecycle status controlled by Super Admin."
         },
+        "subscriptionStatus": {
+          "type": "string",
+          "enum": ["trialing", "active", "expired"],
+          "description": "Billing subscription status."
+        },
+        "onboardingFeePaid": { "type": "boolean" },
+        "onboardingFeeInr": { "type": "number" },
+        "monthlyRateInr": { "type": "number" },
+        "trialEndsAt": { "type": "string", "format": "date-time" },
+        "currentPeriodEnd": { "type": "string", "format": "date-time" },
+        "lastPaymentAt": { "type": "string", "format": "date-time" },
+        "gymUpiVpa": { "type": "string", "maxLength": 120 },
+        "gymPayeeName": { "type": "string", "maxLength": 120 },
         "ownerUid": {
           "type": "string",
           "minLength": 1,
@@ -612,6 +630,105 @@
         }
       },
       "required": ["tenantId", "memberId", "createdAt"]
+    },
+    "TrainerInvite": {
+      "title": "TrainerInvite",
+      "description": "Owner-issued single-use invite code for onboarding a trainer.",
+      "type": "object",
+      "properties": {
+        "tenantId": { "type": "string", "maxLength": 128 },
+        "code": { "type": "string", "maxLength": 32 },
+        "isActive": { "type": "boolean" },
+        "createdByUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["tenantId", "code", "isActive", "createdByUid", "createdAt"]
+    },
+    "PtSession": {
+      "title": "PtSession",
+      "description": "Personal training session and split tracker.",
+      "type": "object",
+      "properties": {
+        "tenantId": { "type": "string", "maxLength": 128 },
+        "trainerUid": { "type": "string", "maxLength": 128 },
+        "memberId": { "type": "string", "maxLength": 128 },
+        "sessionDate": { "type": "string", "maxLength": 20 },
+        "status": { "type": "string", "enum": ["scheduled", "completed", "cancelled"] }
+      },
+      "required": ["tenantId", "trainerUid", "memberId", "sessionDate", "status"]
+    },
+    "WorkoutLog": {
+      "title": "WorkoutLog",
+      "description": "Member exercise completion log.",
+      "type": "object",
+      "properties": {
+        "tenantId": { "type": "string", "maxLength": 128 },
+        "memberId": { "type": "string", "maxLength": 128 },
+        "workoutId": { "type": "string", "maxLength": 128 },
+        "dateIso": { "type": "string", "maxLength": 20 }
+      },
+      "required": ["tenantId", "memberId", "workoutId", "dateIso"]
+    },
+    "GymClass": {
+      "title": "GymClass",
+      "description": "Scheduled group class or batch slot.",
+      "type": "object",
+      "properties": {
+        "tenantId": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "maxLength": 120 },
+        "dateIso": { "type": "string", "maxLength": 20 },
+        "capacity": { "type": "number" },
+        "bookedCount": { "type": "number" },
+        "status": { "type": "string", "enum": ["scheduled", "cancelled"] }
+      },
+      "required": ["tenantId", "title", "dateIso", "capacity", "bookedCount", "status"]
+    },
+    "ClassBooking": {
+      "title": "ClassBooking",
+      "description": "Member booking for a gym class.",
+      "type": "object",
+      "properties": {
+        "tenantId": { "type": "string", "maxLength": 128 },
+        "classId": { "type": "string", "maxLength": 128 },
+        "memberId": { "type": "string", "maxLength": 128 },
+        "status": { "type": "string", "enum": ["booked", "cancelled"] }
+      },
+      "required": ["tenantId", "classId", "memberId", "status"]
+    },
+    "SaasPayment": {
+      "title": "SaasPayment",
+      "description": "Platform SaaS onboarding and monthly subscription payments.",
+      "type": "object",
+      "properties": {
+        "orderId": { "type": "string", "maxLength": 128 },
+        "tenantId": { "type": "string", "maxLength": 128 },
+        "amountInr": { "type": "number" },
+        "gateway": { "type": "string", "enum": ["manual_upi", "upi_micro_gateway", "cashfree"] },
+        "status": { "type": "string" }
+      },
+      "required": ["orderId", "tenantId", "amountInr", "gateway", "status"]
+    },
+    "PlatformBillingConfig": {
+      "title": "PlatformBillingConfig",
+      "description": "Platform payment gateway and merchant settings.",
+      "type": "object",
+      "properties": {
+        "merchantName": { "type": "string", "maxLength": 120 },
+        "upiVpa": { "type": "string", "maxLength": 120 }
+      },
+      "required": ["merchantName", "upiVpa"]
+    },
+    "OnboardingInquiry": {
+      "title": "OnboardingInquiry",
+      "description": "Public demo and onboarding inquiry submitted from Contact page.",
+      "type": "object",
+      "properties": {
+        "gymName": { "type": "string", "maxLength": 120 },
+        "ownerName": { "type": "string", "maxLength": 120 },
+        "email": { "type": "string", "maxLength": 254 },
+        "status": { "type": "string", "enum": ["new", "contacted", "onboarded"] }
+      },
+      "required": ["gymName", "ownerName", "email", "status"]
     }
   },
   "firestore": {
@@ -654,6 +771,38 @@
     "/tenants/{tenantId}/workouts/{workoutId}": {
       "schema": { "$ref": "#/entities/WorkoutPlan" },
       "description": "AI-generated workout and diet plans assigned to members within a tenant."
+    },
+    "/tenants/{tenantId}/trainerInvites/{inviteId}": {
+      "schema": { "$ref": "#/entities/TrainerInvite" },
+      "description": "Owner-generated single-use invite codes for onboarding trainers."
+    },
+    "/tenants/{tenantId}/ptSessions/{sessionId}": {
+      "schema": { "$ref": "#/entities/PtSession" },
+      "description": "Personal training sessions and commission splits scoped to a tenant."
+    },
+    "/tenants/{tenantId}/workoutLogs/{logId}": {
+      "schema": { "$ref": "#/entities/WorkoutLog" },
+      "description": "Member workout exercise completion logs scoped to a tenant."
+    },
+    "/tenants/{tenantId}/classes/{classId}": {
+      "schema": { "$ref": "#/entities/GymClass" },
+      "description": "Scheduled group classes scoped to a tenant."
+    },
+    "/tenants/{tenantId}/classBookings/{bookingId}": {
+      "schema": { "$ref": "#/entities/ClassBooking" },
+      "description": "Member class seat reservations scoped to a tenant."
+    },
+    "/saasPayments/{paymentId}": {
+      "schema": { "$ref": "#/entities/SaasPayment" },
+      "description": "FIXIA GMS platform onboarding and monthly subscription payment ledger."
+    },
+    "/platformConfig/{docId}": {
+      "schema": { "$ref": "#/entities/PlatformBillingConfig" },
+      "description": "Platform-level gateway, UPI, and legal merchant configuration."
+    },
+    "/onboardingInquiries/{inquiryId}": {
+      "schema": { "$ref": "#/entities/OnboardingInquiry" },
+      "description": "Public demo and onboarding leads submitted via /contact."
     }
   }
 }
