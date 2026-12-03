@@ -3,6 +3,19 @@ import fs from 'node:fs';
 import path from 'node:path';
 import express from 'express';
 import { createGeminiClient, handleGenerateAiPlan } from './src/server/aiHandler';
+import {
+  handleBillingStatus,
+  handleCashfreeVerify,
+  handleCashfreeWebhook,
+  handleCreateCashfreeOrder,
+  handleCreateUpiOrder,
+  handlePublicContactSubmit,
+  handleSuperAdminReviewUtr,
+  handleUpiWebhook,
+  handleVerifyUpiUtr,
+} from './src/server/routes/billingRoutes';
+
+type RawBodyRequest = express.Request & { rawBody?: string };
 
 const PORT = Number(process.env.PORT || 3000);
 const isProduction = process.env.NODE_ENV === 'production';
@@ -13,7 +26,7 @@ async function startServer() {
     express.json({
       limit: '256kb',
       verify: (req, _res, buf) => {
-        (req as express.Request & { rawBody?: string }).rawBody = buf.toString('utf8');
+        (req as RawBodyRequest).rawBody = buf.toString('utf8');
       },
     }),
   );
@@ -30,6 +43,86 @@ async function startServer() {
     const result = await handleGenerateAiPlan({
       authHeader: req.headers.authorization,
       body: req.body,
+    });
+    return res.status(result.status).json(result.body);
+  });
+
+  app.post('/api/billing/upi/create-order', async (req, res) => {
+    const result = await handleCreateUpiOrder({
+      authHeader: req.headers.authorization,
+      body: req.body,
+    });
+    return res.status(result.status).json(result.body);
+  });
+
+  app.post('/api/billing/upi/verify-utr', async (req, res) => {
+    const result = await handleVerifyUpiUtr({
+      authHeader: req.headers.authorization,
+      body: req.body,
+    });
+    return res.status(result.status).json(result.body);
+  });
+
+  app.get('/api/billing/status', async (req, res) => {
+    const result = await handleBillingStatus({
+      authHeader: req.headers.authorization,
+      query: req.query as Record<string, string | string[] | undefined>,
+    });
+    return res.status(result.status).json(result.body);
+  });
+
+  app.post('/api/billing/cashfree/create-order', async (req, res) => {
+    const result = await handleCreateCashfreeOrder({
+      authHeader: req.headers.authorization,
+      body: req.body,
+    });
+    return res.status(result.status).json(result.body);
+  });
+
+  app.post('/api/billing/cashfree/verify', async (req, res) => {
+    const result = await handleCashfreeVerify({
+      authHeader: req.headers.authorization,
+      body: req.body,
+    });
+    return res.status(result.status).json(result.body);
+  });
+
+  app.post('/api/webhooks/upi', async (req, res) => {
+    const rawReq = req as RawBodyRequest;
+    const rawBody = rawReq.rawBody ?? JSON.stringify(req.body ?? {});
+    const result = await handleUpiWebhook({
+      rawBody,
+      headers: req.headers,
+    });
+    return res.status(result.status).json(result.body);
+  });
+
+  app.post('/api/webhooks/cashfree', async (req, res) => {
+    const rawReq = req as RawBodyRequest;
+    const rawBody = rawReq.rawBody ?? JSON.stringify(req.body ?? {});
+    const result = await handleCashfreeWebhook({
+      rawBody,
+      headers: req.headers,
+    });
+    return res.status(result.status).json(result.body);
+  });
+
+  app.post('/api/admin/billing/review-utr', async (req, res) => {
+    const result = await handleSuperAdminReviewUtr({
+      authHeader: req.headers.authorization,
+      body: req.body,
+    });
+    return res.status(result.status).json(result.body);
+  });
+
+  app.post('/api/public/contact', async (req, res) => {
+    const forwarded = req.headers['x-forwarded-for'];
+    const ip = Array.isArray(forwarded)
+      ? forwarded[0]
+      : forwarded?.split(',')[0]?.trim() || req.ip || 'unknown';
+    const result = await handlePublicContactSubmit({
+      body: req.body,
+      ip,
     });
     return res.status(result.status).json(result.body);
   });
