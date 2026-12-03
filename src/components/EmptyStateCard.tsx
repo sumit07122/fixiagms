@@ -46,16 +46,16 @@ export function EmptyStateCard({
           {acknowledged && !onAction ? (
             <>
               <Check className="h-4 w-4" aria-hidden="true" />
-              Ready for Workflow Wiring
+              Ready to Add
             </>
           ) : (
             actionLabel
           )}
         </button>
         {acknowledged && !onAction && (
-          <p className="text-xs text-emerald-700 dark:text-lime-400">
+          <p className="text-xs text-[#65a30d] dark:text-[#82cb15]">
             {nextStepHint ||
-              'This tenant-scoped Firestore collection is provisioned and ready for the next build step.'}
+              'Your gym workspace is ready. Use the button above whenever you want to add new records.'}
           </p>
         )}
       </div>

@@ -18,7 +18,7 @@ function formatErrorMessage(error: Error): string {
       path?: string;
     };
     if (parsed && parsed.error && parsed.operationType) {
-      return `Permission or data error during ${parsed.operationType} on ${parsed.path || 'Firestore'}: ${parsed.error}`;
+      return `Unable to complete action (${parsed.operationType}): ${parsed.error}`;
     }
   } catch {
     // Plain error message

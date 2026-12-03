@@ -12,7 +12,7 @@ import { useAuth } from '../../context/AuthContext';
 function formatAuthError(error: unknown): string {
   const raw = error instanceof Error ? error.message : String(error);
   if (raw.includes('auth/operation-not-allowed')) {
-    return 'Email/Password sign-in is not yet enabled in Firebase Console (Authentication -> Sign-in method). Use Google Sign-In or enable Email/Password.';
+    return 'Email/Password sign-in is not enabled right now. Please continue with Google Sign-In.';
   }
   if (raw.includes('auth/invalid-credential') || raw.includes('auth/wrong-password')) {
     return 'Invalid email or password. Please check your credentials and try again.';
@@ -31,7 +31,7 @@ function formatAuthError(error: unknown): string {
 
 interface AuthCardProps {
   initialMode?: 'signin' | 'signup';
-  selectedPlanHint?: 'starter' | 'pro' | null;
+  selectedPlanHint?: 'all_in_one' | 'starter' | 'pro' | null;
   headingId?: string;
 }
 
@@ -146,8 +146,7 @@ export function AuthCard({
             <span className="font-medium text-zinc-950 dark:text-zinc-100">
               {firebaseUser.email}
             </span>
-            . Verified email is required by Firestore security rules before creating or joining a
-            gym.
+            . Please confirm your email address before creating or joining a gym workspace.
           </p>
         </div>
 
@@ -204,14 +203,14 @@ export function AuthCard({
     <div className="space-y-5">
       <div className="space-y-1 pr-6">
         <h2 id={headingId} className="text-2xl font-bold tracking-tight">
-          {mode === 'signin' ? 'Sign in to FIXIA GymOS' : 'Create your account'}
+          {mode === 'signin' ? 'Sign in to Fixia GMS' : 'Create your account'}
         </h2>
         <p className="text-sm text-zinc-600 dark:text-zinc-400">
           {mode === 'signin'
             ? 'Continue with Google or your email credentials.'
-            : selectedPlanHint === 'pro'
-              ? 'Create your account to launch on the Pro ₹2,499/mo tier.'
-              : 'Sign up to register your gym or join with a Gym Code.'}
+            : selectedPlanHint
+              ? 'Start your 14-day free trial — ₹4,999 one-time setup, then ₹999/mo (No GST).'
+              : 'Sign up to launch your gym or join with a Gym Code.'}
         </p>
       </div>
 
@@ -386,8 +385,8 @@ export function AuthCard({
       </form>
 
       <div className="flex items-center gap-2 text-xs text-zinc-500 dark:text-zinc-400 pt-1">
-        <ShieldCheck className="h-4 w-4 text-emerald-600 dark:text-lime-400 shrink-0" />
-        <span>Protected by Firebase Authentication &amp; tenant-scoped rules.</span>
+        <ShieldCheck className="h-4 w-4 text-[#65a30d] dark:text-[#82cb15] shrink-0" />
+        <span>Bank-grade encryption &amp; private gym workspaces.</span>
       </div>
     </div>
   );

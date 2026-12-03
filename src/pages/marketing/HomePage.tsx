@@ -1,406 +1,386 @@
-import { Link, useOutletContext } from 'react-router-dom';
 import {
   ArrowRight,
-  Check,
+  CalendarCheck,
+  CheckCircle2,
   CreditCard,
-  MessageSquare,
+  Dumbbell,
+  MessageCircle,
   QrCode,
+  ShieldCheck,
   Sparkles,
+  TrendingUp,
+  Users,
 } from 'lucide-react';
+import { Link, useOutletContext } from 'react-router-dom';
+import heroShowcaseImg from '../../assets/images/hero_fixia_gms_showcase.jpg';
 import type { MarketingOutletContext } from '../../components/marketing/MarketingLayout';
-import heroGymFloorImg from '../../assets/images/hero_gym_floor_1796146269965.jpg';
-import featureQrCheckinImg from '../../assets/images/feature_qr_checkin_1796146271864.jpg';
-import featureAiCoachImg from '../../assets/images/feature_ai_coach_1796146271855.jpg';
+
+const LAUNCH_STEPS = [
+  {
+    step: '01',
+    title: 'Create your gym in 60 seconds',
+    description:
+      'Enter your gym name, city, and UPI ID. You immediately get your private Gym Code and 14-day free trial.',
+  },
+  {
+    step: '02',
+    title: 'Add or import your members',
+    description:
+      'Upload your existing Excel or CSV member list in one click and set up your monthly, quarterly, or annual plans.',
+  },
+  {
+    step: '03',
+    title: 'Automate check-ins & UPI renewals',
+    description:
+      'Members scan their phone QR at your desk, pay fees straight to your UPI ID, and get 1-tap WhatsApp reminders.',
+  },
+] as const;
 
 export function HomePage() {
   const { openAuthModal } = useOutletContext<MarketingOutletContext>();
 
   return (
-    <>
-      {/* Hero Section */}
-      <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-10 pb-16 lg:pt-16 lg:pb-24">
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-center">
-          <div className="lg:col-span-5 space-y-6">
-            <p className="text-xs font-semibold uppercase tracking-widest text-emerald-700 dark:text-lime-400">
-              Multi-Tenant Gym Operating System
-            </p>
-            <h1 className="font-display font-bold tracking-tight leading-[1.06] text-balance text-[clamp(2.25rem,4vw,3.5rem)] text-zinc-950 dark:text-zinc-50">
-              Every member, check-in, GST invoice, and training plan in one workspace.
-            </h1>
-            <p className="text-base text-zinc-600 dark:text-zinc-400 leading-relaxed max-w-lg">
-              Built for independent gyms and multi-branch strength studios. Run front-desk QR
-              scanning, 1-click WhatsApp renewals, walk-in leads, and AI coaching across isolated
-              tenant consoles.
-            </p>
+    <div className="bg-[#f8fafc] dark:bg-[#0a0c10]">
+      {/* Hero Section — Dark/Lime High-Contrast Multi-Device Showcase */}
+      <section className="relative overflow-hidden bg-[#0a0c10] text-white border-b border-zinc-800/80">
+        <div className="fixia-hero-glow fixia-grid-bg absolute inset-0 pointer-events-none" />
+        <div className="relative max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-12 pb-16 sm:pt-16 sm:pb-24">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-center">
+            {/* Hero Left Copy */}
+            <div className="lg:col-span-6 space-y-6 text-center lg:text-left">
+              <div className="inline-flex items-center gap-2 rounded-full border border-[#82cb15]/30 bg-[#82cb15]/10 px-3.5 py-1.5 text-xs font-semibold text-[#82cb15]">
+                <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Built for Indian Gyms &amp; Fitness Studios · 14-Day Free Trial</span>
+              </div>
 
-            <div className="flex flex-wrap items-center gap-3 pt-1">
-              <button
-                type="button"
-                onClick={() => openAuthModal('signup', 'starter')}
-                className="h-12 px-6 rounded-lg bg-emerald-600 hover:bg-emerald-700 dark:bg-emerald-500 dark:hover:bg-emerald-400 text-white dark:text-zinc-950 text-sm font-semibold inline-flex items-center gap-2 transition-colors whitespace-nowrap cursor-pointer"
-              >
-                Start Free Workspace
-                <ArrowRight className="h-4 w-4" aria-hidden="true" />
-              </button>
-              <Link
-                to="/features"
-                className="h-12 px-5 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 hover:bg-zinc-100 dark:hover:bg-zinc-800 text-sm font-semibold text-zinc-900 dark:text-zinc-100 inline-flex items-center transition-colors whitespace-nowrap"
-              >
-                Explore Features
-              </Link>
+              <h1 className="text-3xl sm:text-5xl lg:text-[3.35rem] font-bold tracking-tight leading-[1.08] text-white">
+                Stop running your gym on{' '}
+                <span className="text-zinc-400 line-through decoration-[#82cb15]/70">
+                  registers &amp; Excel.
+                </span>{' '}
+                <span className="text-[#82cb15]">Manage everything in one clean app.</span>
+              </h1>
+
+              <p className="text-base sm:text-lg text-zinc-300 max-w-xl mx-auto lg:mx-0 leading-relaxed">
+                Fixia GMS helps gym owners track active members, collect direct UPI renewals with
+                digital invoices, send 1-tap WhatsApp reminders, schedule group classes, and equip
+                trainers — all from any phone or desk browser.
+              </p>
+
+              <div className="flex flex-col sm:flex-row items-center justify-center lg:justify-start gap-3 pt-1">
+                <button
+                  type="button"
+                  onClick={() => openAuthModal('signup', 'all_in_one')}
+                  className="w-full sm:w-auto h-12 px-7 rounded-xl bg-[#82cb15] hover:bg-[#75b812] text-[#0a0c10] font-semibold text-base inline-flex items-center justify-center gap-2 transition-all shadow-lg shadow-[#82cb15]/20 cursor-pointer"
+                >
+                  Start 14-Day Free Trial
+                  <ArrowRight className="h-4 w-4" aria-hidden="true" />
+                </button>
+                <Link
+                  to="/pricing"
+                  className="w-full sm:w-auto h-12 px-6 rounded-xl border border-zinc-700 hover:border-zinc-500 bg-[#12151c] text-white font-medium text-base inline-flex items-center justify-center gap-2 transition-colors"
+                >
+                  See Flat Pricing — ₹999/mo
+                </Link>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-center lg:justify-start gap-x-6 gap-y-2 pt-2 text-xs text-zinc-400">
+                <span className="inline-flex items-center gap-1.5">
+                  <CheckCircle2 className="h-4 w-4 text-[#82cb15]" />
+                  No credit card required
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <CheckCircle2 className="h-4 w-4 text-[#82cb15]" />
+                  ₹4,999 setup + ₹999/mo · Zero GST
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <CheckCircle2 className="h-4 w-4 text-[#82cb15]" />
+                  No biometric hardware needed
+                </span>
+              </div>
             </div>
 
-            <div className="pt-4 border-t border-zinc-200 dark:border-zinc-800 grid grid-cols-3 gap-3 sm:gap-4">
-              <div>
-                <p className="font-mono text-base sm:text-lg font-bold tabular-nums whitespace-nowrap text-zinc-950 dark:text-zinc-50">
-                  4 Portals
-                </p>
-                <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
-                  Owner · Trainer · Member
-                </p>
-              </div>
-              <div>
-                <p className="font-mono text-base sm:text-lg font-bold tabular-nums whitespace-nowrap text-zinc-950 dark:text-zinc-50">
-                  QR Guard
-                </p>
-                <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
-                  2-hr duplicate block
-                </p>
-              </div>
-              <div>
-                <p className="font-mono text-base sm:text-lg font-bold tabular-nums whitespace-nowrap text-emerald-700 dark:text-lime-400">
-                  ₹999/mo
-                </p>
-                <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
-                  Starter · No lock-in
-                </p>
-              </div>
-            </div>
-          </div>
-
-          <div className="lg:col-span-7">
-            <div className="rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-zinc-900 overflow-hidden shadow-xl">
-              <div className="aspect-video w-full overflow-hidden bg-zinc-900">
+            {/* Hero Right Showcase */}
+            <div className="lg:col-span-6 relative">
+              <div className="relative rounded-2xl border border-zinc-800 bg-[#12151c] p-2 sm:p-3 shadow-2xl">
                 <img
-                  src={heroGymFloorImg}
-                  alt="Modern strength and conditioning studio floor managed with FIXIA GymOS"
-                  referrerPolicy="no-referrer"
-                  className="w-full h-full object-cover"
+                  src={heroShowcaseImg}
+                  alt="Fixia GMS gym management dashboard and mobile member QR pass showcase"
+                  className="w-full h-auto rounded-xl object-cover"
                 />
-              </div>
-              <div className="px-5 py-3.5 bg-zinc-950 text-zinc-300 border-t border-zinc-800 flex flex-wrap items-center justify-between gap-2 text-xs">
-                <span className="font-medium text-zinc-100">
-                  FIXIA GymOS · Live Floor Operations
-                </span>
-                <span className="font-mono text-zinc-400">
-                  Front Desk QR · GST Receipts · Offline PWA Ready
-                </span>
+
+                {/* Floating Stat Pill Top Left */}
+                <div className="hidden sm:flex items-center gap-3 rounded-xl border border-zinc-700/80 bg-[#0a0c10]/95 backdrop-blur-md px-3.5 py-2.5 shadow-xl absolute -top-4 -left-4">
+                  <span className="h-9 w-9 rounded-lg bg-[#82cb15]/15 text-[#82cb15] flex items-center justify-center shrink-0">
+                    <TrendingUp className="h-4 w-4" />
+                  </span>
+                  <div>
+                    <p className="text-[11px] text-zinc-400">Monthly Renewals</p>
+                    <p className="text-sm font-bold font-mono tabular-nums text-white">
+                      ₹1,84,500 collected
+                    </p>
+                  </div>
+                </div>
+
+                {/* Floating Stat Pill Bottom Right */}
+                <div className="hidden sm:flex items-center gap-2.5 rounded-xl border border-[#25d366]/40 bg-[#0a0c10]/95 backdrop-blur-md px-3.5 py-2.5 shadow-xl absolute -bottom-4 -right-3">
+                  <span className="h-8 w-8 rounded-lg bg-[#25d366]/15 text-[#25d366] flex items-center justify-center shrink-0">
+                    <MessageCircle className="h-4 w-4" />
+                  </span>
+                  <div>
+                    <p className="text-[11px] text-zinc-400">WhatsApp Reminder</p>
+                    <p className="text-xs font-semibold text-white">
+                      12 expiring members alerted
+                    </p>
+                  </div>
+                </div>
               </div>
             </div>
           </div>
         </div>
       </section>
 
-      {/* Asymmetric Feature Overview */}
-      <section className="border-t border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900/50 py-16 lg:py-24">
+      {/* Metrics Strip */}
+      <section className="border-b border-zinc-200 dark:border-zinc-800/80 bg-white dark:bg-[#12151c]">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 grid grid-cols-2 lg:grid-cols-4 gap-6 text-center">
+          <div>
+            <p className="text-2xl sm:text-3xl font-bold font-display text-zinc-950 dark:text-white">
+              ₹4,999
+            </p>
+            <p className="text-xs sm:text-sm text-zinc-500 dark:text-zinc-400 mt-1">
+              One-time setup (incl. Month 1)
+            </p>
+          </div>
+          <div>
+            <p className="text-2xl sm:text-3xl font-bold font-display text-[#65a30d] dark:text-[#82cb15]">
+              ₹999<span className="text-sm font-normal text-zinc-500">/mo</span>
+            </p>
+            <p className="text-xs sm:text-sm text-zinc-500 dark:text-zinc-400 mt-1">
+              Flat price · Zero GST ever
+            </p>
+          </div>
+          <div>
+            <p className="text-2xl sm:text-3xl font-bold font-display text-zinc-950 dark:text-white">
+              Unlimited
+            </p>
+            <p className="text-xs sm:text-sm text-zinc-500 dark:text-zinc-400 mt-1">
+              Members, Trainers &amp; Classes
+            </p>
+          </div>
+          <div>
+            <p className="text-2xl sm:text-3xl font-bold font-display text-zinc-950 dark:text-white">
+              0% Fee
+            </p>
+            <p className="text-xs sm:text-sm text-zinc-500 dark:text-zinc-400 mt-1">
+              Direct member UPI to your bank
+            </p>
+          </div>
+        </div>
+      </section>
+
+      {/* 3 Steps Section */}
+      <section className="py-16 sm:py-24">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-12">
+          <div className="text-center max-w-2xl mx-auto space-y-3">
+            <p className="text-xs font-semibold uppercase tracking-widest text-[#65a30d] dark:text-[#82cb15]">
+              Go Live Today
+            </p>
+            <h2 className="text-3xl sm:text-4xl font-bold tracking-tight text-zinc-950 dark:text-white">
+              Launch your club&apos;s digital desk in under 10 minutes
+            </h2>
+            <p className="text-base text-zinc-600 dark:text-zinc-400">
+              Designed for busy gym owners and front-desk staff — zero technical setup required.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+            {LAUNCH_STEPS.map((item) => (
+              <div
+                key={item.step}
+                className="rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#12151c] p-7 space-y-4"
+              >
+                <span className="inline-flex h-10 w-10 items-center justify-center rounded-xl bg-[#0a0c10] dark:bg-[#82cb15] text-[#82cb15] dark:text-[#0a0c10] font-mono text-sm font-bold">
+                  {item.step}
+                </span>
+                <h3 className="text-xl font-bold text-zinc-950 dark:text-white">{item.title}</h3>
+                <p className="text-sm leading-relaxed text-zinc-600 dark:text-zinc-400">
+                  {item.description}
+                </p>
+              </div>
+            ))}
+          </div>
+        </div>
+      </section>
+
+      {/* Interactive Product Highlights (Mock UI Cards — Zero Stock Photos) */}
+      <section className="py-16 sm:py-24 bg-white dark:bg-[#12151c] border-y border-zinc-200 dark:border-zinc-800/80">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-14">
           <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
-            <div className="max-w-2xl space-y-3">
-              <p className="text-xs font-semibold uppercase tracking-widest text-emerald-700 dark:text-lime-400">
-                Core Modules
+            <div className="space-y-2 max-w-2xl">
+              <p className="text-xs font-semibold uppercase tracking-widest text-[#65a30d] dark:text-[#82cb15]">
+                Everything Included
               </p>
-              <h2 className="font-display text-3xl sm:text-4xl font-bold tracking-tight text-balance">
-                Purpose-built tooling from front-desk scan to renewal receipt.
+              <h2 className="text-3xl sm:text-4xl font-bold tracking-tight text-zinc-950 dark:text-white">
+                Built around daily gym cashflow &amp; retention
               </h2>
             </div>
             <Link
               to="/features"
-              className="inline-flex items-center gap-1.5 text-sm font-semibold text-emerald-700 dark:text-lime-400 hover:underline whitespace-nowrap"
+              className="text-sm font-semibold text-[#65a30d] dark:text-[#82cb15] inline-flex items-center gap-1.5 hover:underline"
             >
-              See all 6 modules
-              <ArrowRight className="h-4 w-4" aria-hidden="true" />
+              Explore all capabilities
+              <ArrowRight className="h-4 w-4" />
             </Link>
           </div>
 
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-            <article className="lg:col-span-7 rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900 overflow-hidden flex flex-col justify-between">
-              <div className="p-6 sm:p-8 space-y-3">
-                <div className="flex items-center justify-between text-xs font-mono text-zinc-500 dark:text-zinc-400">
-                  <span>01 · FRONT DESK ACCESS</span>
-                  <QrCode className="h-4 w-4 text-emerald-600 dark:text-lime-400" aria-hidden="true" />
-                </div>
-                <h3 className="text-xl sm:text-2xl font-bold tracking-tight">
-                  Webcam QR Check-In &amp; Auto-Expiry
-                </h3>
-                <p className="text-sm text-zinc-600 dark:text-zinc-400 leading-relaxed max-w-xl">
-                  Members display their scannable pass in the mobile PWA. Reception scans via any
-                  laptop or tablet webcam—verifying active status and preventing duplicate entries
-                  within 2 hours.
-                </p>
-              </div>
-              <div className="aspect-[16/10] w-full overflow-hidden border-t border-zinc-200 dark:border-zinc-800 bg-zinc-900">
-                <img
-                  src={featureQrCheckinImg}
-                  alt="Member scanning digital QR membership pass at a gym reception desk"
-                  referrerPolicy="no-referrer"
-                  className="w-full h-full object-cover"
-                />
-              </div>
-            </article>
-
-            <article className="lg:col-span-5 rounded-2xl border border-zinc-800 bg-zinc-950 text-zinc-50 p-6 sm:p-8 flex flex-col justify-between gap-8">
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
+            {/* Highlight 1: Direct UPI & Receipts */}
+            <div className="rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-[#f8fafc] dark:bg-[#0a0c10] p-6 sm:p-8 flex flex-col justify-between gap-6">
               <div className="space-y-3">
-                <div className="flex items-center justify-between text-xs font-mono text-zinc-400">
-                  <span>02 · BILLING &amp; GST</span>
-                  <CreditCard className="h-4 w-4 text-lime-400" aria-hidden="true" />
+                <div className="h-10 w-10 rounded-xl bg-[#82cb15]/15 text-[#65a30d] dark:text-[#82cb15] flex items-center justify-center">
+                  <CreditCard className="h-5 w-5" />
                 </div>
-                <h3 className="text-xl sm:text-2xl font-bold tracking-tight">
-                  Payments Ledger &amp; Printable Tax Invoices
+                <h3 className="text-xl font-bold text-zinc-950 dark:text-white">
+                  Direct Member UPI Renewals &amp; Branded Receipts
                 </h3>
-                <p className="text-sm text-zinc-400 leading-relaxed">
-                  Log UPI, Cash, or Card payments in one click. Automatically calculate GST/tax
-                  breakdowns from your gym settings and print clean thermal or A4 receipts.
+                <p className="text-sm text-zinc-600 dark:text-zinc-400">
+                  Members pay fees straight to your gym&apos;s UPI ID using GPay, PhonePe, or Paytm
+                  and enter their 12-digit reference. You approve in one click and issue an instant
+                  printable receipt.
                 </p>
               </div>
-
-              <div className="rounded-xl border border-zinc-800 bg-zinc-900 p-5 font-mono text-xs space-y-3">
-                <div className="flex items-center justify-between border-b border-zinc-800 pb-3">
-                  <span className="font-semibold text-zinc-100">TAX INVOICE · INV-2026-0108</span>
-                  <span className="text-lime-400">PAID · UPI</span>
-                </div>
-                <div className="space-y-1.5 text-zinc-400">
-                  <div className="flex justify-between">
-                    <span>Quarterly Strength Pass (90d)</span>
-                    <span className="tabular-nums text-zinc-200">₹5,508</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span>GST (18%) · GSTIN Verified</span>
-                    <span className="tabular-nums text-zinc-200">₹991</span>
-                  </div>
-                </div>
-                <div className="flex justify-between border-t border-zinc-800 pt-3 text-sm font-bold text-white">
-                  <span>Grand Total</span>
-                  <span className="tabular-nums text-lime-400">₹6,499</span>
-                </div>
-              </div>
-            </article>
-
-            <article className="lg:col-span-5 rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900 p-6 sm:p-8 flex flex-col justify-between gap-8">
-              <div className="space-y-3">
-                <div className="flex items-center justify-between text-xs font-mono text-zinc-500 dark:text-zinc-400">
-                  <span>03 · RETENTION &amp; LEADS</span>
-                  <MessageSquare className="h-4 w-4 text-emerald-600 dark:text-lime-400" aria-hidden="true" />
-                </div>
-                <h3 className="text-xl sm:text-2xl font-bold tracking-tight">
-                  1-Click WhatsApp Reminders &amp; Walk-In CRM
-                </h3>
-                <p className="text-sm text-zinc-600 dark:text-zinc-400 leading-relaxed">
-                  Spot memberships expiring in the next 7 days and open a pre-filled WhatsApp
-                  renewal message. Convert walk-in trial leads straight into paid members.
-                </p>
-              </div>
-
-              <div className="space-y-2.5 border-t border-zinc-200 dark:border-zinc-800 pt-5 text-sm">
-                <div className="flex items-center justify-between">
-                  <span className="font-medium text-zinc-900 dark:text-zinc-100">
-                    New Inquiry · Instagram / Walk-In
-                  </span>
-                  <span className="font-mono text-xs text-zinc-500 dark:text-zinc-400">Stage 01</span>
-                </div>
-                <div className="flex items-center justify-between">
-                  <span className="font-medium text-zinc-900 dark:text-zinc-100">
-                    Trial Scheduled · Follow-Up Date
-                  </span>
-                  <span className="font-mono text-xs text-zinc-500 dark:text-zinc-400">Stage 02</span>
-                </div>
-                <div className="flex items-center justify-between">
-                  <span className="font-medium text-emerald-700 dark:text-lime-400">
-                    Converted &rarr; Auto-Created Member &amp; QR Pass
-                  </span>
-                  <span className="font-mono text-xs text-emerald-700 dark:text-lime-400">Done</span>
-                </div>
-              </div>
-            </article>
-
-            <article className="lg:col-span-7 rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900 overflow-hidden flex flex-col justify-between">
-              <div className="p-6 sm:p-8 space-y-3">
-                <div className="flex items-center justify-between text-xs font-mono text-zinc-500 dark:text-zinc-400">
-                  <span>04 · TRAINER &amp; MEMBER PORTAL</span>
-                  <Sparkles className="h-4 w-4 text-emerald-600 dark:text-lime-400" aria-hidden="true" />
-                </div>
-                <h3 className="text-xl sm:text-2xl font-bold tracking-tight">
-                  AI Workout &amp; Diet Coach for Trainers
-                </h3>
-                <p className="text-sm text-zinc-600 dark:text-zinc-400 leading-relaxed max-w-xl">
-                  Trainers generate structured multi-day splits and Indian or global meal plans
-                  tailored around injuries and calorie targets, then assign them directly to the
-                  member&apos;s interactive workout checklist.
-                </p>
-              </div>
-              <div className="aspect-[16/10] w-full overflow-hidden border-t border-zinc-200 dark:border-zinc-800 bg-zinc-900">
-                <img
-                  src={featureAiCoachImg}
-                  alt="Strength coach reviewing an AI-generated workout split on a tablet with a gym member"
-                  referrerPolicy="no-referrer"
-                  className="w-full h-full object-cover"
-                />
-              </div>
-            </article>
-          </div>
-        </div>
-      </section>
-
-      {/* Role Portals Snapshot */}
-      <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-16 lg:py-24 space-y-10">
-        <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
-          <div className="max-w-2xl space-y-3">
-            <p className="text-xs font-semibold uppercase tracking-widest text-emerald-700 dark:text-lime-400">
-              Multi-Role Architecture
-            </p>
-            <h2 className="font-display text-3xl sm:text-4xl font-bold tracking-tight text-balance">
-              Dedicated interfaces for every role on your floor.
-            </h2>
-          </div>
-          <Link
-            to="/portals"
-            className="inline-flex items-center gap-1.5 text-sm font-semibold text-emerald-700 dark:text-lime-400 hover:underline whitespace-nowrap"
-          >
-            Explore portals &amp; auto-linking
-            <ArrowRight className="h-4 w-4" aria-hidden="true" />
-          </Link>
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
-          {[
-            {
-              tag: 'DESKTOP CONSOLE',
-              title: 'Gym Owner',
-              copy: 'Live revenue KPIs, membership plans, member CRUD, GST receipts, WhatsApp reminders, and Leads CRM.',
-            },
-            {
-              tag: 'MOBILE PWA',
-              title: 'Floor Trainer',
-              copy: 'Client roster, live floor check-ins, and AI Workout & Diet Coach plan builder with WhatsApp sharing.',
-            },
-            {
-              tag: 'MOBILE PWA',
-              title: 'Gym Member',
-              copy: 'Auto-linked scannable QR entry pass, interactive exercise & meal checklist, and attendance history.',
-            },
-            {
-              tag: 'PLATFORM ADMIN',
-              title: 'SaaS Control',
-              copy: 'Multi-tenant gym directory, Starter vs Pro quotas, and instant active/suspended lifecycle controls.',
-            },
-          ].map((portal) => (
-            <div
-              key={portal.title}
-              className="rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-6 space-y-3"
-            >
-              <p className="font-mono text-xs text-emerald-700 dark:text-lime-400">{portal.tag}</p>
-              <h3 className="text-lg font-bold">{portal.title}</h3>
-              <p className="text-sm text-zinc-600 dark:text-zinc-400 leading-relaxed">
-                {portal.copy}
-              </p>
-            </div>
-          ))}
-        </div>
-      </section>
-
-      {/* Pricing Preview */}
-      <section className="border-t border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900/50 py-16 lg:py-24">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-10">
-          <div className="max-w-2xl mx-auto text-center space-y-3">
-            <p className="text-xs font-semibold uppercase tracking-widest text-emerald-700 dark:text-lime-400">
-              Simple SaaS Pricing
-            </p>
-            <h2 className="font-display text-3xl sm:text-4xl font-bold tracking-tight text-balance">
-              Start lean, upgrade when your floor fills up.
-            </h2>
-            <p className="text-sm sm:text-base text-zinc-600 dark:text-zinc-400">
-              <Link to="/pricing" className="text-emerald-700 dark:text-lime-400 font-semibold hover:underline">
-                View full Starter vs Pro comparison
-              </Link>
-            </p>
-          </div>
-
-          <div className="max-w-4xl mx-auto grid grid-cols-1 md:grid-cols-2 gap-6 items-stretch">
-            <div className="rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900 p-8 flex flex-col justify-between gap-8">
-              <div className="space-y-5">
+              <div className="rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#12151c] p-4 flex items-center justify-between gap-4">
                 <div>
-                  <p className="font-mono text-xs uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
-                    Starter
+                  <p className="text-xs text-zinc-500">Quarterly Pro · Aarav Nair</p>
+                  <p className="text-sm font-semibold font-mono text-zinc-950 dark:text-white mt-0.5">
+                    UTR #431987654321 · ₹4,500
                   </p>
-                  <div className="mt-2 flex items-baseline gap-1.5">
-                    <span className="font-display text-4xl font-bold tabular-nums">₹999</span>
-                    <span className="text-sm text-zinc-500 dark:text-zinc-400">/ month</span>
-                  </div>
                 </div>
-                <ul className="space-y-3 text-sm text-zinc-700 dark:text-zinc-300 border-t border-zinc-200 dark:border-zinc-800 pt-5">
-                  <li className="flex items-start gap-2.5">
-                    <Check className="h-4 w-4 text-emerald-600 dark:text-lime-400 mt-0.5 shrink-0" />
-                    <span>Up to 75 active members</span>
-                  </li>
-                  <li className="flex items-start gap-2.5">
-                    <Check className="h-4 w-4 text-emerald-600 dark:text-lime-400 mt-0.5 shrink-0" />
-                    <span>2 AI Coach workout &amp; diet plans / month</span>
-                  </li>
-                  <li className="flex items-start gap-2.5">
-                    <Check className="h-4 w-4 text-emerald-600 dark:text-lime-400 mt-0.5 shrink-0" />
-                    <span>Webcam QR scanner &amp; payment ledger</span>
-                  </li>
-                </ul>
+                <span className="px-3 py-1.5 rounded-lg bg-[#82cb15] text-[#0a0c10] text-xs font-bold">
+                  Approve &amp; Extend +90d
+                </span>
               </div>
-              <button
-                type="button"
-                onClick={() => openAuthModal('signup', 'starter')}
-                className="w-full h-11 rounded-lg border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-950 hover:bg-zinc-100 dark:hover:bg-zinc-800 text-sm font-semibold transition-colors cursor-pointer"
-              >
-                Start with Starter
-              </button>
             </div>
 
-            <div className="rounded-2xl border-2 border-emerald-600 dark:border-lime-400 bg-zinc-950 text-zinc-50 p-8 flex flex-col justify-between gap-8 shadow-xl">
-              <div className="space-y-5">
-                <div>
-                  <div className="flex items-center justify-between gap-2">
-                    <p className="font-mono text-xs uppercase tracking-wider text-lime-400">Pro</p>
-                    <span className="font-mono text-xs text-zinc-400">Full Operations Suite</span>
-                  </div>
-                  <div className="mt-2 flex items-baseline gap-1.5">
-                    <span className="font-display text-4xl font-bold tabular-nums text-white">
-                      ₹2,499
-                    </span>
-                    <span className="text-sm text-zinc-400">/ month</span>
+            {/* Highlight 2: 1-Tap WhatsApp Reminders */}
+            <div className="rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-[#f8fafc] dark:bg-[#0a0c10] p-6 sm:p-8 flex flex-col justify-between gap-6">
+              <div className="space-y-3">
+                <div className="h-10 w-10 rounded-xl bg-[#25d366]/15 text-[#15803d] dark:text-[#25d366] flex items-center justify-center">
+                  <MessageCircle className="h-5 w-5" />
+                </div>
+                <h3 className="text-xl font-bold text-zinc-950 dark:text-white">
+                  1-Tap WhatsApp Renewal &amp; Walk-in Follow-Ups
+                </h3>
+                <p className="text-sm text-zinc-600 dark:text-zinc-400">
+                  See members expiring in the next 7 days and walk-in leads needing a trial call.
+                  Send personalized WhatsApp messages using your saved template with a single tap.
+                </p>
+              </div>
+              <div className="rounded-xl border border-[#25d366]/30 bg-[#25d366]/10 p-4 text-xs sm:text-sm text-zinc-800 dark:text-zinc-200">
+                &ldquo;Hi Priya, your 3-Month Transformation plan at Iron Forge expires in 2 days.
+                Renew via UPI inside your member app to keep your streak going!&rdquo;
+              </div>
+            </div>
+
+            {/* Highlight 3: QR Check-ins & Classes */}
+            <div className="rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-[#f8fafc] dark:bg-[#0a0c10] p-6 sm:p-8 flex flex-col justify-between gap-6">
+              <div className="space-y-3">
+                <div className="h-10 w-10 rounded-xl bg-[#82cb15]/15 text-[#65a30d] dark:text-[#82cb15] flex items-center justify-center">
+                  <QrCode className="h-5 w-5" />
+                </div>
+                <h3 className="text-xl font-bold text-zinc-950 dark:text-white">
+                  QR Gate Check-In &amp; Group Class Bookings
+                </h3>
+                <p className="text-sm text-zinc-600 dark:text-zinc-400">
+                  Block expired memberships politely at check-in while active members tap into
+                  HIIT, Yoga, or Strength batches with automatic seat limits.
+                </p>
+              </div>
+              <div className="rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#12151c] p-4 flex items-center justify-between">
+                <div className="flex items-center gap-3">
+                  <CalendarCheck className="h-5 w-5 text-[#82cb15]" />
+                  <div>
+                    <p className="text-sm font-semibold text-zinc-950 dark:text-white">
+                      7:00 PM Kettlebell HIIT
+                    </p>
+                    <p className="text-xs text-zinc-500">Coach Vikram · 14 / 15 spots filled</p>
                   </div>
                 </div>
-                <ul className="space-y-3 text-sm text-zinc-200 border-t border-zinc-800 pt-5">
-                  <li className="flex items-start gap-2.5">
-                    <Check className="h-4 w-4 text-lime-400 mt-0.5 shrink-0" />
-                    <span>Unlimited active members</span>
-                  </li>
-                  <li className="flex items-start gap-2.5">
-                    <Check className="h-4 w-4 text-lime-400 mt-0.5 shrink-0" />
-                    <span>Unlimited Gemini AI Workout &amp; Diet plans</span>
-                  </li>
-                  <li className="flex items-start gap-2.5">
-                    <Check className="h-4 w-4 text-lime-400 mt-0.5 shrink-0" />
-                    <span>GST invoices, Leads CRM &amp; WhatsApp templates</span>
-                  </li>
-                </ul>
+                <span className="text-xs font-mono font-semibold text-[#65a30d] dark:text-[#82cb15]">
+                  1 spot left
+                </span>
               </div>
-              <button
-                type="button"
-                onClick={() => openAuthModal('signup', 'pro')}
-                className="w-full h-11 rounded-lg bg-lime-400 hover:bg-lime-300 text-zinc-950 text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
-              >
-                Start with Pro
-                <ArrowRight className="h-4 w-4" aria-hidden="true" />
-              </button>
+            </div>
+
+            {/* Highlight 4: Trainers & Smart Workout Plans */}
+            <div className="rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-[#f8fafc] dark:bg-[#0a0c10] p-6 sm:p-8 flex flex-col justify-between gap-6">
+              <div className="space-y-3">
+                <div className="h-10 w-10 rounded-xl bg-[#82cb15]/15 text-[#65a30d] dark:text-[#82cb15] flex items-center justify-center">
+                  <Dumbbell className="h-5 w-5" />
+                </div>
+                <h3 className="text-xl font-bold text-zinc-950 dark:text-white">
+                  Personal Trainer Roster, PT Splits &amp; Custom Plans
+                </h3>
+                <p className="text-sm text-zinc-600 dark:text-zinc-400">
+                  Trainers log PT sessions with automatic 60/40 commission tracking and build tailored
+                  Indian diet &amp; training programs that appear straight on the member&apos;s phone.
+                </p>
+              </div>
+              <div className="rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#12151c] p-4 flex items-center justify-between">
+                <div className="flex items-center gap-3">
+                  <Users className="h-5 w-5 text-[#82cb15]" />
+                  <div>
+                    <p className="text-sm font-semibold text-zinc-950 dark:text-white">
+                      Personal Training Split Ledger
+                    </p>
+                    <p className="text-xs text-zinc-500">Session ₹1,000 · Coach ₹600 / Gym ₹400</p>
+                  </div>
+                </div>
+                <ShieldCheck className="h-5 w-5 text-[#25d366]" />
+              </div>
             </div>
           </div>
         </div>
       </section>
-    </>
+
+      {/* Bottom Pricing CTA Banner */}
+      <section className="py-16 sm:py-24">
+        <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8">
+          <div className="rounded-3xl bg-[#0a0c10] border border-zinc-800 text-white p-8 sm:p-14 text-center space-y-6 relative overflow-hidden">
+            <div className="fixia-hero-glow absolute inset-0 pointer-events-none" />
+            <div className="relative space-y-4">
+              <span className="inline-block rounded-full bg-[#82cb15]/15 border border-[#82cb15]/30 px-4 py-1 text-xs font-semibold text-[#82cb15]">
+                Transparent Single Plan · Zero GST
+              </span>
+              <h2 className="text-3xl sm:text-5xl font-bold tracking-tight">
+                Try Fixia GMS free for 14 days
+              </h2>
+              <p className="text-base sm:text-lg text-zinc-300 max-w-2xl mx-auto">
+                Pay <strong className="text-white">₹4,999 one-time setup</strong> (includes Month 1)
+                only after you see your gym running smoothly, then{' '}
+                <strong className="text-[#82cb15]">₹999/month</strong> — no per-member tiers, no
+                surprises.
+              </p>
+              <div className="flex flex-col sm:flex-row items-center justify-center gap-3 pt-3">
+                <button
+                  type="button"
+                  onClick={() => openAuthModal('signup', 'all_in_one')}
+                  className="w-full sm:w-auto h-12 px-8 rounded-xl bg-[#82cb15] hover:bg-[#75b812] text-[#0a0c10] font-semibold text-base inline-flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  Create Free Gym Workspace
+                  <ArrowRight className="h-4 w-4" />
+                </button>
+                <Link
+                  to="/contact"
+                  className="w-full sm:w-auto h-12 px-7 rounded-xl border border-zinc-700 hover:border-zinc-500 text-white font-medium text-base inline-flex items-center justify-center"
+                >
+                  Request Assisted Demo
+                </Link>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
   );
 }

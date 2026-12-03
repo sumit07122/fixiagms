@@ -1,132 +1,112 @@
 import { useState } from 'react';
+import { ChevronDown, ArrowRight } from 'lucide-react';
 import { Link, useOutletContext } from 'react-router-dom';
-import { ArrowRight, ChevronDown } from 'lucide-react';
 import type { MarketingOutletContext } from '../../components/marketing/MarketingLayout';
 
-interface FaqItem {
-  category: string;
-  question: string;
-  answer: string;
-}
-
-const FAQ_ITEMS: readonly FaqItem[] = [
+const FAQ_ITEMS = [
   {
-    category: 'Onboarding & Auto-Link',
-    question: 'How do gym members connect to their existing profile when they sign in?',
-    answer:
-      'When a member signs in via Join Existing Gym using your Gym Code, FIXIA GymOS automatically matches their verified email or normalized 10-digit phone number against your member roster so their QR pass, renewal dates, and assigned workouts appear immediately.',
+    q: 'How does the pricing work? Is there any GST on top?',
+    a: 'Every gym starts with a free 14-day trial. After the trial, there is a one-time onboarding fee of ₹4,999 (includes guided setup, Excel member import, and your first 30 days active), followed by a flat ₹999/month. Zero GST and zero hidden per-member charges.',
   },
   {
-    category: 'Onboarding & Auto-Link',
-    question: 'What happens if a walk-in signs up with our Gym Code before reception adds them?',
-    answer:
-      'FIXIA GymOS automatically creates a pending member profile under your tenant roster so reception can simply activate a membership plan and collect payment at the front desk.',
+    q: 'How do my gym members pay me membership fees online?',
+    a: 'Simply enter your gym UPI ID (for example yourgym@okicici) inside Settings. Members see an instant Pay via UPI QR code right inside their Fixia GMS Member app, submit their 12-digit UTR number, and you approve it in one click so money lands directly in your bank account.',
   },
   {
-    category: 'Pricing & Quotas',
-    question: 'What is included in the Starter ₹999/month plan vs Pro ₹2,499/month?',
-    answer:
-      'Starter supports up to 75 active members and 2 AI Coach workout plans per month—ideal for single-studio launches. Pro removes member and AI plan limits and unlocks full GST/tax invoice customization, Leads CRM, and WhatsApp renewal templates.',
+    q: 'Do I need to buy fingerprint or biometric hardware?',
+    a: 'No expensive hardware is needed. Every member receives a personal Digital QR Pass on their phone, and your front desk can scan it with any phone or webcam—or check members in with one tap by searching their name or phone number.',
   },
   {
-    category: 'Operations & QR',
-    question: 'Does QR check-in prevent accidental double scans at the front desk?',
-    answer:
-      'Yes. Both the webcam QR scanner and manual front-desk check-in verify active membership expiry status and enforce a 2-hour duplicate check-in guard automatically.',
+    q: 'Can I import my existing gym members from Excel or another software?',
+    a: 'Yes! Fixia GMS has a built-in Excel / CSV Member Importer inside your owner dashboard. Upload your member sheet in seconds, and our team is also happy to help during onboarding.',
   },
   {
-    category: 'Offline & PWA',
-    question: 'Can trainers and members install the mobile portal like a native app?',
-    answer:
-      'Yes. FIXIA GymOS ships as an installable Progressive Web App (PWA) with Workbox asset caching and offline Cloud Firestore persistence, so members can even open their QR pass and assigned workout checklist on Airplane Mode.',
+    q: 'How do trainers and personal coaching work?',
+    a: 'You can create secure invite codes for your trainers in Settings. Trainers get their own mobile app to manage their clients, generate custom Indian workout and meal charts in seconds, schedule PT sessions, and track 60/40 commission splits.',
   },
   {
-    category: 'Billing & Security',
-    question: 'Is each gym’s member and revenue data isolated from other gyms?',
-    answer:
-      'Yes. Every record lives inside tenants/{tenantId}/... subcollections enforced by default-deny Cloud Firestore security rules and verified-email authentication.',
+    q: 'Can we run Fixia GMS on phones and front-desk laptops?',
+    a: 'Yes. Fixia GMS works smoothly on any Android phone, iPhone, tablet, or front-desk desktop browser—and you can install it straight to your home screen for one-tap access.',
   },
-];
+] as const;
 
 export function FaqPage() {
   const { openAuthModal } = useOutletContext<MarketingOutletContext>();
-  const [openIndex, setOpenIndex] = useState<number | null>(0);
+  const [openIndex, setOpenIndex] = useState<number>(0);
 
   return (
-    <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-12 lg:py-20 space-y-12">
-      <div className="space-y-3">
-        <p className="text-xs font-semibold uppercase tracking-widest text-emerald-700 dark:text-lime-400">
-          Setup &amp; Architecture FAQ
-        </p>
-        <h1 className="font-display font-bold tracking-tight leading-[1.08] text-balance text-[clamp(2rem,3.6vw,3rem)]">
-          Frequently asked questions
-        </h1>
-        <p className="text-base text-zinc-600 dark:text-zinc-400">
-          Everything owners, trainers, and members need to know before launching on gms.fixia.in.
-        </p>
-      </div>
-
-      <div className="divide-y divide-zinc-200 dark:divide-zinc-800 border-y border-zinc-200 dark:border-zinc-800">
-        {FAQ_ITEMS.map((item, idx) => {
-          const isOpen = openIndex === idx;
-          return (
-            <div key={item.question} className="py-5">
-              <button
-                type="button"
-                aria-expanded={isOpen}
-                onClick={() => setOpenIndex(isOpen ? null : idx)}
-                className="w-full flex items-start justify-between gap-4 text-left cursor-pointer"
-              >
-                <div className="space-y-1">
-                  <p className="font-mono text-[11px] uppercase tracking-wider text-emerald-700 dark:text-lime-400">
-                    {item.category}
-                  </p>
-                  <span className="block text-base font-semibold text-zinc-950 dark:text-zinc-50">
-                    {item.question}
-                  </span>
-                </div>
-                <ChevronDown
-                  className={[
-                    'h-4 w-4 shrink-0 mt-1 text-zinc-500 transition-transform duration-200',
-                    isOpen ? 'rotate-180' : '',
-                  ].join(' ')}
-                  aria-hidden="true"
-                />
-              </button>
-              {isOpen && (
-                <p className="mt-3 text-sm text-zinc-600 dark:text-zinc-400 leading-relaxed pr-8">
-                  {item.answer}
-                </p>
-              )}
-            </div>
-          );
-        })}
-      </div>
-
-      <div className="rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-8 flex flex-col sm:flex-row sm:items-center justify-between gap-6">
-        <div className="space-y-1">
-          <h2 className="text-lg font-bold">Still have questions about rollout or GST setup?</h2>
-          <p className="text-sm text-zinc-600 dark:text-zinc-400">
-            Reach our onboarding team or launch a workspace immediately.
+    <section className="py-16 sm:py-24 bg-[#f8fafc] dark:bg-[#0a0c10]">
+      <div className="max-w-3xl mx-auto px-4 sm:px-6 lg:px-8 space-y-12">
+        <div className="text-center space-y-3">
+          <p className="text-xs font-semibold uppercase tracking-widest text-[#65a30d] dark:text-[#82cb15]">
+            Common Questions
+          </p>
+          <h1 className="text-3xl sm:text-5xl font-bold tracking-tight text-zinc-950 dark:text-white">
+            Frequently Asked Questions
+          </h1>
+          <p className="text-base text-zinc-600 dark:text-zinc-400">
+            Clear answers for gym owners switching from paper registers, spreadsheets, or legacy software.
           </p>
         </div>
-        <div className="flex flex-wrap items-center gap-3 shrink-0">
-          <Link
-            to="/contact"
-            className="h-10 px-4 rounded-lg border border-zinc-200 dark:border-zinc-700 text-sm font-semibold inline-flex items-center hover:bg-zinc-100 dark:hover:bg-zinc-800"
-          >
-            Contact Support
-          </Link>
-          <button
-            type="button"
-            onClick={() => openAuthModal('signup', 'starter')}
-            className="h-10 px-5 rounded-lg bg-emerald-600 hover:bg-emerald-700 dark:bg-emerald-500 dark:hover:bg-emerald-400 text-white dark:text-zinc-950 text-sm font-semibold inline-flex items-center gap-2 cursor-pointer"
-          >
-            Start Free
-            <ArrowRight className="h-4 w-4" aria-hidden="true" />
-          </button>
+
+        <div className="space-y-3">
+          {FAQ_ITEMS.map((item, idx) => {
+            const isOpen = openIndex === idx;
+            return (
+              <div
+                key={item.q}
+                className="rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#12151c] overflow-hidden"
+              >
+                <button
+                  type="button"
+                  onClick={() => setOpenIndex(isOpen ? -1 : idx)}
+                  aria-expanded={isOpen}
+                  className="w-full px-6 py-5 flex items-center justify-between gap-4 text-left cursor-pointer"
+                >
+                  <span className="font-semibold text-base text-zinc-950 dark:text-zinc-50">
+                    {item.q}
+                  </span>
+                  <ChevronDown
+                    className={`h-5 w-5 shrink-0 text-zinc-500 transition-transform ${
+                      isOpen ? 'rotate-180 text-[#82cb15]' : ''
+                    }`}
+                  />
+                </button>
+                {isOpen && (
+                  <div className="px-6 pb-5 text-sm leading-relaxed text-zinc-600 dark:text-zinc-400 border-t border-zinc-100 dark:border-zinc-800/80 pt-4">
+                    {item.a}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+
+        <div className="rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-[#0a0c10] text-white p-8 flex flex-col sm:flex-row items-center justify-between gap-6">
+          <div className="space-y-1 text-center sm:text-left">
+            <h2 className="text-xl font-bold">Still have questions before trying?</h2>
+            <p className="text-sm text-zinc-400">
+              Start a free 14-day trial or talk directly with our onboarding team.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-3 shrink-0">
+            <Link
+              to="/contact"
+              className="h-11 px-4 rounded-xl border border-zinc-700 text-sm font-medium inline-flex items-center justify-center hover:bg-zinc-900"
+            >
+              Contact Team
+            </Link>
+            <button
+              type="button"
+              onClick={() => openAuthModal('signup', 'all_in_one')}
+              className="h-11 px-5 rounded-xl bg-[#82cb15] hover:bg-[#75b812] text-[#0a0c10] text-sm font-semibold inline-flex items-center gap-2 cursor-pointer"
+            >
+              Start Free Trial
+              <ArrowRight className="h-4 w-4" />
+            </button>
+          </div>
         </div>
       </div>
-    </div>
+    </section>
   );
 }

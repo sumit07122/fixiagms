@@ -27,15 +27,15 @@ export function PWAInstallButton({ compact = false, className = '' }: PWAInstall
       <button
         type="button"
         onClick={() => void handleClick()}
-        aria-label={isIosGuide ? 'How to install FIXIA GymOS app' : 'Install FIXIA GymOS app'}
-        title="Install FIXIA GymOS App"
+        aria-label={isIosGuide ? 'How to install Fixia GMS app' : 'Install Fixia GMS app'}
+        title="Install Fixia GMS App"
         className={[
           'inline-flex items-center justify-center gap-1.5 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 hover:bg-zinc-100 dark:hover:bg-zinc-800 text-zinc-800 dark:text-zinc-100 font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0',
           compact ? 'h-9 px-2.5 text-xs' : 'h-9 px-3 text-xs sm:text-sm',
           className,
         ].join(' ')}
       >
-        <Download className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-lime-400" aria-hidden="true" />
+        <Download className="h-3.5 w-3.5 shrink-0 text-[#65a30d] dark:text-[#82cb15]" aria-hidden="true" />
         <span>{compact ? 'Install' : 'Install App'}</span>
       </button>
 
@@ -50,10 +50,10 @@ export function PWAInstallButton({ compact = false, className = '' }: PWAInstall
             <div className="flex items-start justify-between gap-3">
               <div>
                 <h3 id="ios-install-title" className="text-base font-bold tracking-tight">
-                  Install FIXIA GymOS on iOS
+                  Install Fixia GMS on iPhone
                 </h3>
                 <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-1">
-                  Add FIXIA GymOS to your Home Screen for full-screen access.
+                  Add Fixia GMS to your Home Screen for one-tap access.
                 </p>
               </div>
               <button
@@ -85,7 +85,7 @@ export function PWAInstallButton({ compact = false, className = '' }: PWAInstall
                 <span className="h-6 w-6 rounded-md bg-zinc-100 dark:bg-zinc-800 text-xs font-mono font-semibold flex items-center justify-center shrink-0">
                   3
                 </span>
-                <span>Tap &ldquo;Add&rdquo; to launch FIXIA GymOS anytime.</span>
+                <span>Tap &ldquo;Add&rdquo; to open Fixia GMS anytime.</span>
               </li>
             </ol>
 

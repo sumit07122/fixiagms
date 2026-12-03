@@ -11,6 +11,11 @@ import { PortalsPage } from './pages/marketing/PortalsPage';
 import { PricingPage } from './pages/marketing/PricingPage';
 import { FaqPage } from './pages/marketing/FaqPage';
 import { ContactPage } from './pages/marketing/ContactPage';
+import {
+  PrivacyPage,
+  RefundPolicyPage,
+  TermsPage,
+} from './pages/marketing/LegalPages';
 import { OnboardingPage } from './pages/onboarding/OnboardingPage';
 import { SuperAdminLayout } from './pages/super-admin/SuperAdminLayout';
 import { SuperAdminOverview } from './pages/super-admin/SuperAdminOverview';
@@ -78,10 +83,14 @@ function AppRoutes() {
         <Route element={<MarketingLayout />}>
           <Route path="/" element={<HomePage />} />
           <Route path="/features" element={<FeaturesPage />} />
-          <Route path="/portals" element={<PortalsPage />} />
+          <Route path="/for-gyms" element={<PortalsPage />} />
+          <Route path="/portals" element={<Navigate to="/for-gyms" replace />} />
           <Route path="/pricing" element={<PricingPage />} />
           <Route path="/faq" element={<FaqPage />} />
           <Route path="/contact" element={<ContactPage />} />
+          <Route path="/terms" element={<TermsPage />} />
+          <Route path="/privacy" element={<PrivacyPage />} />
+          <Route path="/refund-policy" element={<RefundPolicyPage />} />
         </Route>
         <Route path="/login" element={<AuthPage initialMode="signin" />} />
         <Route path="/signup" element={<AuthPage initialMode="signup" />} />
