@@ -137,10 +137,9 @@ export function extractBearerToken(authHeader: string | string[] | undefined): s
 }
 
 /**
- * Constant-time HMAC-SHA256 verification for Razorpay checkout signatures
- * (`order_id|payment_id`) and webhook payloads (`rawBody`).
+ * Constant-time hex HMAC-SHA256 verification for micro-gateway webhooks and signed tokens.
  */
-export function verifyRazorpayHmacSignature(
+export function verifyHmacSha256Hex(
   payload: string,
   expectedSignature: string,
   secret: string,
@@ -156,15 +155,40 @@ export function verifyRazorpayHmacSignature(
 }
 
 /**
+ * Constant-time HMAC-SHA256 verification for Cashfree PG webhooks
+ * (`base64(hmac_sha256(timestamp + rawBody, secret))`).
+ */
+export function verifyCashfreeWebhookSignature(
+  timestamp: string,
+  rawBody: string,
+  signatureBase64: string,
+  secret: string,
+): boolean {
+  if (!timestamp || !rawBody || !signatureBase64 || !secret) {
+    return false;
+  }
+  const computed = crypto
+    .createHmac('sha256', secret)
+    .update(`${timestamp}${rawBody}`)
+    .digest('base64');
+  const a = Buffer.from(computed, 'utf8');
+  const b = Buffer.from(signatureBase64.trim(), 'utf8');
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+}
+
+/**
  * In-memory sliding window rate limiter keyed by user UID or IP.
  */
 export class SlidingWindowRateLimiter {
   private readonly hits = new Map<string, number[]>();
+  private readonly maxRequests: number;
+  private readonly windowMs: number;
 
-  constructor(
-    private readonly maxRequests: number,
-    private readonly windowMs: number,
-  ) {}
+  constructor(maxRequests: number, windowMs: number) {
+    this.maxRequests = maxRequests;
+    this.windowMs = windowMs;
+  }
 
   check(key: string, nowMs: number = Date.now()): { allowed: boolean; retryAfterSec: number } {
     const cutoff = nowMs - this.windowMs;

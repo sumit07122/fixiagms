@@ -1,6 +1,6 @@
 {
-  "name": "FIXIA GymOS",
-  "description": "The Operating System for Fitness Businesses — multi-tenant gym management SaaS foundation built for the Indian market with Supabase PostgreSQL, RLS, RBAC, and PWA readiness.",
+  "name": "Fixia GMS",
+  "description": "The Modern Operating System for Indian Gyms & Fitness Studios — manage memberships, QR check-ins, class bookings, UPI collections, digital receipts, and AI workout coaching.",
   "requestFramePermissions": [],
   "majorCapabilities": [
     "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
