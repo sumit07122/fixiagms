@@ -1,22 +1,28 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import {
   buildSampleSeedPlans,
   calculateOwnerKpis,
   calculatePlatformMetrics,
+  calculatePtSplitAmounts,
+  calculateSubscriptionPeriodEnd,
   canAddActiveMember,
   canCreateAiWorkoutPlan,
+  computeSubscriptionCheckoutAmount,
   countMonthlyAiPlans,
   formatCurrency,
   getDefaultRouteForRole,
   isBootstrappedSuperAdminEmail,
   isDesktopRole,
   isMobileRole,
+  isTenantAccessBlocked,
+  isTenantBillingExpired,
   isTenantSuspended,
   isValidFirestoreId,
   slugifyGymName,
   validateNewGymInput,
-} from './tenant';
+} from './tenant.ts';
 
 test('slugifyGymName creates clean blueprint-compliant lowercase slugs', () => {
   assert.equal(slugifyGymName('IronForge Fitness — Bengaluru!'), 'ironforge-fitness-bengaluru');
@@ -195,4 +201,104 @@ test('isBootstrappedSuperAdminEmail identifies configured super admin emails cas
   assert.equal(isBootstrappedSuperAdminEmail('  Krishna0202Thakur@Gmail.com '), true);
   assert.equal(isBootstrappedSuperAdminEmail('owner@ironforge.in'), false);
   assert.equal(isBootstrappedSuperAdminEmail(null), false);
+});
+
+test('computeSubscriptionCheckoutAmount charges ₹4,999 onboarding first then ₹999 monthly with zero GST', () => {
+  assert.deepEqual(computeSubscriptionCheckoutAmount({ onboardingFeePaid: false }), {
+    amountInr: 4999,
+    paymentType: 'onboarding_and_month_1',
+  });
+  assert.deepEqual(computeSubscriptionCheckoutAmount({ onboardingFeePaid: true }), {
+    amountInr: 999,
+    paymentType: 'monthly_renewal',
+  });
+  assert.deepEqual(
+    computeSubscriptionCheckoutAmount({
+      onboardingFeePaid: true,
+      monthlyRateInr: 1299,
+    }),
+    {
+      amountInr: 1299,
+      paymentType: 'monthly_renewal',
+    },
+  );
+});
+
+test('isTenantAccessBlocked separates admin_suspended from trial_expired and subscription_expired', () => {
+  const now = new Date('2026-12-20T10:00:00.000Z');
+
+  assert.deepEqual(
+    isTenantAccessBlocked({ status: 'suspended', subscriptionStatus: 'active' }, now),
+    { blocked: true, reason: 'admin_suspended' },
+  );
+
+  assert.deepEqual(
+    isTenantAccessBlocked(
+      {
+        status: 'active',
+        subscriptionStatus: 'trialing',
+        onboardingFeePaid: false,
+        trialEndsAt: '2026-12-18T10:00:00.000Z',
+      },
+      now,
+    ),
+    { blocked: true, reason: 'trial_expired' },
+  );
+  assert.equal(
+    isTenantBillingExpired(
+      {
+        status: 'active',
+        subscriptionStatus: 'trialing',
+        onboardingFeePaid: false,
+        trialEndsAt: '2026-12-25T10:00:00.000Z',
+      },
+      now,
+    ),
+    false,
+  );
+
+  assert.deepEqual(
+    isTenantAccessBlocked(
+      {
+        status: 'active',
+        subscriptionStatus: 'active',
+        onboardingFeePaid: true,
+        currentPeriodEnd: '2026-12-19T10:00:00.000Z',
+      },
+      now,
+    ),
+    { blocked: true, reason: 'subscription_expired' },
+  );
+
+  // Legacy tenant docs without new billing fields stay accessible
+  assert.deepEqual(isTenantAccessBlocked({ status: 'active' }, now), {
+    blocked: false,
+    reason: null,
+  });
+});
+
+test('calculateSubscriptionPeriodEnd stacks +30 days onto max(now, existingEnd)', () => {
+  const now = new Date('2026-12-10T00:00:00.000Z');
+  const futureEnd = new Date('2026-12-20T00:00:00.000Z');
+  const stacked = calculateSubscriptionPeriodEnd(futureEnd.toISOString(), 30, now);
+  assert.equal(stacked.toISOString().slice(0, 10), '2027-01-19');
+
+  const pastEnd = new Date('2026-12-01T00:00:00.000Z');
+  const fromNow = calculateSubscriptionPeriodEnd(pastEnd.toISOString(), 30, now);
+  assert.equal(fromNow.toISOString().slice(0, 10), '2027-01-09');
+});
+
+test('calculatePtSplitAmounts splits fee accurately between trainer and gym', () => {
+  assert.deepEqual(calculatePtSplitAmounts(1000, 60), {
+    trainerShare: 600,
+    gymShare: 400,
+  });
+  assert.deepEqual(calculatePtSplitAmounts(1500), {
+    trainerShare: 900,
+    gymShare: 600,
+  });
+});
+
+test('schema.ts contains zero Razorpay references', () => {
+  assert.doesNotMatch(fs.readFileSync('src/types/schema.ts', 'utf8'), /razorpay/i);
 });

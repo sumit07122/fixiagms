@@ -1,7 +1,8 @@
 import type { Timestamp } from 'firebase/firestore';
 
 export type UserRole = 'super_admin' | 'owner' | 'trainer' | 'member';
-export type SaasPlan = 'starter' | 'pro';
+export type SaasPlan = 'all_in_one' | 'starter' | 'pro';
+export type SubscriptionStatus = 'trialing' | 'active' | 'expired';
 export type TenantStatus = 'active' | 'suspended';
 export type CurrencyCode = 'INR' | 'USD' | 'AED' | 'GBP' | 'EUR';
 export type MemberStatus = 'active' | 'expiring' | 'expired' | 'paused' | 'pending';
@@ -9,12 +10,34 @@ export type PaymentMethod =
   | 'UPI'
   | 'Cash'
   | 'Card'
-  | 'Razorpay'
   | 'upi'
   | 'card'
   | 'cash'
   | 'bank_transfer';
-export type PaymentStatus = 'paid' | 'pending' | 'failed';
+export type PaymentStatus =
+  | 'paid'
+  | 'pending'
+  | 'pending_verification'
+  | 'failed'
+  | 'rejected';
+export type SaasPaymentGateway = 'manual_upi' | 'upi_micro_gateway' | 'cashfree';
+export type SaasPaymentType = 'onboarding_and_month_1' | 'monthly_renewal';
+export type SaasPaymentStatus =
+  | 'pending_payment'
+  | 'pending_verification'
+  | 'paid'
+  | 'failed'
+  | 'rejected'
+  | 'refunded';
+export type GymClassCategory =
+  | 'Strength'
+  | 'HIIT'
+  | 'Yoga'
+  | 'CrossFit'
+  | 'MMA'
+  | 'Cardio';
+export type GymClassStatus = 'scheduled' | 'cancelled';
+export type ClassBookingStatus = 'booked' | 'cancelled';
 export type AttendanceMethod = 'QR' | 'Manual' | 'qr' | 'staff';
 export type LeadStage = 'New Inquiry' | 'Trial Scheduled' | 'Follow-Up' | 'Converted';
 export type LeadStatus =
@@ -47,6 +70,15 @@ export interface Tenant {
   currency: CurrencyCode;
   saasPlan: SaasPlan;
   status: TenantStatus;
+  subscriptionStatus?: SubscriptionStatus;
+  onboardingFeePaid?: boolean;
+  onboardingFeeInr?: number;
+  monthlyRateInr?: number;
+  trialEndsAt?: Timestamp | string | null;
+  currentPeriodEnd?: Timestamp | string | null;
+  lastPaymentAt?: Timestamp | string | null;
+  gymUpiVpa?: string | null;
+  gymPayeeName?: string | null;
   ownerUid: string;
   primaryColor: string;
   address?: string | null;
@@ -164,8 +196,80 @@ export interface PtSession {
   startTime: string; // HH:mm
   durationMin: number;
   focus: string;
+  sessionFee?: number;
+  trainerSplitPct?: number;
   notes?: string | null;
   status: SessionStatus;
+  createdAt: Timestamp | string;
+}
+
+export interface SaasPayment {
+  id: string;
+  orderId: string;
+  tenantId: string;
+  tenantName: string;
+  ownerUid: string;
+  ownerEmail: string;
+  paymentType: SaasPaymentType;
+  amountInr: number;
+  gateway: SaasPaymentGateway;
+  status: SaasPaymentStatus;
+  utr?: string | null;
+  gatewayPaymentId?: string | null;
+  paymentSessionId?: string | null;
+  checkoutUrl?: string | null;
+  invoiceNo?: string | null;
+  rejectionReason?: string | null;
+  submittedByUid?: string | null;
+  verifiedBy?: string | null;
+  submittedAt?: Timestamp | string | null;
+  paidAt?: Timestamp | string | null;
+  expiresAt?: Timestamp | string | null;
+  createdAt: Timestamp | string;
+}
+
+export interface PlatformBillingConfig {
+  id: string;
+  merchantName: string;
+  upiVpa: string;
+  upiPayeeName: string;
+  enableManualUpi: boolean;
+  enableCashfree: boolean;
+  onboardingFeeInr: number;
+  monthlyFeeInr: number;
+  supportEmail: string;
+  supportPhone?: string | null;
+  registeredAddress?: string | null;
+  updatedAt?: Timestamp | string | null;
+}
+
+export interface GymClass {
+  id: string;
+  tenantId: string;
+  title: string;
+  category: GymClassCategory;
+  instructorUid?: string | null;
+  instructorName: string;
+  dateIso: string; // YYYY-MM-DD
+  startTime: string; // HH:mm
+  durationMin: number;
+  capacity: number;
+  bookedCount: number;
+  status: GymClassStatus;
+  createdAt: Timestamp | string;
+}
+
+export interface ClassBooking {
+  id: string;
+  tenantId: string;
+  classId: string;
+  classTitle: string;
+  dateIso: string;
+  startTime: string;
+  memberId: string;
+  memberUid?: string | null;
+  memberName: string;
+  status: ClassBookingStatus;
   createdAt: Timestamp | string;
 }
 
@@ -307,7 +411,14 @@ export const CURRENCY_OPTIONS: ReadonlyArray<{
   { code: 'EUR', symbol: '€', label: 'EUR (€) — Euro' },
 ];
 
+export const SAAS_FLAT_PRICING_INR = {
+  onboardingFeeInr: 4999,
+  monthlyFeeInr: 999,
+  trialDays: 14,
+} as const;
+
 export const SAAS_PLAN_PRICING_INR: Record<SaasPlan, number> = {
+  all_in_one: 999,
   starter: 999,
   pro: 2499,
 };

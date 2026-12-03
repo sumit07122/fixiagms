@@ -1,4 +1,5 @@
 import {
+  SAAS_FLAT_PRICING_INR,
   SAAS_PLAN_PRICING_INR,
   SCHEMA_LIMITS,
   STARTER_PLAN_LIMITS,
@@ -7,6 +8,7 @@ import {
   type CurrencyCode,
   type Member,
   type Payment,
+  type SaasPaymentType,
   type Tenant,
   type UserRole,
   type WorkoutPlan,
@@ -55,6 +57,108 @@ export function isTenantSuspended(tenant?: Pick<Tenant, 'status'> | null): boole
   return tenant?.status === 'suspended';
 }
 
+export function computeSubscriptionCheckoutAmount(
+  tenant:
+    | Pick<Tenant, 'onboardingFeePaid' | 'onboardingFeeInr' | 'monthlyRateInr'>
+    | null
+    | undefined,
+): {
+  amountInr: number;
+  paymentType: SaasPaymentType;
+} {
+  const onboardingPaid = Boolean(tenant?.onboardingFeePaid);
+  if (!onboardingPaid) {
+    const onboardingFee =
+      typeof tenant?.onboardingFeeInr === 'number' && tenant.onboardingFeeInr > 0
+        ? Math.round(tenant.onboardingFeeInr)
+        : SAAS_FLAT_PRICING_INR.onboardingFeeInr;
+    return {
+      amountInr: onboardingFee,
+      paymentType: 'onboarding_and_month_1',
+    };
+  }
+
+  const monthlyRate =
+    typeof tenant?.monthlyRateInr === 'number' && tenant.monthlyRateInr > 0
+      ? Math.round(tenant.monthlyRateInr)
+      : SAAS_FLAT_PRICING_INR.monthlyFeeInr;
+  return {
+    amountInr: monthlyRate,
+    paymentType: 'monthly_renewal',
+  };
+}
+
+export function isTenantBillingExpired(
+  tenant: Partial<Tenant> | null | undefined,
+  now: Date = new Date(),
+): boolean {
+  if (!tenant) return false;
+  if (tenant.subscriptionStatus === 'expired') return true;
+
+  if (tenant.subscriptionStatus === 'trialing') {
+    const trialEnd = extractTimestampDate(tenant.trialEndsAt);
+    return trialEnd ? now.getTime() > trialEnd.getTime() : false;
+  }
+
+  if (tenant.onboardingFeePaid) {
+    const periodEnd = extractTimestampDate(tenant.currentPeriodEnd);
+    return periodEnd ? now.getTime() > periodEnd.getTime() : false;
+  }
+
+  // Legacy tenant docs without new billing fields stay accessible
+  return false;
+}
+
+export function isTenantAccessBlocked(
+  tenant: Partial<Tenant> | null | undefined,
+  now: Date = new Date(),
+): {
+  blocked: boolean;
+  reason: 'admin_suspended' | 'trial_expired' | 'subscription_expired' | null;
+} {
+  if (!tenant) {
+    return { blocked: false, reason: null };
+  }
+  if (tenant.status === 'suspended') {
+    return { blocked: true, reason: 'admin_suspended' };
+  }
+  if (isTenantBillingExpired(tenant, now)) {
+    return {
+      blocked: true,
+      reason: tenant.onboardingFeePaid ? 'subscription_expired' : 'trial_expired',
+    };
+  }
+  return { blocked: false, reason: null };
+}
+
+export function calculateSubscriptionPeriodEnd(
+  existingEnd: unknown,
+  daysToAdd: number = 30,
+  now: Date = new Date(),
+): Date {
+  const existingDate = extractTimestampDate(existingEnd as string | null | undefined);
+  const baseMs =
+    existingDate && existingDate.getTime() > now.getTime()
+      ? existingDate.getTime()
+      : now.getTime();
+  return new Date(baseMs + Math.max(1, Math.round(daysToAdd)) * 24 * 60 * 60 * 1000);
+}
+
+export function calculatePtSplitAmounts(
+  sessionFee: number,
+  trainerSplitPct: number = 60,
+): { trainerShare: number; gymShare: number } {
+  const safeFee = Number.isFinite(sessionFee) && sessionFee > 0 ? Math.round(sessionFee) : 0;
+  const safePct = Number.isFinite(trainerSplitPct)
+    ? Math.max(0, Math.min(100, trainerSplitPct))
+    : 60;
+  const trainerShare = Math.round((safeFee * safePct) / 100);
+  return {
+    trainerShare,
+    gymShare: Math.max(0, safeFee - trainerShare),
+  };
+}
+
 export function formatCurrency(
   amount: number,
   currency: CurrencyCode = 'INR',
@@ -70,7 +174,13 @@ export function formatCurrency(
   }).format(amount);
 }
 
-export function calculatePlatformMetrics(tenants: Pick<Tenant, 'status' | 'saasPlan'>[]): {
+export function calculatePlatformMetrics(
+  tenants: Array<
+    Pick<Tenant, 'status' | 'saasPlan'> &
+      Partial<Pick<Tenant, 'subscriptionStatus' | 'onboardingFeePaid' | 'monthlyRateInr' | 'trialEndsAt' | 'currentPeriodEnd'>>
+  >,
+  now: Date = new Date(),
+): {
   totalGyms: number;
   activeSubscriptions: number;
   suspendedGyms: number;
@@ -83,13 +193,18 @@ export function calculatePlatformMetrics(tenants: Pick<Tenant, 'status' | 'saasP
   let platformMrrInr = 0;
 
   for (const tenant of tenants) {
-    if (tenant.status === 'active') {
+    const access = isTenantAccessBlocked(tenant, now);
+    if (tenant.status === 'active' && !access.blocked) {
       activeSubscriptions += 1;
-      platformMrrInr += SAAS_PLAN_PRICING_INR[tenant.saasPlan] ?? 0;
+      const rate =
+        typeof tenant.monthlyRateInr === 'number' && tenant.monthlyRateInr > 0
+          ? tenant.monthlyRateInr
+          : SAAS_PLAN_PRICING_INR[tenant.saasPlan] ?? SAAS_FLAT_PRICING_INR.monthlyFeeInr;
+      platformMrrInr += rate;
     } else {
       suspendedGyms += 1;
     }
-    if (tenant.saasPlan === 'pro') {
+    if (tenant.saasPlan === 'pro' || tenant.saasPlan === 'all_in_one') {
       proGyms += 1;
     }
   }
@@ -122,7 +237,7 @@ export function countActiveMembers(
 }
 
 export function canAddActiveMember(
-  tenant: Pick<Tenant, 'status' | 'saasPlan'> | null | undefined,
+  tenant: Partial<Tenant> | null | undefined,
   members: Pick<Member, 'status' | 'expiryDate'>[],
   now: Date = new Date(),
 ): {
@@ -132,12 +247,16 @@ export function canAddActiveMember(
   reason?: string;
 } {
   const activeCount = countActiveMembers(members, now);
-  if (isTenantSuspended(tenant)) {
+  const access = isTenantAccessBlocked(tenant, now);
+  if (access.blocked) {
     return {
       allowed: false,
       activeCount,
       limit: tenant?.saasPlan === 'starter' ? STARTER_PLAN_LIMITS.maxActiveMembers : null,
-      reason: 'Subscription is paused. Contact FIXIA Support to reactivate your gym before enrolling members.',
+      reason:
+        access.reason === 'admin_suspended'
+          ? 'Subscription is paused. Contact Fixia Support to reactivate your gym before enrolling members.'
+          : 'Your gym plan or trial has expired. Renew your Fixia GMS subscription to enroll members.',
     };
   }
   if (tenant?.saasPlan === 'starter') {
@@ -147,7 +266,7 @@ export function canAddActiveMember(
         allowed: false,
         activeCount,
         limit,
-        reason: `Starter plan limit reached (${activeCount}/${limit} active members). Upgrade to Pro for unlimited members.`,
+        reason: `Starter plan limit reached (${activeCount}/${limit} active members). Upgrade to All-Inclusive Fixia GMS for unlimited members.`,
       };
     }
     return { allowed: true, activeCount, limit };
@@ -171,7 +290,7 @@ export function countMonthlyAiPlans(
 }
 
 export function canCreateAiWorkoutPlan(
-  tenant: Pick<Tenant, 'status' | 'saasPlan'> | null | undefined,
+  tenant: Partial<Tenant> | null | undefined,
   workouts: Array<Pick<WorkoutPlan, 'createdAt'>>,
   now: Date = new Date(),
 ): {
@@ -181,12 +300,16 @@ export function canCreateAiWorkoutPlan(
   reason?: string;
 } {
   const usedThisMonth = countMonthlyAiPlans(workouts, now);
-  if (isTenantSuspended(tenant)) {
+  const access = isTenantAccessBlocked(tenant, now);
+  if (access.blocked) {
     return {
       allowed: false,
       usedThisMonth,
       limit: tenant?.saasPlan === 'starter' ? STARTER_PLAN_LIMITS.maxMonthlyAiPlans : null,
-      reason: 'Subscription is paused. Contact FIXIA Support to reactivate AI Coach access.',
+      reason:
+        access.reason === 'admin_suspended'
+          ? 'Subscription is paused. Contact Fixia Support to reactivate AI Coach access.'
+          : 'Your gym plan or trial has expired. Renew your Fixia GMS subscription to continue using AI Coach.',
     };
   }
   if (tenant?.saasPlan === 'starter') {
@@ -196,7 +319,7 @@ export function canCreateAiWorkoutPlan(
         allowed: false,
         usedThisMonth,
         limit,
-        reason: `Starter plan limit reached (${usedThisMonth}/${limit} AI Coach plans this month). Upgrade to Pro for unlimited AI workout & diet plans.`,
+        reason: `Starter plan limit reached (${usedThisMonth}/${limit} AI Coach plans this month). Upgrade for unlimited AI workout & diet plans.`,
       };
     }
     return { allowed: true, usedThisMonth, limit };
