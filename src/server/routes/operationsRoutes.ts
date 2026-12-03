@@ -39,6 +39,10 @@ export interface OperationsRouteDeps {
   now?: () => Date;
 }
 
+function tenantSub(db: Firestore, tenantId: string, subcollection: string) {
+  return db.collection('tenants').doc(tenantId).collection(subcollection);
+}
+
 async function resolveActor(
   authHeader: string | string[] | undefined,
   deps?: OperationsRouteDeps,
@@ -63,21 +67,14 @@ async function resolveMemberForActor(
   actor: AuthenticatedUser,
   tenantId: string,
 ): Promise<(Member & { id: string }) | null> {
+  const membersCol = tenantSub(db, tenantId, 'members');
   if (actor.memberId) {
-    const snap = await db.collection('members').doc(actor.memberId).get();
+    const snap = await membersCol.doc(actor.memberId).get();
     if (snap.exists) {
-      const data = snap.data() as Member;
-      if (data.tenantId === tenantId) {
-        return { ...data, id: snap.id };
-      }
+      return { ...(snap.data() as Member), id: snap.id };
     }
   }
-  const byUidSnap = await db
-    .collection('members')
-    .where('tenantId', '==', tenantId)
-    .where('uid', '==', actor.uid)
-    .limit(1)
-    .get();
+  const byUidSnap = await membersCol.where('uid', '==', actor.uid).limit(1).get();
   if (!byUidSnap.empty) {
     const doc = byUidSnap.docs[0]!;
     return { ...(doc.data() as Member), id: doc.id };
@@ -117,7 +114,9 @@ export async function handleMemberUpiCreateOrder(
   if (access.blocked) {
     return {
       status: 403,
-      body: { error: 'Online member checkout is unavailable because this gym subscription is paused.' },
+      body: {
+        error: 'Online member checkout is unavailable because this gym subscription is paused.',
+      },
     };
   }
 
@@ -125,12 +124,14 @@ export async function handleMemberUpiCreateOrder(
   if (!gymVpa || !gymVpa.includes('@')) {
     return {
       status: 400,
-      body: { error: 'Your gym has not set up direct UPI collection yet. Please pay at the front desk.' },
+      body: {
+        error: 'Your gym has not set up direct UPI collection yet. Please pay at the front desk.',
+      },
     };
   }
 
   const [planSnap, member] = await Promise.all([
-    db.collection('plans').doc(parsed.data.planId).get(),
+    tenantSub(db, actor.tenantId, 'plans').doc(parsed.data.planId).get(),
     resolveMemberForActor(db, actor, actor.tenantId),
   ]);
 
@@ -139,7 +140,7 @@ export async function handleMemberUpiCreateOrder(
   }
 
   const plan = planSnap.data() as Plan;
-  if (plan.tenantId !== actor.tenantId || plan.isActive === false) {
+  if (plan.isActive === false) {
     return { status: 400, body: { error: 'This membership plan is not active.' } };
   }
 
@@ -182,7 +183,7 @@ export async function handleMemberUpiCreateOrder(
     createdAt: isoNow,
   };
 
-  await db.collection('payments').doc(orderId).set({ id: orderId, ...paymentDoc });
+  await tenantSub(db, actor.tenantId, 'payments').doc(orderId).set({ id: orderId, ...paymentDoc });
 
   return {
     status: 201,
@@ -232,7 +233,8 @@ export async function handleMemberUpiVerifyUtr(
     return { status: 404, body: { error: 'Linked member profile not found.' } };
   }
 
-  const paymentRef = db.collection('payments').doc(parsed.data.orderId);
+  const paymentsCol = tenantSub(db, actor.tenantId, 'payments');
+  const paymentRef = paymentsCol.doc(parsed.data.orderId);
   const paymentSnap = await paymentRef.get();
   if (!paymentSnap.exists) {
     return { status: 404, body: { error: 'Payment order not found.' } };
@@ -248,11 +250,7 @@ export async function handleMemberUpiVerifyUtr(
   }
 
   // Deduplicate UTR within tenant across all non-rejected member payments
-  const dupSnap = await db
-    .collection('payments')
-    .where('tenantId', '==', actor.tenantId)
-    .where('gatewayPaymentId', '==', cleanUtr)
-    .get();
+  const dupSnap = await paymentsCol.where('gatewayPaymentId', '==', cleanUtr).get();
   const conflict = dupSnap.docs.find(
     (doc) => doc.id !== parsed.data.orderId && (doc.data() as Payment).status !== 'rejected',
   );
@@ -291,7 +289,7 @@ export async function handleOwnerReviewMemberPayment(
   const { actor, error } = await resolveActor(ctx.authHeader, deps);
   if (error || !actor) return error!;
 
-  if (actor.role !== 'owner' && actor.role !== 'super_admin') {
+  if ((actor.role !== 'owner' && actor.role !== 'super_admin') || !actor.tenantId) {
     return { status: 403, body: { error: 'Only gym owners can approve member payments.' } };
   }
 
@@ -301,18 +299,19 @@ export async function handleOwnerReviewMemberPayment(
   }
 
   const db = deps?.db ?? getAdminDb();
+  const tenantId = actor.tenantId;
   const now = (deps?.now ?? (() => new Date()))();
   const todayIso = formatLocalDateIso(now);
 
   try {
     const outcome = await db.runTransaction(async (tx) => {
-      const payRef = db.collection('payments').doc(parsed.data.paymentId);
+      const payRef = tenantSub(db, tenantId, 'payments').doc(parsed.data.paymentId);
       const paySnap = await tx.get(payRef);
       if (!paySnap.exists) {
         throw new Error('NOT_FOUND:Payment record not found.');
       }
       const payment = paySnap.data() as Payment;
-      if (actor.role !== 'super_admin' && payment.tenantId !== actor.tenantId) {
+      if (actor.role !== 'super_admin' && payment.tenantId !== tenantId) {
         throw new Error('FORBIDDEN:Payment does not belong to your gym.');
       }
 
@@ -325,7 +324,7 @@ export async function handleOwnerReviewMemberPayment(
         return { alreadyPaid: false, decision: 'reject' as const };
       }
 
-      const memberRef = db.collection('members').doc(payment.memberId);
+      const memberRef = tenantSub(db, tenantId, 'members').doc(payment.memberId);
       const memberSnap = await tx.get(memberRef);
       if (!memberSnap.exists) {
         throw new Error('NOT_FOUND:Member profile not found.');
@@ -334,7 +333,7 @@ export async function handleOwnerReviewMemberPayment(
 
       let durationDays = 30;
       if (payment.planId) {
-        const planSnap = await tx.get(db.collection('plans').doc(payment.planId));
+        const planSnap = await tx.get(tenantSub(db, tenantId, 'plans').doc(payment.planId));
         if (planSnap.exists) {
           durationDays = Number((planSnap.data() as Plan).durationDays) || 30;
         }
@@ -389,33 +388,31 @@ export async function handleBookClass(
   }
 
   const db = deps?.db ?? getAdminDb();
+  const tenantId = actor.tenantId;
   const now = (deps?.now ?? (() => new Date()))();
-  const tenantSnap = await db.collection('tenants').doc(actor.tenantId).get();
+  const tenantSnap = await db.collection('tenants').doc(tenantId).get();
   if (!tenantSnap.exists || isTenantAccessBlocked(tenantSnap.data() as Tenant, now).blocked) {
     return { status: 403, body: { error: 'Class booking is unavailable while gym subscription is paused.' } };
   }
 
-  const member = await resolveMemberForActor(db, actor, actor.tenantId);
+  const member = await resolveMemberForActor(db, actor, tenantId);
   const bookingId = `${parsed.data.classId}_${actor.uid}`;
   const isoNow = now.toISOString();
 
   try {
     const booking = await db.runTransaction(async (tx) => {
-      const classRef = db.collection('classes').doc(parsed.data.classId);
+      const classRef = tenantSub(db, tenantId, 'classes').doc(parsed.data.classId);
       const classSnap = await tx.get(classRef);
       if (!classSnap.exists) {
         throw new Error('NOT_FOUND:Class not found.');
       }
 
       const gymClass = classSnap.data() as GymClass;
-      if (gymClass.tenantId !== actor.tenantId) {
-        throw new Error('FORBIDDEN:This class belongs to a different gym.');
-      }
       if (gymClass.status === 'cancelled') {
         throw new Error('CONFLICT:This class has been cancelled.');
       }
 
-      const bookingRef = db.collection('classBookings').doc(bookingId);
+      const bookingRef = tenantSub(db, tenantId, 'classBookings').doc(bookingId);
       const existingSnap = await tx.get(bookingRef);
       if (existingSnap.exists && (existingSnap.data() as ClassBooking).status === 'booked') {
         throw new Error('CONFLICT:You have already booked a spot in this class.');
@@ -429,7 +426,7 @@ export async function handleBookClass(
 
       const bookingDoc: ClassBooking = {
         id: bookingId,
-        tenantId: actor.tenantId!,
+        tenantId,
         classId: parsed.data.classId,
         classTitle: gymClass.title,
         dateIso: gymClass.dateIso,
@@ -479,11 +476,12 @@ export async function handleCancelClassBooking(
   }
 
   const db = deps?.db ?? getAdminDb();
+  const tenantId = actor.tenantId;
   const bookingId = `${parsed.data.classId}_${actor.uid}`;
 
   try {
     await db.runTransaction(async (tx) => {
-      const bookingRef = db.collection('classBookings').doc(bookingId);
+      const bookingRef = tenantSub(db, tenantId, 'classBookings').doc(bookingId);
       const bookingSnap = await tx.get(bookingRef);
       if (!bookingSnap.exists) {
         throw new Error('NOT_FOUND:Booking not found.');
@@ -493,7 +491,7 @@ export async function handleCancelClassBooking(
         return;
       }
 
-      const classRef = db.collection('classes').doc(parsed.data.classId);
+      const classRef = tenantSub(db, tenantId, 'classes').doc(parsed.data.classId);
       const classSnap = await tx.get(classRef);
       if (classSnap.exists) {
         const currentBooked = Number((classSnap.data() as GymClass).bookedCount ?? 0);
@@ -546,7 +544,7 @@ export async function handleJoinTrainerWithInvite(
   }
 
   const invitesSnap = await db
-    .collection('trainerInvites')
+    .collectionGroup('trainerInvites')
     .where('code', '==', normalizedCode)
     .limit(1)
     .get();
@@ -559,7 +557,10 @@ export async function handleJoinTrainerWithInvite(
   const invite = inviteDoc.data() as TrainerInvite;
 
   if (!invite.isActive) {
-    return { status: 403, body: { error: 'This trainer invite code has already been used or revoked.' } };
+    return {
+      status: 403,
+      body: { error: 'This trainer invite code has already been used or revoked.' },
+    };
   }
 
   if (
@@ -579,13 +580,14 @@ export async function handleJoinTrainerWithInvite(
 
   try {
     await db.runTransaction(async (tx) => {
-      const liveInviteSnap = await tx.get(db.collection('trainerInvites').doc(inviteDoc.id));
+      const inviteRef = tenantSub(db, invite.tenantId, 'trainerInvites').doc(inviteDoc.id);
+      const liveInviteSnap = await tx.get(inviteRef);
       const liveInvite = liveInviteSnap.data() as TrainerInvite | undefined;
       if (!liveInvite || !liveInvite.isActive) {
         throw new Error('FORBIDDEN:Invite code is no longer active.');
       }
 
-      tx.update(db.collection('trainerInvites').doc(inviteDoc.id), {
+      tx.update(inviteRef, {
         isActive: false,
         usedByUid: tokenUser.uid,
         usedAt: isoNow,

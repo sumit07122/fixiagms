@@ -164,8 +164,9 @@ export async function handleGenerateAiPlan(params: {
 
     if (tenant.saasPlan === 'starter') {
       const workoutsSnap = await db
+        .collection('tenants')
+        .doc(actor.tenantId)
         .collection('workouts')
-        .where('tenantId', '==', actor.tenantId)
         .select('createdAt')
         .get();
       const workoutEntries = workoutsSnap.docs.map((doc) => ({
