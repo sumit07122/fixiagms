@@ -4,6 +4,13 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { ThemeProvider } from './context/ThemeContext';
 import { AuthPage } from './pages/auth/AuthPage';
+import { MarketingLayout } from './components/marketing/MarketingLayout';
+import { HomePage } from './pages/marketing/HomePage';
+import { FeaturesPage } from './pages/marketing/FeaturesPage';
+import { PortalsPage } from './pages/marketing/PortalsPage';
+import { PricingPage } from './pages/marketing/PricingPage';
+import { FaqPage } from './pages/marketing/FaqPage';
+import { ContactPage } from './pages/marketing/ContactPage';
 import { OnboardingPage } from './pages/onboarding/OnboardingPage';
 import { SuperAdminLayout } from './pages/super-admin/SuperAdminLayout';
 import { SuperAdminOverview } from './pages/super-admin/SuperAdminOverview';
@@ -58,9 +65,32 @@ function AppRoutes() {
 
   // Unauthenticated or awaiting email verification
   if ((!firebaseUser && !isDevPreviewSession) || needsEmailVerification) {
+    if (needsEmailVerification) {
+      return (
+        <Routes>
+          <Route path="*" element={<AuthPage />} />
+        </Routes>
+      );
+    }
+
     return (
       <Routes>
-        <Route path="*" element={<AuthPage />} />
+        <Route element={<MarketingLayout />}>
+          <Route path="/" element={<HomePage />} />
+          <Route path="/features" element={<FeaturesPage />} />
+          <Route path="/portals" element={<PortalsPage />} />
+          <Route path="/pricing" element={<PricingPage />} />
+          <Route path="/faq" element={<FaqPage />} />
+          <Route path="/contact" element={<ContactPage />} />
+        </Route>
+        <Route path="/login" element={<AuthPage initialMode="signin" />} />
+        <Route path="/signup" element={<AuthPage initialMode="signup" />} />
+        <Route path="/owner/*" element={<Navigate to="/login" replace />} />
+        <Route path="/trainer/*" element={<Navigate to="/login" replace />} />
+        <Route path="/member/*" element={<Navigate to="/login" replace />} />
+        <Route path="/super-admin/*" element={<Navigate to="/login" replace />} />
+        <Route path="/onboarding" element={<Navigate to="/login" replace />} />
+        <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
     );
   }
