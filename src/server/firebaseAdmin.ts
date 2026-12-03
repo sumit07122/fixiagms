@@ -23,6 +23,7 @@ export interface AuthenticatedUser {
   emailVerified: boolean;
   role: UserRole;
   tenantId: string | null;
+  memberId?: string | null;
   name?: string;
 }
 
@@ -96,9 +97,9 @@ export function getAdminDb(): Firestore {
   return cachedDb;
 }
 
-export async function authenticateRequest(
+export async function verifyRequestTokenOnly(
   authHeader: string | string[] | undefined,
-): Promise<AuthenticatedUser> {
+): Promise<{ uid: string; email: string; emailVerified: boolean }> {
   const token = extractBearerToken(authHeader);
   if (!token) {
     const err = new Error('Missing or invalid Authorization Bearer token.');
@@ -107,9 +108,13 @@ export async function authenticateRequest(
   }
 
   const config = getFirebaseConfig();
-  let verified;
   try {
-    verified = await verifyFirebaseIdToken(token, config.projectId);
+    const verified = await verifyFirebaseIdToken(token, config.projectId);
+    return {
+      uid: verified.uid,
+      email: verified.email || '',
+      emailVerified: verified.emailVerified,
+    };
   } catch (err) {
     const authErr = new Error(
       err instanceof Error ? err.message : 'Invalid or expired Firebase ID token.',
@@ -117,7 +122,12 @@ export async function authenticateRequest(
     (authErr as Error & { statusCode?: number }).statusCode = 401;
     throw authErr;
   }
+}
 
+export async function authenticateRequest(
+  authHeader: string | string[] | undefined,
+): Promise<AuthenticatedUser> {
+  const verified = await verifyRequestTokenOnly(authHeader);
   const db = getAdminDb();
   const userSnap = await db.collection('users').doc(verified.uid).get();
   if (!userSnap.exists) {
@@ -129,6 +139,7 @@ export async function authenticateRequest(
   const data = userSnap.data() as {
     role?: UserRole;
     tenantId?: string | null;
+    memberId?: string | null;
     name?: string;
     email?: string;
   };
@@ -145,6 +156,7 @@ export async function authenticateRequest(
     emailVerified: verified.emailVerified,
     role: data.role,
     tenantId: data.tenantId ?? null,
+    memberId: data.memberId ?? null,
     name: data.name,
   };
 }

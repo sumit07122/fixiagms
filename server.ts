@@ -14,6 +14,14 @@ import {
   handleUpiWebhook,
   handleVerifyUpiUtr,
 } from './src/server/routes/billingRoutes';
+import {
+  handleBookClass,
+  handleCancelClassBooking,
+  handleJoinTrainerWithInvite,
+  handleMemberUpiCreateOrder,
+  handleMemberUpiVerifyUtr,
+  handleOwnerReviewMemberPayment,
+} from './src/server/routes/operationsRoutes';
 
 type RawBodyRequest = express.Request & { rawBody?: string };
 
@@ -123,6 +131,54 @@ async function startServer() {
     const result = await handlePublicContactSubmit({
       body: req.body,
       ip,
+    });
+    return res.status(result.status).json(result.body);
+  });
+
+  app.post('/api/member-payments/upi/create-order', async (req, res) => {
+    const result = await handleMemberUpiCreateOrder({
+      authHeader: req.headers.authorization,
+      body: req.body,
+    });
+    return res.status(result.status).json(result.body);
+  });
+
+  app.post('/api/member-payments/upi/verify-utr', async (req, res) => {
+    const result = await handleMemberUpiVerifyUtr({
+      authHeader: req.headers.authorization,
+      body: req.body,
+    });
+    return res.status(result.status).json(result.body);
+  });
+
+  app.post('/api/owner/member-payments/review', async (req, res) => {
+    const result = await handleOwnerReviewMemberPayment({
+      authHeader: req.headers.authorization,
+      body: req.body,
+    });
+    return res.status(result.status).json(result.body);
+  });
+
+  app.post('/api/classes/book', async (req, res) => {
+    const result = await handleBookClass({
+      authHeader: req.headers.authorization,
+      body: req.body,
+    });
+    return res.status(result.status).json(result.body);
+  });
+
+  app.post('/api/classes/cancel', async (req, res) => {
+    const result = await handleCancelClassBooking({
+      authHeader: req.headers.authorization,
+      body: req.body,
+    });
+    return res.status(result.status).json(result.body);
+  });
+
+  app.post('/api/onboarding/join-trainer', async (req, res) => {
+    const result = await handleJoinTrainerWithInvite({
+      authHeader: req.headers.authorization,
+      body: req.body,
     });
     return res.status(result.status).json(result.body);
   });
