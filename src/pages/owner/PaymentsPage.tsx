@@ -1,6 +1,8 @@
 import { useMemo, useState, type FormEvent } from 'react';
 import { useOutletContext } from 'react-router-dom';
 import {
+  CheckCircle2,
+  Clock,
   CreditCard,
   IndianRupee,
   Loader2,
@@ -9,6 +11,7 @@ import {
   Search,
   Wallet,
   X,
+  XCircle,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { EmptyStateCard } from '../../components/EmptyStateCard';
@@ -32,13 +35,15 @@ const MANUAL_METHODS: ModalPaymentMethod[] = ['UPI', 'Cash', 'Card'];
 
 export function PaymentsPage() {
   const { tenant } = useAuth();
-  const { payments, members, plans, loading, recordManualPayment } =
+  const { payments, members, plans, loading, recordManualPayment, reviewMemberUpiPayment } =
     useOutletContext<OwnerOutletContext>();
   const currency = tenant?.currency ?? 'INR';
 
   const [methodFilter, setMethodFilter] = useState<MethodFilter>('All');
   const [searchQuery, setSearchQuery] = useState('');
   const [receiptPayment, setReceiptPayment] = useState<Payment | null>(null);
+  const [reviewingId, setReviewingId] = useState<string | null>(null);
+  const [reviewError, setReviewError] = useState<string | null>(null);
 
   // Record Manual Payment modal state
   const [manualOpen, setManualOpen] = useState(false);
@@ -63,6 +68,23 @@ export function PaymentsPage() {
   }, [payments]);
 
   const summary = useMemo(() => summarizePayments(payments), [payments]);
+
+  const pendingUpiApprovals = useMemo(
+    () => sortedPayments.filter((p) => p.status === 'pending_verification'),
+    [sortedPayments],
+  );
+
+  const handleReviewUpi = async (paymentId: string, decision: 'approve' | 'reject') => {
+    setReviewError(null);
+    setReviewingId(paymentId);
+    try {
+      await reviewMemberUpiPayment(paymentId, decision);
+    } catch (err) {
+      setReviewError(err instanceof Error ? err.message : 'Unable to review payment.');
+    } finally {
+      setReviewingId(null);
+    }
+  };
 
   const filteredPayments = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
@@ -176,12 +198,86 @@ export function PaymentsPage() {
         <button
           type="button"
           onClick={openManualModal}
-          className="h-10 px-4 rounded-lg bg-emerald-600 hover:bg-emerald-700 dark:bg-emerald-500 dark:hover:bg-emerald-400 text-white dark:text-zinc-950 text-sm font-semibold inline-flex items-center gap-2 self-start sm:self-auto transition-colors cursor-pointer whitespace-nowrap shrink-0"
+          className="h-10 px-4 rounded-lg bg-[#82cb15] hover:bg-[#75b812] text-[#0a0c10] text-sm font-semibold inline-flex items-center gap-2 self-start sm:self-auto transition-colors cursor-pointer whitespace-nowrap shrink-0"
         >
           <Plus className="h-4 w-4" aria-hidden="true" />
           Record Manual Payment
         </button>
       </div>
+
+      {reviewError && (
+        <div
+          role="alert"
+          className="rounded-xl border border-red-200 dark:border-red-900 bg-red-50 dark:bg-red-950/40 px-4 py-3 text-sm text-red-700 dark:text-red-300"
+        >
+          {reviewError}
+        </div>
+      )}
+
+      {pendingUpiApprovals.length > 0 && (
+        <section className="rounded-2xl border-2 border-[#82cb15]/50 bg-[#82cb15]/5 p-5 space-y-4">
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <Clock className="h-5 w-5 text-[#65a30d] dark:text-[#82cb15]" />
+              <div>
+                <h3 className="text-base font-bold">
+                  Pending Member UPI Approvals ({pendingUpiApprovals.length})
+                </h3>
+                <p className="text-xs text-zinc-600 dark:text-zinc-400">
+                  Match each 12-digit UTR in your bank/UPI app, then click Approve to activate their membership.
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <div className="space-y-2.5">
+            {pendingUpiApprovals.map((pay) => (
+              <div
+                key={pay.id}
+                className="rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#12151c] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+              >
+                <div className="space-y-1">
+                  <p className="font-semibold text-sm">
+                    {pay.memberName} ·{' '}
+                    <span className="text-[#65a30d] dark:text-[#82cb15]">
+                      {pay.planName || 'Membership Renewal'}
+                    </span>
+                  </p>
+                  <p className="text-xs font-mono text-zinc-500">
+                    UTR: <strong className="text-zinc-900 dark:text-zinc-100">{pay.gatewayPaymentId || '—'}</strong> ·{' '}
+                    Amount: <strong>{formatCurrency(pay.amount, pay.currency || currency)}</strong>
+                  </p>
+                </div>
+
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    disabled={reviewingId === pay.id}
+                    onClick={() => void handleReviewUpi(pay.id, 'approve')}
+                    className="h-9 px-3.5 rounded-lg bg-[#82cb15] hover:bg-[#75b812] text-[#0a0c10] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                  >
+                    {reviewingId === pay.id ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <CheckCircle2 className="h-3.5 w-3.5" />
+                    )}
+                    Approve &amp; Activate
+                  </button>
+                  <button
+                    type="button"
+                    disabled={reviewingId === pay.id}
+                    onClick={() => void handleReviewUpi(pay.id, 'reject')}
+                    className="h-9 px-3 rounded-lg border border-zinc-200 dark:border-zinc-700 hover:bg-red-50 dark:hover:bg-red-950/30 text-red-600 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                  >
+                    <XCircle className="h-3.5 w-3.5" />
+                    Reject
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
 
       {/* 3 Top Summary Cards */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-5">

@@ -5,6 +5,7 @@ import {
   AlertTriangle,
   CheckCircle2,
   Download,
+  FileSpreadsheet,
   MessageCircle,
   QrCode,
   RefreshCw,
@@ -16,9 +17,10 @@ import {
 import { useAuth } from '../../context/AuthContext';
 import { EmptyStateCard } from '../../components/EmptyStateCard';
 import { AddMemberModal } from '../../components/owner/AddMemberModal';
+import { CsvImportModal } from '../../components/owner/CsvImportModal';
 import { RenewMembershipModal } from '../../components/owner/RenewMembershipModal';
 import type { OwnerOutletContext } from './OwnerLayout';
-import { STARTER_PLAN_LIMITS, type Member, type Payment } from '../../types/schema';
+import type { Member, Payment } from '../../types/schema';
 import {
   computeMemberValidity,
   extractTimestampDate,
@@ -41,7 +43,7 @@ const FILTER_TABS: Array<{ id: MemberFilterTab; label: string }> = [
 
 export function MembersPage() {
   const { tenant } = useAuth();
-  const { plans, members, payments, loading, addMember, renewMember, markReminderSent } =
+  const { plans, members, payments, loading, addMember, renewMember, markReminderSent, importMembersCsv } =
     useOutletContext<OwnerOutletContext>();
   const currency = tenant?.currency ?? 'INR';
   const gymName = tenant?.name || 'our gym';
@@ -49,6 +51,7 @@ export function MembersPage() {
   const [searchQuery, setSearchQuery] = useState('');
   const [filterTab, setFilterTab] = useState<MemberFilterTab>('all');
   const [addOpen, setAddOpen] = useState(false);
+  const [csvOpen, setCsvOpen] = useState(false);
 
   // Drawer & Renewal state
   const [selectedMemberId, setSelectedMemberId] = useState<string | null>(null);
@@ -125,7 +128,7 @@ export function MembersPage() {
     ctx.fillStyle = '#09090b';
     ctx.font = 'bold 20px sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText(tenant?.name || 'FIXIA GymOS', 210, 46);
+    ctx.fillText(tenant?.name || 'Fixia GMS', 210, 46);
 
     ctx.fillStyle = '#52525b';
     ctx.font = '14px sans-serif';
@@ -166,38 +169,32 @@ export function MembersPage() {
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={() => setAddOpen(true)}
-          className="h-10 px-4 rounded-lg bg-emerald-600 hover:bg-emerald-700 dark:bg-emerald-500 dark:hover:bg-emerald-400 text-white dark:text-zinc-950 text-sm font-semibold inline-flex items-center gap-2 self-start sm:self-auto transition-colors cursor-pointer whitespace-nowrap shrink-0"
-        >
-          <UserPlus className="h-4 w-4" aria-hidden="true" />
-          Add Member
-        </button>
+        <div className="flex flex-wrap items-center gap-2.5 self-start sm:self-auto">
+          <button
+            type="button"
+            onClick={() => setCsvOpen(true)}
+            className="h-10 px-4 rounded-lg border border-zinc-200 dark:border-zinc-700 hover:bg-zinc-100 dark:hover:bg-zinc-800 text-sm font-semibold inline-flex items-center gap-2 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+          >
+            <FileSpreadsheet className="h-4 w-4 text-[#82cb15]" aria-hidden="true" />
+            Import CSV
+          </button>
+          <button
+            type="button"
+            onClick={() => setAddOpen(true)}
+            className="h-10 px-4 rounded-lg bg-[#82cb15] hover:bg-[#75b812] text-[#0a0c10] text-sm font-semibold inline-flex items-center gap-2 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+          >
+            <UserPlus className="h-4 w-4" aria-hidden="true" />
+            Add Member
+          </button>
+        </div>
       </div>
 
-      {tenant?.saasPlan === 'starter' && (
+      {tenant?.saasPlan === 'starter' && !memberQuota.allowed && (
         <div
           data-testid="starter-member-quota-banner"
-          className={[
-            'rounded-xl border px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs',
-            memberQuota.allowed
-              ? 'border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 text-zinc-700 dark:text-zinc-300'
-              : 'border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 text-amber-900 dark:text-amber-200',
-          ].join(' ')}
+          className="rounded-xl border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 px-4 py-3 text-xs text-amber-900 dark:text-amber-200"
         >
-          <div>
-            <span className="font-semibold">Starter Plan Active Member Quota: </span>
-            <span className="font-mono font-bold tabular-nums">
-              {memberQuota.activeCount} / {memberQuota.limit ?? STARTER_PLAN_LIMITS.maxActiveMembers}
-            </span>{' '}
-            active members
-          </div>
-          <span className="text-[11px] font-medium">
-            {memberQuota.allowed
-              ? 'Upgrade to Pro anytime for unlimited active members.'
-              : 'Limit reached — upgrade to Pro to enroll additional active members.'}
-          </span>
+          Member quota reached on legacy plan. Upgrade to All-Inclusive Fixia GMS for unlimited active members.
         </div>
       )}
 
@@ -597,6 +594,13 @@ export function MembersPage() {
         onConfirm={async (input) => {
           await renewMember(input);
         }}
+      />
+
+      <CsvImportModal
+        open={csvOpen}
+        plans={plans}
+        onClose={() => setCsvOpen(false)}
+        onImport={importMembersCsv}
       />
     </div>
   );

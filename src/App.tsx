@@ -29,6 +29,8 @@ import { AttendancePage } from './pages/owner/AttendancePage';
 import { PaymentsPage } from './pages/owner/PaymentsPage';
 import { LeadsPage } from './pages/owner/LeadsPage';
 import { SettingsPage } from './pages/owner/SettingsPage';
+import { ClassesPage } from './pages/owner/ClassesPage';
+import { SubscriptionPage } from './pages/owner/SubscriptionPage';
 import { TrainerLayout } from './pages/trainer/TrainerLayout';
 import { ClientsPage } from './pages/trainer/ClientsPage';
 import { AICoachPage } from './pages/trainer/AICoachPage';
@@ -140,10 +142,12 @@ function AppRoutes() {
           <Route index element={<Navigate to="/owner/dashboard" replace />} />
           <Route path="dashboard" element={<DashboardPage />} />
           <Route path="members" element={<MembersPage />} />
+          <Route path="classes" element={<ClassesPage />} />
           <Route path="plans" element={<PlansPage />} />
           <Route path="attendance" element={<AttendancePage />} />
           <Route path="payments" element={<PaymentsPage />} />
           <Route path="leads" element={<LeadsPage />} />
+          <Route path="subscription" element={<SubscriptionPage />} />
           <Route path="settings" element={<SettingsPage />} />
         </Route>
       )}

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { useOutletContext } from 'react-router-dom';
-import { CheckCircle2, Loader2, MessageSquare, Receipt, Save } from 'lucide-react';
+import { CheckCircle2, Copy, KeyRound, Loader2, MessageSquare, Plus, QrCode, Receipt, Save, Trash2 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import type { OwnerOutletContext } from './OwnerLayout';
 import {
@@ -12,7 +12,8 @@ const TEMPLATE_TOKENS = ['{name}', '{gym}', '{plan}', '{expiry}'] as const;
 
 export function SettingsPage() {
   const { tenant } = useAuth();
-  const { updateTenantSettings } = useOutletContext<OwnerOutletContext>();
+  const { updateTenantSettings, trainerInvites, createTrainerInvite, revokeTrainerInvite } =
+    useOutletContext<OwnerOutletContext>();
 
   const [name, setName] = useState('');
   const [city, setCity] = useState('');
@@ -22,6 +23,13 @@ export function SettingsPage() {
   const [taxNumber, setTaxNumber] = useState('');
   const [taxRate, setTaxRate] = useState('18');
   const [whatsappTemplate, setWhatsappTemplate] = useState(DEFAULT_WHATSAPP_TEMPLATE);
+  const [gymUpiVpa, setGymUpiVpa] = useState('');
+  const [gymPayeeName, setGymPayeeName] = useState('');
+
+  const [inviteLabel, setInviteLabel] = useState('');
+  const [inviteEmail, setInviteEmail] = useState('');
+  const [creatingInvite, setCreatingInvite] = useState(false);
+  const [copiedCode, setCopiedCode] = useState<string | null>(null);
 
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -41,6 +49,8 @@ export function SettingsPage() {
         : '0',
     );
     setWhatsappTemplate(tenant.whatsappTemplate || DEFAULT_WHATSAPP_TEMPLATE);
+    setGymUpiVpa(tenant.gymUpiVpa ?? '');
+    setGymPayeeName(tenant.gymPayeeName ?? '');
   }, [tenant]);
 
   const previewMessage = useMemo(
@@ -80,6 +90,8 @@ export function SettingsPage() {
         taxNumber,
         taxRate: parsedRate,
         whatsappTemplate,
+        gymUpiVpa,
+        gymPayeeName,
       });
       setSavedNotice(true);
       window.setTimeout(() => setSavedNotice(false), 3500);
@@ -290,11 +302,54 @@ export function SettingsPage() {
           </div>
         </section>
 
+        {/* Gym Member UPI Collection */}
+        <section className="rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 overflow-hidden">
+          <div className="px-6 py-4 border-b border-zinc-200 dark:border-zinc-800 flex items-center gap-2.5">
+            <QrCode className="h-4 w-4 text-[#82cb15]" aria-hidden="true" />
+            <h3 className="text-sm font-semibold">Direct Member UPI Collection (0% Fee)</h3>
+          </div>
+
+          <div className="p-6 grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div className="space-y-1.5">
+              <label htmlFor="settings-gym-vpa" className="block text-xs font-semibold">
+                Gym UPI ID (VPA) for Member Renewals
+              </label>
+              <input
+                id="settings-gym-vpa"
+                type="text"
+                value={gymUpiVpa}
+                onChange={(e) => setGymUpiVpa(e.target.value)}
+                placeholder="yourgym@okaxis"
+                maxLength={120}
+                className="w-full h-11 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-950 px-3.5 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-[#82cb15]"
+              />
+              <p className="text-[11px] text-zinc-500">
+                Members pay directly to this UPI ID inside their Member app and submit their 12-digit UTR for your approval.
+              </p>
+            </div>
+
+            <div className="space-y-1.5">
+              <label htmlFor="settings-gym-payee" className="block text-xs font-semibold">
+                Bank / Display Payee Name
+              </label>
+              <input
+                id="settings-gym-payee"
+                type="text"
+                value={gymPayeeName}
+                onChange={(e) => setGymPayeeName(e.target.value)}
+                placeholder={name || 'IronForge Athletic Club'}
+                maxLength={120}
+                className="w-full h-11 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-950 px-3.5 text-sm focus:outline-none focus:ring-2 focus:ring-[#82cb15]"
+              />
+            </div>
+          </div>
+        </section>
+
         <div className="flex items-center justify-end">
           <button
             type="submit"
             disabled={saving}
-            className="h-11 px-5 rounded-lg bg-emerald-600 hover:bg-emerald-700 dark:bg-emerald-500 dark:hover:bg-emerald-400 text-white dark:text-zinc-950 text-sm font-semibold inline-flex items-center gap-2 disabled:opacity-50 cursor-pointer whitespace-nowrap"
+            className="h-11 px-5 rounded-lg bg-[#82cb15] hover:bg-[#75b812] text-[#0a0c10] text-sm font-semibold inline-flex items-center gap-2 disabled:opacity-50 cursor-pointer whitespace-nowrap"
           >
             {saving ? (
               <Loader2 className="h-4 w-4 animate-spin" />
@@ -305,6 +360,106 @@ export function SettingsPage() {
           </button>
         </div>
       </form>
+
+      {/* Trainer Invite Codes */}
+      <section className="rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 overflow-hidden">
+        <div className="px-6 py-4 border-b border-zinc-200 dark:border-zinc-800 flex items-center gap-2.5">
+          <KeyRound className="h-4 w-4 text-[#82cb15]" aria-hidden="true" />
+          <h3 className="text-sm font-semibold">Trainer Invite Codes</h3>
+        </div>
+
+        <div className="p-6 space-y-5">
+          <p className="text-xs text-zinc-500">
+            Generate a private single-use invite code before onboarding a coach so only verified staff can join your club&apos;s trainer roster.
+          </p>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <input
+              type="text"
+              value={inviteLabel}
+              onChange={(e) => setInviteLabel(e.target.value)}
+              placeholder="Role label (e.g. Morning Strength Coach)"
+              className="h-10 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-950 px-3 text-sm"
+            />
+            <input
+              type="email"
+              value={inviteEmail}
+              onChange={(e) => setInviteEmail(e.target.value)}
+              placeholder="Restrict to email (optional)"
+              className="h-10 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-950 px-3 text-sm"
+            />
+            <button
+              type="button"
+              disabled={creatingInvite}
+              onClick={() => {
+                setCreatingInvite(true);
+                void createTrainerInvite({ label: inviteLabel, allowedEmail: inviteEmail })
+                  .then(() => {
+                    setInviteLabel('');
+                    setInviteEmail('');
+                  })
+                  .finally(() => setCreatingInvite(false));
+              }}
+              className="h-10 px-4 rounded-lg bg-[#0a0c10] dark:bg-[#82cb15] text-white dark:text-[#0a0c10] text-sm font-semibold inline-flex items-center justify-center gap-2 cursor-pointer"
+            >
+              {creatingInvite ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />}
+              Generate Invite Code
+            </button>
+          </div>
+
+          {trainerInvites.length > 0 && (
+            <div className="divide-y divide-zinc-200 dark:divide-zinc-800 rounded-xl border border-zinc-200 dark:border-zinc-800">
+              {trainerInvites.map((inv) => (
+                <div key={inv.id} className="px-4 py-3 flex items-center justify-between gap-3 text-xs">
+                  <div>
+                    <span className="font-mono font-bold text-sm text-zinc-950 dark:text-zinc-100">
+                      {inv.code}
+                    </span>
+                    <span className="ml-2 text-zinc-500">
+                      {inv.label || 'Coach Invite'}
+                      {inv.allowedEmail ? ` · ${inv.allowedEmail}` : ''}
+                    </span>
+                    <span
+                      className={[
+                        'ml-2 px-2 py-0.5 rounded-full text-[10px] font-semibold',
+                        inv.isActive
+                          ? 'bg-[#82cb15]/15 text-[#4d7c0f] dark:text-[#82cb15]'
+                          : 'bg-zinc-200 dark:bg-zinc-800 text-zinc-500',
+                      ].join(' ')}
+                    >
+                      {inv.isActive ? 'Unused' : 'Used'}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    {inv.isActive && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void navigator.clipboard.writeText(inv.code);
+                          setCopiedCode(inv.code);
+                          window.setTimeout(() => setCopiedCode(null), 1500);
+                        }}
+                        className="h-8 px-2.5 rounded-lg border border-zinc-200 dark:border-zinc-700 inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <Copy className="h-3.5 w-3.5" />
+                        {copiedCode === inv.code ? 'Copied' : 'Copy'}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => void revokeTrainerInvite(inv.id)}
+                      aria-label={`Delete invite ${inv.code}`}
+                      className="h-8 w-8 rounded-lg border border-zinc-200 dark:border-zinc-700 inline-flex items-center justify-center text-red-500 hover:bg-red-50 dark:hover:bg-red-950/30 cursor-pointer"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </section>
     </div>
   );
 }

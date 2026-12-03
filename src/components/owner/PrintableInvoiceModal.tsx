@@ -69,7 +69,7 @@ export function PrintableInvoiceModal({
             <header className="flex flex-col sm:flex-row sm:items-start justify-between gap-4 border-b border-zinc-200 pb-5">
               <div className="space-y-1">
                 <p className="text-lg font-bold tracking-tight">
-                  {tenant?.name || 'FIXIA GymOS'}
+                  {tenant?.name || 'Fixia GMS'}
                 </p>
                 {(tenant?.address || tenant?.city) && (
                   <p className="text-xs text-zinc-600 max-w-xs leading-relaxed">

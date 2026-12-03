@@ -26,6 +26,7 @@ interface DesktopShellProps {
   navItems: DesktopNavItem[];
   headerTitle: string;
   headerBadge?: string;
+  topBanner?: ReactNode;
   children: ReactNode;
 }
 
@@ -35,6 +36,7 @@ export function DesktopShell({
   navItems,
   headerTitle,
   headerBadge,
+  topBanner,
   children,
 }: DesktopShellProps) {
   const { profile, logout } = useAuth();
@@ -61,7 +63,7 @@ export function DesktopShell({
                 'flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors whitespace-nowrap',
                 isCollapsed ? 'justify-center px-0' : '',
                 isActive
-                  ? 'bg-emerald-600 text-white dark:bg-emerald-500 dark:text-zinc-950'
+                  ? 'bg-[#82cb15] text-[#0a0c10] font-semibold'
                   : 'text-zinc-600 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800/80 hover:text-zinc-950 dark:hover:text-zinc-50',
               ].join(' ')
             }
@@ -229,6 +231,8 @@ export function DesktopShell({
             <ThemeToggle />
           </div>
         </header>
+
+        {topBanner}
 
         <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto">
           {children}
