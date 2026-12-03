@@ -1,0 +1,546 @@
+import { useEffect, useState, type FormEvent } from 'react';
+import {
+  CheckCircle2,
+  Clock,
+  Copy,
+  CreditCard,
+  ExternalLink,
+  Loader2,
+  QrCode,
+  ShieldCheck,
+  X,
+} from 'lucide-react';
+import { useAuth } from '../../context/AuthContext';
+import type { SaasPaymentType, Tenant } from '../../types/schema';
+import { computeSubscriptionCheckoutAmount } from '../../utils/tenant';
+
+interface SaasCheckoutModalProps {
+  open: boolean;
+  tenant: Tenant;
+  onClose: () => void;
+  onSuccess: () => void;
+}
+
+interface UpiOrderState {
+  orderId: string;
+  amountInr: number;
+  paymentType: SaasPaymentType;
+  vpa: string;
+  payeeName: string;
+  upiLink: string;
+  deepLinks: {
+    gpay: string;
+    phonepe: string;
+    paytm: string;
+    bhim: string;
+  };
+  qrDataUrl: string;
+}
+
+type CheckoutTab = 'upi' | 'cashfree';
+
+export function SaasCheckoutModal({
+  open,
+  tenant,
+  onClose,
+  onSuccess,
+}: SaasCheckoutModalProps) {
+  const { firebaseUser } = useAuth();
+  const preview = computeSubscriptionCheckoutAmount(tenant);
+
+  const [tab, setTab] = useState<CheckoutTab>('upi');
+  const [loadingOrder, setLoadingOrder] = useState(false);
+  const [upiOrder, setUpiOrder] = useState<UpiOrderState | null>(null);
+  const [cashfreeEnabled, setCashfreeEnabled] = useState<boolean>(false);
+  const [utr, setUtr] = useState('');
+  const [submittingUtr, setSubmittingUtr] = useState(false);
+  const [pendingOrderId, setPendingOrderId] = useState<string | null>(null);
+  const [copiedVpa, setCopiedVpa] = useState(false);
+  const [secondsLeft, setSecondsLeft] = useState(600);
+  const [error, setError] = useState<string | null>(null);
+  const [successMsg, setSuccessMsg] = useState<string | null>(null);
+
+  const getToken = async (): Promise<string> => {
+    if (!firebaseUser) {
+      throw new Error('Please sign in again to complete checkout.');
+    }
+    return firebaseUser.getIdToken();
+  };
+
+  useEffect(() => {
+    if (!open) {
+      setUpiOrder(null);
+      setPendingOrderId(null);
+      setUtr('');
+      setError(null);
+      setSuccessMsg(null);
+      setSecondsLeft(600);
+      return;
+    }
+
+    let cancelled = false;
+    const init = async () => {
+      setLoadingOrder(true);
+      setError(null);
+      try {
+        const token = await getToken();
+        const [statusRes, orderRes] = await Promise.all([
+          fetch(`/api/billing/status?tenantId=${encodeURIComponent(tenant.id)}`, {
+            headers: { Authorization: `Bearer ${token}` },
+          }),
+          fetch('/api/billing/upi/create-order', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${token}`,
+            },
+            body: JSON.stringify({ tenantId: tenant.id }),
+          }),
+        ]);
+
+        const statusData = (await statusRes.json().catch(() => ({}))) as {
+          cashfreeConfigured?: boolean;
+        };
+        if (!cancelled) {
+          setCashfreeEnabled(Boolean(statusData.cashfreeConfigured));
+        }
+
+        const orderData = (await orderRes.json().catch(() => ({}))) as UpiOrderState & {
+          error?: string;
+        };
+        if (!orderRes.ok) {
+          throw new Error(orderData.error || 'Could not generate UPI checkout QR right now.');
+        }
+        if (!cancelled) {
+          setUpiOrder(orderData);
+          setSecondsLeft(600);
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setError(err instanceof Error ? err.message : 'Unable to start checkout.');
+        }
+      } finally {
+        if (!cancelled) {
+          setLoadingOrder(false);
+        }
+      }
+    };
+
+    void init();
+    return () => {
+      cancelled = true;
+    };
+  }, [open, tenant.id]);
+
+  // Countdown timer for UPI QR session
+  useEffect(() => {
+    if (!open || !upiOrder || pendingOrderId) return;
+    const timer = window.setInterval(() => {
+      setSecondsLeft((prev) => (prev > 0 ? prev - 1 : 0));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [open, upiOrder, pendingOrderId]);
+
+  // Poll /api/billing/status every 5s after UTR submission so instant verification unlocks UI
+  useEffect(() => {
+    if (!open || !pendingOrderId) return;
+    const poller = window.setInterval(() => {
+      void (async () => {
+        try {
+          const token = await getToken();
+          const res = await fetch(`/api/billing/status?tenantId=${encodeURIComponent(tenant.id)}`, {
+            headers: { Authorization: `Bearer ${token}` },
+          });
+          if (!res.ok) return;
+          const data = (await res.json()) as { accessBlocked?: boolean; subscriptionStatus?: string };
+          if (data.accessBlocked === false && data.subscriptionStatus === 'active') {
+            setSuccessMsg('Payment verified! Your Fixia GMS workspace is now active.');
+            window.setTimeout(() => onSuccess(), 800);
+          }
+        } catch {
+          // Continue polling cleanly
+        }
+      })();
+    }, 5000);
+    return () => window.clearInterval(poller);
+  }, [open, pendingOrderId, tenant.id, onSuccess]);
+
+  if (!open) return null;
+
+  const formatCountdown = (secs: number) => {
+    const mins = Math.floor(secs / 60);
+    const rem = secs % 60;
+    return `${String(mins).padStart(2, '0')}:${String(rem).padStart(2, '0')}`;
+  };
+
+  const handleCopyVpa = async () => {
+    if (!upiOrder?.vpa) return;
+    await navigator.clipboard.writeText(upiOrder.vpa);
+    setCopiedVpa(true);
+    window.setTimeout(() => setCopiedVpa(false), 2000);
+  };
+
+  const handleSubmitUtr = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!upiOrder) return;
+    setError(null);
+    const cleaned = utr.trim();
+    if (!/^\d{12}$/.test(cleaned)) {
+      setError('Please enter the exact 12-digit numeric UTR / UPI Reference ID.');
+      return;
+    }
+
+    setSubmittingUtr(true);
+    try {
+      const token = await getToken();
+      const res = await fetch('/api/billing/upi/verify-utr', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ orderId: upiOrder.orderId, utr: cleaned }),
+      });
+      const data = (await res.json().catch(() => ({}))) as { error?: string; message?: string };
+      if (!res.ok) {
+        throw new Error(data.error || 'Could not submit UTR.');
+      }
+      setPendingOrderId(upiOrder.orderId);
+      setSuccessMsg(
+        data.message || 'UTR submitted! Our team verifies UPI transfers within a few minutes.',
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to submit UTR.');
+    } finally {
+      setSubmittingUtr(false);
+    }
+  };
+
+  const handleCashfreeCheckout = async () => {
+    setError(null);
+    setSubmittingUtr(true);
+    try {
+      const token = await getToken();
+      const res = await fetch('/api/billing/cashfree/create-order', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          tenantId: tenant.id,
+          returnUrl: `${window.location.origin}/owner/subscription`,
+        }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        error?: string;
+        orderId?: string;
+        paymentSessionId?: string;
+        env?: string;
+      };
+      if (!res.ok || !data.paymentSessionId) {
+        throw new Error(data.error || 'Cashfree order could not be created right now.');
+      }
+      const cfUrl =
+        data.env === 'production'
+          ? `https://payments.cashfree.com/forms?payment_session_id=${encodeURIComponent(data.paymentSessionId)}`
+          : `https://sandbox.cashfree.com/pg/view/sessions/checkout?payment_session_id=${encodeURIComponent(data.paymentSessionId)}`;
+      window.open(cfUrl, '_blank', 'noopener,noreferrer');
+      setPendingOrderId(data.orderId || 'cf_pending');
+      setSuccessMsg('Cashfree checkout opened in a new tab. Complete payment there to auto-unlock.');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Cashfree checkout unavailable.');
+    } finally {
+      setSubmittingUtr(false);
+    }
+  };
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="saas-checkout-title"
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-xs overflow-y-auto"
+      onClick={onClose}
+    >
+      <div
+        className="w-full max-w-lg rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#12151c] p-6 sm:p-7 shadow-2xl space-y-5 my-auto text-zinc-950 dark:text-zinc-50"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-start justify-between gap-4">
+          <div>
+            <p className="text-xs font-semibold uppercase tracking-wider text-[#65a30d] dark:text-[#82cb15]">
+              Fixia GMS Billing · Zero GST
+            </p>
+            <h2 id="saas-checkout-title" className="text-xl font-bold tracking-tight mt-0.5">
+              {preview.paymentType === 'onboarding_and_month_1'
+                ? 'One-Time Setup + Month 1 Activation'
+                : 'Monthly Subscription Renewal'}
+            </h2>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close payment modal"
+            className="h-9 w-9 rounded-lg flex items-center justify-center text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800 cursor-pointer"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        {/* Amount Summary Banner */}
+        <div className="rounded-xl border border-[#82cb15]/30 bg-[#82cb15]/10 px-4 py-3 flex items-center justify-between gap-4">
+          <div>
+            <p className="text-xs text-zinc-600 dark:text-zinc-300">{tenant.name}</p>
+            <p className="text-xs text-zinc-500 dark:text-zinc-400">
+              {preview.paymentType === 'onboarding_and_month_1'
+                ? 'Includes full onboarding + 30 days active · Then ₹999/mo'
+                : 'Extends club workspace by +30 days'}
+            </p>
+          </div>
+          <div className="text-right shrink-0">
+            <p className="text-2xl font-bold font-mono tabular-nums text-zinc-950 dark:text-white">
+              ₹{preview.amountInr.toLocaleString('en-IN')}
+            </p>
+            <p className="text-[11px] font-medium text-[#4d7c0f] dark:text-[#82cb15]">
+              Final Total · 0% GST
+            </p>
+          </div>
+        </div>
+
+        {/* Gateway Tabs */}
+        <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-zinc-100 dark:bg-[#0a0c10]">
+          <button
+            type="button"
+            onClick={() => {
+              setTab('upi');
+              setError(null);
+            }}
+            className={[
+              'h-9 rounded-lg text-xs sm:text-sm font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition-colors',
+              tab === 'upi'
+                ? 'bg-white dark:bg-[#1a1f28] text-zinc-950 dark:text-white shadow-xs'
+                : 'text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-200',
+            ].join(' ')}
+          >
+            <QrCode className="h-4 w-4 text-[#82cb15]" />
+            Direct UPI (Zero Fee)
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setTab('cashfree');
+              setError(null);
+            }}
+            className={[
+              'h-9 rounded-lg text-xs sm:text-sm font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition-colors',
+              tab === 'cashfree'
+                ? 'bg-white dark:bg-[#1a1f28] text-zinc-950 dark:text-white shadow-xs'
+                : 'text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-200',
+            ].join(' ')}
+          >
+            <CreditCard className="h-4 w-4" />
+            Cards / Netbanking
+          </button>
+        </div>
+
+        {error && (
+          <div
+            role="alert"
+            className="rounded-lg border border-red-200 dark:border-red-900/60 bg-red-50 dark:bg-red-950/40 px-3.5 py-2.5 text-sm text-red-700 dark:text-red-300"
+          >
+            {error}
+          </div>
+        )}
+
+        {successMsg && (
+          <div
+            role="status"
+            className="rounded-lg border border-[#82cb15]/40 bg-[#82cb15]/10 px-4 py-3 text-sm text-zinc-800 dark:text-zinc-100 flex items-start gap-2.5"
+          >
+            <CheckCircle2 className="h-4 w-4 text-[#82cb15] shrink-0 mt-0.5" />
+            <span>{successMsg}</span>
+          </div>
+        )}
+
+        {tab === 'upi' ? (
+          loadingOrder ? (
+            <div className="py-12 flex flex-col items-center justify-center gap-3 text-sm text-zinc-500">
+              <Loader2 className="h-6 w-6 animate-spin text-[#82cb15]" />
+              <span>Generating secure UPI QR for ₹{preview.amountInr}...</span>
+            </div>
+          ) : upiOrder ? (
+            <div className="space-y-4">
+              {!pendingOrderId && (
+                <>
+                  <div className="flex flex-col sm:flex-row items-center gap-5 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-[#0a0c10] p-4">
+                    <div className="rounded-xl bg-white p-2 border border-zinc-200 shrink-0">
+                      <img
+                        src={upiOrder.qrDataUrl}
+                        alt={`Scan UPI QR to pay ₹${upiOrder.amountInr}`}
+                        className="h-36 w-36 object-contain"
+                      />
+                    </div>
+                    <div className="space-y-2.5 flex-1 text-center sm:text-left w-full">
+                      <div className="flex items-center justify-center sm:justify-between gap-2 text-xs text-zinc-500">
+                        <span>Scan with any UPI App</span>
+                        <span className="inline-flex items-center gap-1 font-mono text-zinc-700 dark:text-zinc-300">
+                          <Clock className="h-3.5 w-3.5 text-[#82cb15]" />
+                          {formatCountdown(secondsLeft)}
+                        </span>
+                      </div>
+
+                      <div className="flex items-center justify-between gap-2 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#12151c] px-3 py-2">
+                        <span className="font-mono text-xs sm:text-sm font-semibold truncate">
+                          {upiOrder.vpa}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => void handleCopyVpa()}
+                          className="text-xs font-semibold text-[#65a30d] dark:text-[#82cb15] inline-flex items-center gap-1 shrink-0 cursor-pointer"
+                        >
+                          <Copy className="h-3.5 w-3.5" />
+                          {copiedVpa ? 'Copied' : 'Copy'}
+                        </button>
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-2 pt-1">
+                        <a
+                          href={upiOrder.deepLinks.gpay}
+                          className="h-8 rounded-lg border border-zinc-200 dark:border-zinc-700 text-xs font-medium flex items-center justify-center hover:bg-zinc-100 dark:hover:bg-zinc-800"
+                        >
+                          Google Pay
+                        </a>
+                        <a
+                          href={upiOrder.deepLinks.phonepe}
+                          className="h-8 rounded-lg border border-zinc-200 dark:border-zinc-700 text-xs font-medium flex items-center justify-center hover:bg-zinc-100 dark:hover:bg-zinc-800"
+                        >
+                          PhonePe
+                        </a>
+                        <a
+                          href={upiOrder.deepLinks.paytm}
+                          className="h-8 rounded-lg border border-zinc-200 dark:border-zinc-700 text-xs font-medium flex items-center justify-center hover:bg-zinc-100 dark:hover:bg-zinc-800"
+                        >
+                          Paytm
+                        </a>
+                        <a
+                          href={upiOrder.upiLink}
+                          className="h-8 rounded-lg border border-zinc-200 dark:border-zinc-700 text-xs font-medium flex items-center justify-center hover:bg-zinc-100 dark:hover:bg-zinc-800"
+                        >
+                          Other UPI
+                        </a>
+                      </div>
+                    </div>
+                  </div>
+
+                  <form onSubmit={(e) => void handleSubmitUtr(e)} className="space-y-3">
+                    <div className="space-y-1.5">
+                      <label htmlFor="saas-utr-input" className="text-xs font-semibold">
+                        Enter 12-Digit UPI Reference / UTR Number after paying ₹
+                        {upiOrder.amountInr.toLocaleString('en-IN')}
+                      </label>
+                      <div className="flex flex-col sm:flex-row gap-2">
+                        <input
+                          id="saas-utr-input"
+                          type="text"
+                          inputMode="numeric"
+                          required
+                          maxLength={12}
+                          value={utr}
+                          onChange={(e) => setUtr(e.target.value.replace(/\D/g, ''))}
+                          placeholder="e.g. 432198765432"
+                          className="flex-1 h-11 rounded-xl border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-[#0a0c10] px-3.5 text-sm font-mono tracking-wider focus:outline-none focus:ring-2 focus:ring-[#82cb15]"
+                        />
+                        <button
+                          type="submit"
+                          disabled={submittingUtr}
+                          className="h-11 px-5 rounded-xl bg-[#82cb15] hover:bg-[#75b812] text-[#0a0c10] text-sm font-semibold inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60 whitespace-nowrap"
+                        >
+                          {submittingUtr ? (
+                            <Loader2 className="h-4 w-4 animate-spin" />
+                          ) : (
+                            'Submit UTR'
+                          )}
+                        </button>
+                      </div>
+                    </div>
+                  </form>
+                </>
+              )}
+
+              {pendingOrderId && (
+                <div className="rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-[#0a0c10] p-4 flex items-center justify-between gap-3 text-xs">
+                  <div>
+                    <p className="font-semibold">Order ID: {pendingOrderId}</p>
+                    <p className="text-zinc-500 mt-0.5">
+                      Status: Awaiting Verification (auto-checks every 5s)
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={onClose}
+                    className="h-9 px-3 rounded-lg border border-zinc-200 dark:border-zinc-700 font-semibold cursor-pointer"
+                  >
+                    Close
+                  </button>
+                </div>
+              )}
+            </div>
+          ) : null
+        ) : (
+          <div className="space-y-4 py-2">
+            {cashfreeEnabled ? (
+              <div className="rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-[#0a0c10] p-5 space-y-4">
+                <p className="text-sm text-zinc-600 dark:text-zinc-300">
+                  Pay instantly with Debit Card, Credit Card, Netbanking, or UPI Intent via Cashfree
+                  PG (Zero convenience markup on Fixia GMS).
+                </p>
+                <button
+                  type="button"
+                  onClick={() => void handleCashfreeCheckout()}
+                  disabled={submittingUtr}
+                  className="w-full h-11 rounded-xl bg-[#82cb15] hover:bg-[#75b812] text-[#0a0c10] text-sm font-semibold inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
+                >
+                  {submittingUtr ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <>
+                      Pay ₹{preview.amountInr.toLocaleString('en-IN')} with Cashfree
+                      <ExternalLink className="h-4 w-4" />
+                    </>
+                  )}
+                </button>
+              </div>
+            ) : (
+              <div className="rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-[#0a0c10] p-5 space-y-3 text-sm text-zinc-600 dark:text-zinc-400">
+                <p className="font-semibold text-zinc-950 dark:text-white">
+                  Instant Card &amp; Netbanking checkout is awaiting merchant activation
+                </p>
+                <p>
+                  Please use the <strong>Direct UPI (Zero Fee)</strong> tab right next to this to pay
+                  instantly to <span className="font-mono text-[#82cb15]">fixiagms@nyes</span> and
+                  activate your workspace today.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setTab('upi')}
+                  className="h-9 px-4 rounded-lg bg-[#82cb15] text-[#0a0c10] text-xs font-semibold cursor-pointer"
+                >
+                  Switch to Direct UPI QR
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+
+        <div className="flex items-center justify-between gap-2 pt-2 border-t border-zinc-200 dark:border-zinc-800 text-[11px] text-zinc-500">
+          <span className="inline-flex items-center gap-1.5">
+            <ShieldCheck className="h-3.5 w-3.5 text-[#82cb15]" />
+            Verified server-side pricing · Zero hidden fees
+          </span>
+          <span>support@fixia.in</span>
+        </div>
+      </div>
+    </div>
+  );
+}

@@ -43,7 +43,7 @@ import {
   MemberPlansPage,
   MemberProfilePage,
 } from './pages/member/MemberPages';
-import { getDefaultRouteForRole, isTenantSuspended } from './utils/tenant';
+import { getDefaultRouteForRole, isTenantAccessBlocked } from './utils/tenant';
 import { SuspendedScreen } from './components/SuspendedScreen';
 
 function AppRoutes() {
@@ -113,8 +113,8 @@ function AppRoutes() {
     );
   }
 
-  // Enforce SaaS suspension lockout for all gym roles except Super Admin
-  if (role !== 'super_admin' && isTenantSuspended(tenant)) {
+  // Enforce subscription / suspension lockout for all gym roles except Super Admin
+  if (role !== 'super_admin' && isTenantAccessBlocked(tenant).blocked) {
     return (
       <Routes>
         <Route path="*" element={<SuspendedScreen />} />
