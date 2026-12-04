@@ -20,6 +20,7 @@ import { OnboardingPage } from './pages/onboarding/OnboardingPage';
 import { SuperAdminLayout } from './pages/super-admin/SuperAdminLayout';
 import { SuperAdminOverview } from './pages/super-admin/SuperAdminOverview';
 import { SuperAdminTenants } from './pages/super-admin/SuperAdminTenants';
+import { SuperAdminBilling } from './pages/super-admin/SuperAdminBilling';
 import { SuperAdminSettings } from './pages/super-admin/SuperAdminSettings';
 import { OwnerLayout } from './pages/owner/OwnerLayout';
 import { DashboardPage } from './pages/owner/DashboardPage';
@@ -134,6 +135,7 @@ function AppRoutes() {
           <Route index element={<Navigate to="/super-admin/overview" replace />} />
           <Route path="overview" element={<SuperAdminOverview />} />
           <Route path="tenants" element={<SuperAdminTenants />} />
+          <Route path="billing" element={<SuperAdminBilling />} />
           <Route path="settings" element={<SuperAdminSettings />} />
         </Route>
       )}
