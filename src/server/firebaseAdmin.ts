@@ -8,7 +8,7 @@ import {
   type App,
   type ServiceAccount,
 } from 'firebase-admin/app';
-import { getFirestore, type Firestore } from 'firebase-admin/firestore';
+import { getFirestore, Timestamp, type Firestore } from 'firebase-admin/firestore';
 import type { UserRole } from '../types/schema';
 import { extractBearerToken, verifyFirebaseIdToken } from '../utils/securityHelpers';
 
@@ -108,13 +108,9 @@ export async function verifyRequestTokenOnly(
   }
 
   const config = getFirebaseConfig();
+  let verified;
   try {
-    const verified = await verifyFirebaseIdToken(token, config.projectId);
-    return {
-      uid: verified.uid,
-      email: verified.email || '',
-      emailVerified: verified.emailVerified,
-    };
+    verified = await verifyFirebaseIdToken(token, config.projectId);
   } catch (err) {
     const authErr = new Error(
       err instanceof Error ? err.message : 'Invalid or expired Firebase ID token.',
@@ -122,7 +118,21 @@ export async function verifyRequestTokenOnly(
     (authErr as Error & { statusCode?: number }).statusCode = 401;
     throw authErr;
   }
+
+  if (!verified.emailVerified) {
+    const err = new Error('Please verify your email address before continuing.');
+    (err as Error & { statusCode?: number }).statusCode = 403;
+    throw err;
+  }
+
+  return {
+    uid: verified.uid,
+    email: verified.email || '',
+    emailVerified: verified.emailVerified,
+  };
 }
+
+export { Timestamp };
 
 export async function authenticateRequest(
   authHeader: string | string[] | undefined,

@@ -89,7 +89,7 @@ const SHOWCASE_TABS: Array<{
     label: 'Trainer & Member App',
     title: 'Equip coaches with PT commission tracking & smart meal plans',
     subtitle:
-      'Personal trainers log 1-on-1 sessions with automatic 60/40 commission splits and publish Indian Vegetarian, Eggitarian, or Non-Veg workout plans straight to the member app.',
+      'Personal trainers log 1-on-1 sessions with automatic 60/40 commission splits and publish Indian Vegetarian, Eggetarian, or Non-Veg workout plans straight to the member app.',
     points: [
       'Trainer join protected by private single-use invite codes',
       'Members check off daily sets & exercises live in-app',

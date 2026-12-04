@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import {
   CheckCircle2,
   Clock,
@@ -13,6 +13,42 @@ import {
 import { useAuth } from '../../context/AuthContext';
 import type { SaasPaymentType, Tenant } from '../../types/schema';
 import { computeSubscriptionCheckoutAmount } from '../../utils/tenant';
+
+declare global {
+  interface Window {
+    Cashfree?: (opts: { mode: 'sandbox' | 'production' }) => {
+      checkout: (opts: { paymentSessionId: string; redirectTarget?: string }) => Promise<unknown>;
+    };
+  }
+}
+
+async function loadCashfreeSdk(): Promise<NonNullable<Window['Cashfree']>> {
+  if (typeof window !== 'undefined' && window.Cashfree) {
+    return window.Cashfree;
+  }
+  await new Promise<void>((resolve, reject) => {
+    const existing = document.querySelector<HTMLScriptElement>(
+      'script[src="https://sdk.cashfree.com/js/v3/cashfree.js"]',
+    );
+    if (existing) {
+      existing.addEventListener('load', () => resolve(), { once: true });
+      existing.addEventListener('error', () => reject(new Error('Failed to load Cashfree SDK.')), {
+        once: true,
+      });
+      return;
+    }
+    const script = document.createElement('script');
+    script.src = 'https://sdk.cashfree.com/js/v3/cashfree.js';
+    script.async = true;
+    script.onload = () => resolve();
+    script.onerror = () => reject(new Error('Failed to load Cashfree PG SDK.'));
+    document.head.appendChild(script);
+  });
+  if (!window.Cashfree) {
+    throw new Error('Cashfree PG SDK did not initialize.');
+  }
+  return window.Cashfree;
+}
 
 interface SaasCheckoutModalProps {
   open: boolean;
@@ -60,6 +96,9 @@ export function SaasCheckoutModal({
   const [error, setError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
+  const onSuccessRef = useRef(onSuccess);
+  onSuccessRef.current = onSuccess;
+
   const getToken = async (): Promise<string> => {
     if (!firebaseUser) {
       throw new Error('Please sign in again to complete checkout.');
@@ -79,32 +118,47 @@ export function SaasCheckoutModal({
     }
 
     let cancelled = false;
-    const init = async () => {
-      setLoadingOrder(true);
-      setError(null);
+    const checkStatus = async () => {
       try {
         const token = await getToken();
-        const [statusRes, orderRes] = await Promise.all([
-          fetch(`/api/billing/status?tenantId=${encodeURIComponent(tenant.id)}`, {
-            headers: { Authorization: `Bearer ${token}` },
-          }),
-          fetch('/api/billing/upi/create-order', {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              Authorization: `Bearer ${token}`,
-            },
-            body: JSON.stringify({ tenantId: tenant.id }),
-          }),
-        ]);
-
+        const statusRes = await fetch(
+          `/api/billing/status?tenantId=${encodeURIComponent(tenant.id)}`,
+          { headers: { Authorization: `Bearer ${token}` } },
+        );
         const statusData = (await statusRes.json().catch(() => ({}))) as {
           cashfreeConfigured?: boolean;
         };
         if (!cancelled) {
           setCashfreeEnabled(Boolean(statusData.cashfreeConfigured));
         }
+      } catch {
+        // Ignore transient status fetch failure
+      }
+    };
+    void checkStatus();
+    return () => {
+      cancelled = true;
+    };
+  }, [open, tenant.id]);
 
+  // Create Direct UPI order lazily only when on UPI tab and not already created
+  useEffect(() => {
+    if (!open || tab !== 'upi' || upiOrder) return;
+    let cancelled = false;
+
+    const createUpi = async () => {
+      setLoadingOrder(true);
+      setError(null);
+      try {
+        const token = await getToken();
+        const orderRes = await fetch('/api/billing/upi/create-order', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({ tenantId: tenant.id }),
+        });
         const orderData = (await orderRes.json().catch(() => ({}))) as UpiOrderState & {
           error?: string;
         };
@@ -117,7 +171,7 @@ export function SaasCheckoutModal({
         }
       } catch (err) {
         if (!cancelled) {
-          setError(err instanceof Error ? err.message : 'Unable to start checkout.');
+          setError(err instanceof Error ? err.message : 'Unable to start UPI checkout.');
         }
       } finally {
         if (!cancelled) {
@@ -126,11 +180,11 @@ export function SaasCheckoutModal({
       }
     };
 
-    void init();
+    void createUpi();
     return () => {
       cancelled = true;
     };
-  }, [open, tenant.id]);
+  }, [open, tab, upiOrder, tenant.id]);
 
   // Countdown timer for UPI QR session
   useEffect(() => {
@@ -141,13 +195,30 @@ export function SaasCheckoutModal({
     return () => window.clearInterval(timer);
   }, [open, upiOrder, pendingOrderId]);
 
-  // Poll /api/billing/status every 5s after UTR submission so instant verification unlocks UI
+  // Poll payment verification every 5s after submission
   useEffect(() => {
     if (!open || !pendingOrderId) return;
     const poller = window.setInterval(() => {
       void (async () => {
         try {
           const token = await getToken();
+          if (pendingOrderId.startsWith('FIXCF_')) {
+            const verifyRes = await fetch('/api/billing/cashfree/verify', {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                Authorization: `Bearer ${token}`,
+              },
+              body: JSON.stringify({ orderId: pendingOrderId }),
+            });
+            const verifyData = (await verifyRes.json().catch(() => ({}))) as { status?: string };
+            if (verifyRes.ok && verifyData.status === 'paid') {
+              setSuccessMsg('Cashfree payment verified! Your Fixia GMS workspace is now active.');
+              window.setTimeout(() => onSuccessRef.current(), 700);
+              return;
+            }
+          }
+
           const res = await fetch(`/api/billing/status?tenantId=${encodeURIComponent(tenant.id)}`, {
             headers: { Authorization: `Bearer ${token}` },
           });
@@ -155,7 +226,7 @@ export function SaasCheckoutModal({
           const data = (await res.json()) as { accessBlocked?: boolean; subscriptionStatus?: string };
           if (data.accessBlocked === false && data.subscriptionStatus === 'active') {
             setSuccessMsg('Payment verified! Your Fixia GMS workspace is now active.');
-            window.setTimeout(() => onSuccess(), 800);
+            window.setTimeout(() => onSuccessRef.current(), 700);
           }
         } catch {
           // Continue polling cleanly
@@ -163,7 +234,7 @@ export function SaasCheckoutModal({
       })();
     }, 5000);
     return () => window.clearInterval(poller);
-  }, [open, pendingOrderId, tenant.id, onSuccess]);
+  }, [open, pendingOrderId, tenant.id]);
 
   if (!open) return null;
 
@@ -229,25 +300,42 @@ export function SaasCheckoutModal({
         },
         body: JSON.stringify({
           tenantId: tenant.id,
-          returnUrl: `${window.location.origin}/owner/subscription`,
+          returnOrigin: window.location.origin,
         }),
       });
       const data = (await res.json().catch(() => ({}))) as {
         error?: string;
         orderId?: string;
         paymentSessionId?: string;
-        env?: string;
+        env?: 'sandbox' | 'production';
       };
-      if (!res.ok || !data.paymentSessionId) {
+      if (!res.ok || !data.paymentSessionId || !data.orderId) {
         throw new Error(data.error || 'Cashfree order could not be created right now.');
       }
-      const cfUrl =
-        data.env === 'production'
-          ? `https://payments.cashfree.com/forms?payment_session_id=${encodeURIComponent(data.paymentSessionId)}`
-          : `https://sandbox.cashfree.com/pg/view/sessions/checkout?payment_session_id=${encodeURIComponent(data.paymentSessionId)}`;
-      window.open(cfUrl, '_blank', 'noopener,noreferrer');
-      setPendingOrderId(data.orderId || 'cf_pending');
-      setSuccessMsg('Cashfree checkout opened in a new tab. Complete payment there to auto-unlock.');
+      setPendingOrderId(data.orderId);
+
+      const CashfreeSdk = await loadCashfreeSdk();
+      const cashfree = CashfreeSdk({ mode: data.env === 'production' ? 'production' : 'sandbox' });
+      await cashfree.checkout({
+        paymentSessionId: data.paymentSessionId,
+        redirectTarget: '_modal',
+      });
+      // Immediately check order status once modal returns
+      const verifyRes = await fetch('/api/billing/cashfree/verify', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ orderId: data.orderId }),
+      });
+      const verifyData = (await verifyRes.json().catch(() => ({}))) as { status?: string };
+      if (verifyRes.ok && verifyData.status === 'paid') {
+        setSuccessMsg('Cashfree payment confirmed! Unlocking your workspace...');
+        window.setTimeout(() => onSuccessRef.current(), 700);
+      } else {
+        setSuccessMsg('Checking Cashfree payment confirmation...');
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Cashfree checkout unavailable.');
     } finally {

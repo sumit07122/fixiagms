@@ -29,6 +29,7 @@ export function SettingsPage() {
   const [inviteLabel, setInviteLabel] = useState('');
   const [inviteEmail, setInviteEmail] = useState('');
   const [creatingInvite, setCreatingInvite] = useState(false);
+  const [inviteError, setInviteError] = useState<string | null>(null);
   const [copiedCode, setCopiedCode] = useState<string | null>(null);
 
   const [saving, setSaving] = useState(false);
@@ -392,11 +393,17 @@ export function SettingsPage() {
               type="button"
               disabled={creatingInvite}
               onClick={() => {
+                setInviteError(null);
                 setCreatingInvite(true);
                 void createTrainerInvite({ label: inviteLabel, allowedEmail: inviteEmail })
                   .then(() => {
                     setInviteLabel('');
                     setInviteEmail('');
+                  })
+                  .catch((err) => {
+                    setInviteError(
+                      err instanceof Error ? err.message : 'Unable to generate trainer invite.',
+                    );
                   })
                   .finally(() => setCreatingInvite(false));
               }}
@@ -406,6 +413,12 @@ export function SettingsPage() {
               Generate Invite Code
             </button>
           </div>
+
+          {inviteError && (
+            <div className="rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 px-3.5 py-2 text-xs text-red-600 dark:text-red-300">
+              {inviteError}
+            </div>
+          )}
 
           {trainerInvites.length > 0 && (
             <div className="divide-y divide-zinc-200 dark:divide-zinc-800 rounded-xl border border-zinc-200 dark:border-zinc-800">

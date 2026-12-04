@@ -142,6 +142,13 @@ export async function handleGenerateAiPlan(params: {
     };
   }
 
+  if (actor.role !== 'super_admin' && !actor.tenantId) {
+    return {
+      status: 403,
+      body: { error: 'No gym workspace is linked to your account.' },
+    };
+  }
+
   if (actor.tenantId && actor.role !== 'super_admin') {
     const db = getAdminDb();
     const tenantSnap = await db.collection('tenants').doc(actor.tenantId).get();

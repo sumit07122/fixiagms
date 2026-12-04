@@ -555,105 +555,102 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const batch = writeBatch(db);
     const userRef = doc(db, 'users', currentUser.uid);
 
-    if (false) {
+    // Auto-link Member on Sign-Up: try verified email match first, then phone lookup
+    let matchedMemberId: string | null = null;
+    let matchedViaAlreadyClaimed = false;
+
+    const emailCandidates = Array.from(
+      new Set([currentUser.email, normalizedUserEmail].filter(Boolean)),
+    );
+    for (const candidateEmail of emailCandidates) {
+      try {
+        const emailMatchSnap = await getDocs(
+          query(
+            collection(db, 'tenants', resolvedTenantId, 'members'),
+            where('email', '==', candidateEmail),
+            limit(5),
+          ),
+        );
+        if (!emailMatchSnap.empty) {
+          const unclaimedOrSelf =
+            emailMatchSnap.docs.find((d) => {
+              const uidVal = d.data().uid;
+              return !uidVal || uidVal === currentUser.uid;
+            }) ?? null;
+          if (unclaimedOrSelf) {
+            matchedMemberId = unclaimedOrSelf.id;
+            matchedViaAlreadyClaimed = unclaimedOrSelf.data().uid === currentUser.uid;
+            break;
+          }
+        }
+      } catch {
+        // Proceed cleanly to phone lookup / pending profile creation
+      }
+    }
+
+    if (!matchedMemberId && phoneLookupKey) {
+      try {
+        const phoneLookupSnap = await getDoc(
+          doc(db, 'tenants', resolvedTenantId, 'memberLookups', phoneLookupKey),
+        );
+        if (phoneLookupSnap.exists()) {
+          const candidateMemberId = phoneLookupSnap.data().memberId;
+          if (typeof candidateMemberId === 'string' && isValidFirestoreId(candidateMemberId)) {
+            matchedMemberId = candidateMemberId;
+          }
+        }
+      } catch {
+        // Proceed cleanly to pending profile creation
+      }
+    }
+
+    if (matchedMemberId) {
+      batch.set(userRef, {
+        uid: currentUser.uid,
+        name: displayName,
+        email: currentUser.email,
+        role: 'member',
+        tenantId: resolvedTenantId,
+        memberId: matchedMemberId,
+        createdAt: serverTimestamp(),
+      });
+
+      if (!matchedViaAlreadyClaimed) {
+        batch.update(doc(db, 'tenants', resolvedTenantId, 'members', matchedMemberId), {
+          uid: currentUser.uid,
+        });
+      }
     } else {
-      // Auto-link Member on Sign-Up: try verified email match first, then phone lookup
-      let matchedMemberId: string | null = null;
-      let matchedViaAlreadyClaimed = false;
+      // Walked in cold: auto-create a pending member profile awaiting front-desk plan activation
+      const todayIso = formatLocalDateIso();
+      const qrCodeToken = generateQrCodeToken(resolvedTenantId);
+      const cleanPhone = input.phone?.trim().slice(0, 30) || null;
 
-      const emailCandidates = Array.from(
-        new Set([currentUser.email, normalizedUserEmail].filter(Boolean)),
-      );
-      for (const candidateEmail of emailCandidates) {
-        try {
-          const emailMatchSnap = await getDocs(
-            query(
-              collection(db, 'tenants', resolvedTenantId, 'members'),
-              where('email', '==', candidateEmail),
-              limit(5),
-            ),
-          );
-          if (!emailMatchSnap.empty) {
-            const unclaimedOrSelf =
-              emailMatchSnap.docs.find((d) => {
-                const uidVal = d.data().uid;
-                return !uidVal || uidVal === currentUser.uid;
-              }) ?? null;
-            if (unclaimedOrSelf) {
-              matchedMemberId = unclaimedOrSelf.id;
-              matchedViaAlreadyClaimed = unclaimedOrSelf.data().uid === currentUser.uid;
-              break;
-            }
-          }
-        } catch {
-          // Proceed cleanly to phone lookup / pending profile creation
-        }
-      }
+      batch.set(userRef, {
+        uid: currentUser.uid,
+        name: displayName,
+        email: currentUser.email,
+        role: 'member',
+        tenantId: resolvedTenantId,
+        memberId: currentUser.uid,
+        createdAt: serverTimestamp(),
+      });
 
-      if (!matchedMemberId && phoneLookupKey) {
-        try {
-          const phoneLookupSnap = await getDoc(
-            doc(db, 'tenants', resolvedTenantId, 'memberLookups', phoneLookupKey),
-          );
-          if (phoneLookupSnap.exists()) {
-            const candidateMemberId = phoneLookupSnap.data().memberId;
-            if (typeof candidateMemberId === 'string' && isValidFirestoreId(candidateMemberId)) {
-              matchedMemberId = candidateMemberId;
-            }
-          }
-        } catch {
-          // Proceed cleanly to pending profile creation
-        }
-      }
-
-      if (matchedMemberId) {
-        batch.set(userRef, {
-          uid: currentUser.uid,
-          name: displayName,
-          email: currentUser.email,
-          role: 'member',
-          tenantId: resolvedTenantId,
-          memberId: matchedMemberId,
-          createdAt: serverTimestamp(),
-        });
-
-        if (!matchedViaAlreadyClaimed) {
-          batch.update(doc(db, 'tenants', resolvedTenantId, 'members', matchedMemberId), {
-            uid: currentUser.uid,
-          });
-        }
-      } else {
-        // Walked in cold: auto-create a pending member profile awaiting front-desk plan activation
-        const todayIso = formatLocalDateIso();
-        const qrCodeToken = generateQrCodeToken(resolvedTenantId);
-        const cleanPhone = input.phone?.trim().slice(0, 30) || null;
-
-        batch.set(userRef, {
-          uid: currentUser.uid,
-          name: displayName,
-          email: currentUser.email,
-          role: 'member',
-          tenantId: resolvedTenantId,
-          memberId: currentUser.uid,
-          createdAt: serverTimestamp(),
-        });
-
-        batch.set(doc(db, 'tenants', resolvedTenantId, 'members', currentUser.uid), {
-          tenantId: resolvedTenantId,
-          uid: currentUser.uid,
-          name: displayName,
-          email: normalizedUserEmail || currentUser.email,
-          phone: cleanPhone,
-          planId: null,
-          planName: 'Pending Plan Assignment',
-          status: 'pending',
-          startDate: todayIso,
-          expiryDate: todayIso,
-          qrCodeToken,
-          lastReminderSentAt: null,
-          createdAt: serverTimestamp(),
-        });
-      }
+      batch.set(doc(db, 'tenants', resolvedTenantId, 'members', currentUser.uid), {
+        tenantId: resolvedTenantId,
+        uid: currentUser.uid,
+        name: displayName,
+        email: normalizedUserEmail || currentUser.email,
+        phone: cleanPhone,
+        planId: null,
+        planName: 'Pending Plan Assignment',
+        status: 'pending',
+        startDate: todayIso,
+        expiryDate: todayIso,
+        qrCodeToken,
+        lastReminderSentAt: null,
+        createdAt: serverTimestamp(),
+      });
     }
 
     try {

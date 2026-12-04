@@ -1,12 +1,13 @@
 import { useState } from 'react';
-import { useOutletContext } from 'react-router-dom';
-import { CalendarClock, CheckCircle2, Loader2, Users, XCircle } from 'lucide-react';
+import { Link, useOutletContext } from 'react-router-dom';
+import { AlertTriangle, CalendarClock, CheckCircle2, Loader2, Users, XCircle } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
+import { computeMemberValidity } from '../../utils/gymOperations';
 import type { MemberOutletContext } from './MemberLayout';
 
 export function MemberClassesPage() {
   const { firebaseUser } = useAuth();
-  const { classes, classBookings } = useOutletContext<MemberOutletContext>();
+  const { memberRecord, classes, classBookings } = useOutletContext<MemberOutletContext>();
 
   const [busyClassId, setBusyClassId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -18,6 +19,15 @@ export function MemberClassesPage() {
 
   const bookedClassIds = new Set(
     classBookings.filter((b) => b.status === 'booked').map((b) => b.classId),
+  );
+  const validity = memberRecord
+    ? computeMemberValidity(memberRecord.expiryDate, memberRecord.status)
+    : null;
+  const membershipInactive = Boolean(
+    memberRecord &&
+      validity &&
+      validity.category !== 'active' &&
+      validity.category !== 'expiring',
   );
 
   const handleToggleBooking = async (classId: string, currentlyBooked: boolean) => {
@@ -73,6 +83,21 @@ export function MemberClassesPage() {
         </div>
       )}
 
+      {membershipInactive && (
+        <div className="rounded-xl border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 px-3.5 py-2.5 text-xs text-amber-900 dark:text-amber-200 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <AlertTriangle className="h-4 w-4 shrink-0" />
+            <span>Your gym pass is inactive or expired. Renew to book new classes.</span>
+          </div>
+          <Link
+            to="/member/plans"
+            className="shrink-0 font-semibold text-amber-950 dark:text-amber-100 underline"
+          >
+            Renew
+          </Link>
+        </div>
+      )}
+
       {upcomingClasses.length === 0 ? (
         <div className="rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#12151c] p-8 text-center space-y-2">
           <CalendarClock className="h-8 w-8 mx-auto text-[#82cb15]" />
@@ -116,7 +141,7 @@ export function MemberClassesPage() {
 
                   <button
                     type="button"
-                    disabled={isBusy || isFull}
+                    disabled={isBusy || isFull || (membershipInactive && !isBooked)}
                     onClick={() => void handleToggleBooking(cls.id, isBooked)}
                     className={[
                       'h-9 px-4 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50',

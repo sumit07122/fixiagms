@@ -69,7 +69,7 @@ const FEATURE_GROUPS = [
     category: 'Coaching Value',
     title: 'Smart Diet & Workout Plan Builder',
     description:
-      'Trainers generate structured weekly routines and Indian Vegetarian / Eggitarian / Non-Veg nutrition charts in seconds — synced live to each member&apos;s phone with set checkboxes.',
+      'Trainers generate structured weekly routines and Indian Vegetarian / Eggetarian / Non-Veg nutrition charts in seconds — synced live to each member&apos;s phone with set checkboxes.',
     bullets: [
       'Safe injury-aware exercise substitutions',
       'Calorie & protein/carb/fat macro targets',

@@ -16,7 +16,7 @@ export function AuthPage({ initialMode = 'signin' }: AuthPageProps) {
             <Dumbbell className="h-5 w-5" aria-hidden="true" />
           </span>
           <span className="font-display font-bold text-base tracking-tight whitespace-nowrap">
-            FIXIA GymOS
+            Fixia GMS
           </span>
         </Link>
 

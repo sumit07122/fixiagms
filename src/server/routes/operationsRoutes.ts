@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import type { Firestore } from 'firebase-admin/firestore';
+import { Timestamp, type Firestore } from 'firebase-admin/firestore';
 import { z } from 'zod';
 import type {
   ClassBooking,
@@ -13,6 +13,7 @@ import type {
 import { buildPaymentTaxSnapshot } from '../../utils/billing';
 import {
   calculateRenewalExpiryDate,
+  computeMemberValidity,
   formatLocalDateIso,
   generateInvoiceNumber,
 } from '../../utils/gymOperations';
@@ -143,6 +144,12 @@ export async function handleMemberUpiCreateOrder(
   if (plan.isActive === false) {
     return { status: 400, body: { error: 'This membership plan is not active.' } };
   }
+  if (!Number.isFinite(plan.price) || plan.price <= 0) {
+    return {
+      status: 400,
+      body: { error: 'Online UPI checkout is available only for paid membership plans.' },
+    };
+  }
 
   if (!member) {
     return { status: 404, body: { error: 'Member profile not linked to your account.' } };
@@ -159,7 +166,6 @@ export async function handleMemberUpiCreateOrder(
     note: `${tenant.name} ${plan.name}`,
   });
   const qrDataUrl = await generateUpiQrCode(upiPayload.upiLink);
-  const isoNow = now.toISOString();
 
   const paymentDoc: Omit<Payment, 'id'> = {
     tenantId: actor.tenantId,
@@ -180,10 +186,10 @@ export async function handleMemberUpiCreateOrder(
     gateway: 'manual_upi',
     gatewayOrderId: orderId,
     gatewayPaymentId: null,
-    createdAt: isoNow,
+    createdAt: Timestamp.fromDate(now) as unknown as string,
   };
 
-  await tenantSub(db, actor.tenantId, 'payments').doc(orderId).set({ id: orderId, ...paymentDoc });
+  await tenantSub(db, actor.tenantId, 'payments').doc(orderId).set(paymentDoc);
 
   return {
     status: 201,
@@ -228,53 +234,103 @@ export async function handleMemberUpiVerifyUtr(
   }
 
   const db = deps?.db ?? getAdminDb();
-  const member = await resolveMemberForActor(db, actor, actor.tenantId);
+  const tenantId = actor.tenantId;
+  const now = (deps?.now ?? (() => new Date()))();
+  const member = await resolveMemberForActor(db, actor, tenantId);
   if (!member) {
     return { status: 404, body: { error: 'Linked member profile not found.' } };
   }
 
-  const paymentsCol = tenantSub(db, actor.tenantId, 'payments');
+  const paymentsCol = tenantSub(db, tenantId, 'payments');
   const paymentRef = paymentsCol.doc(parsed.data.orderId);
-  const paymentSnap = await paymentRef.get();
-  if (!paymentSnap.exists) {
-    return { status: 404, body: { error: 'Payment order not found.' } };
-  }
+  const lockRef = tenantSub(db, tenantId, 'utrLocks').doc(cleanUtr);
 
-  const payment = paymentSnap.data() as Payment;
-  if (payment.tenantId !== actor.tenantId || payment.memberId !== member.id) {
-    return { status: 403, body: { error: 'You do not own this payment order.' } };
-  }
-
-  if (payment.status === 'paid') {
-    return { status: 200, body: { orderId: parsed.data.orderId, status: 'paid' } };
-  }
-
-  // Deduplicate UTR within tenant across all non-rejected member payments
+  // Pre-check existing payments inside tenant (catches legacy rows without lock doc)
   const dupSnap = await paymentsCol.where('gatewayPaymentId', '==', cleanUtr).get();
-  const conflict = dupSnap.docs.find(
+  const legacyConflict = dupSnap.docs.find(
     (doc) => doc.id !== parsed.data.orderId && (doc.data() as Payment).status !== 'rejected',
   );
-  if (conflict) {
+  if (legacyConflict) {
     return {
       status: 409,
       body: { error: 'This 12-digit UTR has already been used inside this gym.' },
     };
   }
 
-  await paymentRef.update({
-    gatewayPaymentId: cleanUtr,
-    status: 'pending_verification',
-  });
+  try {
+    const result = await db.runTransaction(async (tx) => {
+      const paymentSnap = await tx.get(paymentRef);
+      if (!paymentSnap.exists) {
+        throw new Error('NOT_FOUND:Payment order not found.');
+      }
 
-  return {
-    status: 200,
-    body: {
-      orderId: parsed.data.orderId,
-      status: 'pending_verification',
-      utr: cleanUtr,
-      message: 'Payment reference submitted to your gym front desk for approval.',
-    },
-  };
+      const payment = paymentSnap.data() as Payment;
+      if (payment.tenantId !== tenantId || payment.memberId !== member.id) {
+        throw new Error('FORBIDDEN:You do not own this payment order.');
+      }
+
+      if (payment.status === 'paid') {
+        return { alreadyPaid: true };
+      }
+      if (payment.status !== 'pending' && payment.status !== 'rejected') {
+        throw new Error(
+          `CONFLICT:Order cannot accept a new UTR while status is "${payment.status}".`,
+        );
+      }
+
+      const lockSnap = await tx.get(lockRef);
+      if (lockSnap.exists) {
+        const lockData = lockSnap.data() as { paymentId?: string };
+        if (lockData.paymentId && lockData.paymentId !== parsed.data.orderId) {
+          const lockedPaySnap = await tx.get(paymentsCol.doc(lockData.paymentId));
+          const lockedStatus = (lockedPaySnap.data() as Payment | undefined)?.status;
+          if (lockedPaySnap.exists && lockedStatus !== 'rejected') {
+            throw new Error(
+              'CONFLICT:This 12-digit UTR has already been used inside this gym.',
+            );
+          }
+        }
+      }
+
+      tx.set(lockRef, {
+        tenantId,
+        paymentId: parsed.data.orderId,
+        utr: cleanUtr,
+        lockedAt: Timestamp.fromDate(now),
+      });
+      tx.update(paymentRef, {
+        gatewayPaymentId: cleanUtr,
+        status: 'pending_verification',
+      });
+      return { alreadyPaid: false };
+    });
+
+    if (result.alreadyPaid) {
+      return { status: 200, body: { orderId: parsed.data.orderId, status: 'paid' } };
+    }
+
+    return {
+      status: 200,
+      body: {
+        orderId: parsed.data.orderId,
+        status: 'pending_verification',
+        utr: cleanUtr,
+        message: 'Payment reference submitted to your gym front desk for approval.',
+      },
+    };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Unable to submit UTR.';
+    if (msg.startsWith('NOT_FOUND:')) {
+      return { status: 404, body: { error: msg.replace('NOT_FOUND:', '') } };
+    }
+    if (msg.startsWith('FORBIDDEN:')) {
+      return { status: 403, body: { error: msg.replace('FORBIDDEN:', '') } };
+    }
+    if (msg.startsWith('CONFLICT:')) {
+      return { status: 409, body: { error: msg.replace('CONFLICT:', '') } };
+    }
+    return { status: 400, body: { error: msg } };
+  }
 }
 
 const OwnerReviewMemberPaymentSchema = z.object({
@@ -305,6 +361,17 @@ export async function handleOwnerReviewMemberPayment(
 
   try {
     const outcome = await db.runTransaction(async (tx) => {
+      const tenantSnap = await tx.get(db.collection('tenants').doc(tenantId));
+      if (!tenantSnap.exists) {
+        throw new Error('NOT_FOUND:Gym workspace not found.');
+      }
+      const tenant = tenantSnap.data() as Tenant;
+      if (isTenantAccessBlocked(tenant, now).blocked) {
+        throw new Error(
+          'FORBIDDEN:Gym account is suspended or billing-expired. Renew Fixia GMS first.',
+        );
+      }
+
       const payRef = tenantSub(db, tenantId, 'payments').doc(parsed.data.paymentId);
       const paySnap = await tx.get(payRef);
       if (!paySnap.exists) {
@@ -317,6 +384,11 @@ export async function handleOwnerReviewMemberPayment(
 
       if (payment.status === 'paid') {
         return { alreadyPaid: true, decision: 'approve' as const };
+      }
+      if (payment.status !== 'pending_verification') {
+        throw new Error(
+          `CONFLICT:Payment must have a submitted UTR awaiting verification before ${parsed.data.decision}.`,
+        );
       }
 
       if (parsed.data.decision === 'reject') {
@@ -363,6 +435,9 @@ export async function handleOwnerReviewMemberPayment(
     if (msg.startsWith('FORBIDDEN:')) {
       return { status: 403, body: { error: msg.replace('FORBIDDEN:', '') } };
     }
+    if (msg.startsWith('CONFLICT:')) {
+      return { status: 409, body: { error: msg.replace('CONFLICT:', '') } };
+    }
     return { status: 400, body: { error: msg } };
   }
 }
@@ -392,10 +467,25 @@ export async function handleBookClass(
   const now = (deps?.now ?? (() => new Date()))();
   const tenantSnap = await db.collection('tenants').doc(tenantId).get();
   if (!tenantSnap.exists || isTenantAccessBlocked(tenantSnap.data() as Tenant, now).blocked) {
-    return { status: 403, body: { error: 'Class booking is unavailable while gym subscription is paused.' } };
+    return {
+      status: 403,
+      body: { error: 'Class booking is unavailable while gym subscription is paused.' },
+    };
   }
 
   const member = await resolveMemberForActor(db, actor, tenantId);
+  if (!member) {
+    return { status: 404, body: { error: 'Member profile not linked to your account.' } };
+  }
+
+  const validity = computeMemberValidity(member.expiryDate, member.status, now);
+  if (validity.isExpired || validity.category === 'paused' || validity.category === 'pending') {
+    return {
+      status: 403,
+      body: { error: 'An active membership plan is required to book group classes.' },
+    };
+  }
+
   const bookingId = `${parsed.data.classId}_${actor.uid}`;
   const isoNow = now.toISOString();
 
@@ -431,15 +521,18 @@ export async function handleBookClass(
         classTitle: gymClass.title,
         dateIso: gymClass.dateIso,
         startTime: gymClass.startTime,
-        memberId: member?.id || actor.uid,
+        memberId: member.id,
         memberUid: actor.uid,
-        memberName: member?.name || actor.name || 'Member',
+        memberName: member.name || actor.name || 'Member',
         status: 'booked',
         createdAt: isoNow,
       };
 
       tx.update(classRef, { bookedCount: currentBooked + 1 });
-      tx.set(bookingRef, bookingDoc);
+      tx.set(bookingRef, {
+        ...bookingDoc,
+        createdAt: Timestamp.fromDate(now),
+      });
       return bookingDoc;
     });
 
@@ -528,6 +621,13 @@ export async function handleJoinTrainerWithInvite(
     return { status, body: { error: err instanceof Error ? err.message : 'Unauthorized.' } };
   }
 
+  if (!tokenUser.emailVerified) {
+    return {
+      status: 403,
+      body: { error: 'Please verify your email address before joining a gym as a trainer.' },
+    };
+  }
+
   const parsed = JoinTrainerSchema.safeParse(ctx.body);
   if (!parsed.success) {
     return { status: 400, body: { error: 'Valid trainer invite code is required.' } };
@@ -537,31 +637,21 @@ export async function handleJoinTrainerWithInvite(
   const db = deps?.db ?? getAdminDb();
   const now = (deps?.now ?? (() => new Date()))();
   const isoNow = now.toISOString();
-
-  const existingUserSnap = await db.collection('users').doc(tokenUser.uid).get();
-  if (existingUserSnap.exists) {
-    return { status: 409, body: { error: 'User profile is already registered to a gym.' } };
-  }
+  const tsNow = Timestamp.fromDate(now);
 
   const invitesSnap = await db
     .collectionGroup('trainerInvites')
     .where('code', '==', normalizedCode)
+    .where('isActive', '==', true)
     .limit(1)
     .get();
 
   if (invitesSnap.empty) {
-    return { status: 403, body: { error: 'Invalid or unknown trainer invite code.' } };
+    return { status: 403, body: { error: 'Invalid, used, or revoked trainer invite code.' } };
   }
 
   const inviteDoc = invitesSnap.docs[0]!;
   const invite = inviteDoc.data() as TrainerInvite;
-
-  if (!invite.isActive) {
-    return {
-      status: 403,
-      body: { error: 'This trainer invite code has already been used or revoked.' },
-    };
-  }
 
   if (
     invite.allowedEmail &&
@@ -580,6 +670,12 @@ export async function handleJoinTrainerWithInvite(
 
   try {
     await db.runTransaction(async (tx) => {
+      const userRef = db.collection('users').doc(tokenUser.uid);
+      const existingUserSnap = await tx.get(userRef);
+      if (existingUserSnap.exists) {
+        throw new Error('CONFLICT:User profile is already registered to a gym.');
+      }
+
       const inviteRef = tenantSub(db, invite.tenantId, 'trainerInvites').doc(inviteDoc.id);
       const liveInviteSnap = await tx.get(inviteRef);
       const liveInvite = liveInviteSnap.data() as TrainerInvite | undefined;
@@ -593,14 +689,14 @@ export async function handleJoinTrainerWithInvite(
         usedAt: isoNow,
       });
 
-      tx.set(db.collection('users').doc(tokenUser.uid), {
+      tx.set(userRef, {
         uid: tokenUser.uid,
         name: parsed.data.name || tokenUser.email.split('@')[0] || 'Coach',
         email: tokenUser.email,
         role: 'trainer',
         tenantId: invite.tenantId,
         trainerInviteCode: normalizedCode,
-        createdAt: isoNow,
+        createdAt: tsNow,
       });
     });
 
@@ -617,6 +713,9 @@ export async function handleJoinTrainerWithInvite(
     const msg = err instanceof Error ? err.message : 'Unable to join trainer team.';
     if (msg.startsWith('FORBIDDEN:')) {
       return { status: 403, body: { error: msg.replace('FORBIDDEN:', '') } };
+    }
+    if (msg.startsWith('CONFLICT:')) {
+      return { status: 409, body: { error: msg.replace('CONFLICT:', '') } };
     }
     return { status: 400, body: { error: msg } };
   }

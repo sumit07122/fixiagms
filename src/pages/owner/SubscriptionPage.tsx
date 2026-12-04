@@ -5,13 +5,17 @@ import {
   Clock,
   CreditCard,
   Loader2,
+  Printer,
   QrCode,
+  Receipt,
   ShieldCheck,
   Sparkles,
+  X,
   XCircle,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { SaasCheckoutModal } from '../../components/billing/SaasCheckoutModal';
+import type { SaasPayment } from '../../types/schema';
 import { computeSubscriptionCheckoutAmount } from '../../utils/tenant';
 import { extractTimestampDate } from '../../utils/gymOperations';
 import type { OwnerOutletContext } from './OwnerLayout';
@@ -22,6 +26,7 @@ export function SubscriptionPage() {
   const [searchParams, setSearchParams] = useSearchParams();
 
   const [checkoutOpen, setCheckoutOpen] = useState(false);
+  const [receiptOrder, setReceiptOrder] = useState<SaasPayment | null>(null);
   const [verifyingCf, setVerifyingCf] = useState(false);
   const [bannerMsg, setBannerMsg] = useState<string | null>(null);
   const [bannerErr, setBannerErr] = useState<string | null>(null);
@@ -52,7 +57,9 @@ export function SubscriptionPage() {
         };
         if (!cancelled) {
           if (res.ok && data.status === 'paid') {
-            setBannerMsg(`Order ${cfOrderId} verified! Your Fixia GMS plan has been extended +30 days.`);
+            setBannerMsg(
+              `Order ${cfOrderId} verified! Your Fixia GMS plan has been extended +30 days.`,
+            );
           } else if (data.error) {
             setBannerErr(data.error);
           }
@@ -148,7 +155,13 @@ export function SubscriptionPage() {
             {isTrialing ? 'Free Trial Ends' : 'Paid Access Until'}
           </p>
           <p className="text-xl font-bold font-mono tabular-nums">
-            {expiryDate ? expiryDate.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : 'Active'}
+            {expiryDate
+              ? expiryDate.toLocaleDateString('en-IN', {
+                  day: '2-digit',
+                  month: 'short',
+                  year: 'numeric',
+                })
+              : 'Active'}
           </p>
           <p className="text-xs text-zinc-500">
             {tenant.onboardingFeePaid
@@ -197,6 +210,7 @@ export function SubscriptionPage() {
                   <th className="px-6 py-3">Gateway / UTR</th>
                   <th className="px-6 py-3">Amount</th>
                   <th className="px-6 py-3">Status</th>
+                  <th className="px-6 py-3 text-right">Receipt</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-zinc-200 dark:divide-zinc-800">
@@ -240,6 +254,18 @@ export function SubscriptionPage() {
                         </span>
                       )}
                     </td>
+                    <td className="px-6 py-3.5 text-right">
+                      {pay.status === 'paid' && (
+                        <button
+                          type="button"
+                          onClick={() => setReceiptOrder(pay)}
+                          className="h-8 px-2.5 rounded-lg border border-zinc-200 dark:border-zinc-700 text-xs font-semibold inline-flex items-center gap-1 hover:bg-zinc-50 dark:hover:bg-zinc-800 cursor-pointer"
+                        >
+                          <Receipt className="h-3.5 w-3.5 text-[#82cb15]" />
+                          Receipt
+                        </button>
+                      )}
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -247,6 +273,88 @@ export function SubscriptionPage() {
           </div>
         )}
       </div>
+
+      {/* Printable Fixia GMS SaaS Receipt Modal */}
+      {receiptOrder && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-xs"
+          onClick={() => setReceiptOrder(null)}
+        >
+          <div
+            className="w-full max-w-md rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#12151c] p-6 space-y-5 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div data-no-print className="flex items-center justify-between">
+              <h3 className="text-base font-bold">Fixia GMS Subscription Receipt</h3>
+              <button
+                type="button"
+                onClick={() => setReceiptOrder(null)}
+                className="h-8 w-8 rounded-lg flex items-center justify-center text-zinc-500 cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <article
+              id="printable-receipt"
+              className="rounded-xl border border-zinc-200 bg-white text-zinc-950 p-5 space-y-4 text-xs"
+            >
+              <div className="flex items-start justify-between border-b border-zinc-200 pb-3">
+                <div>
+                  <p className="text-base font-bold">Fixia GMS</p>
+                  <p className="text-zinc-500">Gym Management System · support@fixia.in</p>
+                </div>
+                <span className="font-mono font-bold text-emerald-700">PAID</span>
+              </div>
+
+              <div className="space-y-1.5">
+                <div className="flex justify-between">
+                  <span className="text-zinc-500">Billed To</span>
+                  <span className="font-semibold">{tenant.name}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-zinc-500">Invoice / Order</span>
+                  <span className="font-mono">{receiptOrder.invoiceNo || receiptOrder.orderId}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-zinc-500">Description</span>
+                  <span>
+                    {receiptOrder.paymentType === 'onboarding_and_month_1'
+                      ? 'One-Time Setup + Month 1 Active'
+                      : 'Monthly Platform Subscription (30 Days)'}
+                  </span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-zinc-500">Payment Reference</span>
+                  <span className="font-mono">
+                    {receiptOrder.utr || receiptOrder.gatewayPaymentId || receiptOrder.orderId}
+                  </span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-zinc-500">GST</span>
+                  <span className="font-mono">₹0 (No GST)</span>
+                </div>
+                <div className="flex justify-between pt-2 border-t border-zinc-200 text-sm font-bold">
+                  <span>Total Paid</span>
+                  <span className="font-mono">₹{Number(receiptOrder.amountInr).toLocaleString('en-IN')}</span>
+                </div>
+              </div>
+            </article>
+
+            <button
+              data-no-print
+              type="button"
+              onClick={() => window.print()}
+              className="w-full h-10 rounded-xl bg-[#82cb15] hover:bg-[#75b812] text-[#0a0c10] text-sm font-semibold inline-flex items-center justify-center gap-2 cursor-pointer"
+            >
+              <Printer className="h-4 w-4" />
+              Print / Save PDF Receipt
+            </button>
+          </div>
+        </div>
+      )}
 
       <SaasCheckoutModal
         open={checkoutOpen}

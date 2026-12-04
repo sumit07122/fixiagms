@@ -6,8 +6,10 @@ import {
   collection,
   doc,
   onSnapshot,
+  query,
   serverTimestamp,
   updateDoc,
+  where,
   writeBatch,
 } from 'firebase/firestore';
 import { MobileShell, type MobileTabItem } from '../../layouts/MobileShell';
@@ -143,7 +145,7 @@ function buildTrainerPreviewSeeds(tenantId: string): {
 }
 
 export function TrainerLayout() {
-  const { firebaseUser, profile, tenant, tenantId, isDevPreviewSession } = useAuth();
+  const { firebaseUser, profile, realRole, tenant, tenantId, isDevPreviewSession } = useAuth();
   const [members, setMembers] = useState<Member[]>([]);
   const [workouts, setWorkouts] = useState<WorkoutPlan[]>([]);
   const [ptSessions, setPtSessions] = useState<PtSession[]>([]);
@@ -208,8 +210,16 @@ export function TrainerLayout() {
       (err) => handleFirestoreError(err, OperationType.LIST, `tenants/${tenantId}/workouts`),
     );
 
+    const ptQuery =
+      realRole === 'owner' || realRole === 'super_admin'
+        ? collection(db, 'tenants', tenantId, 'ptSessions')
+        : query(
+            collection(db, 'tenants', tenantId, 'ptSessions'),
+            where('trainerUid', '==', firebaseUser.uid),
+          );
+
     const unsubPtSessions = onSnapshot(
-      collection(db, 'tenants', tenantId, 'ptSessions'),
+      ptQuery,
       (snap) => {
         setPtSessions(
           snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<PtSession, 'id'>) })),
@@ -223,7 +233,7 @@ export function TrainerLayout() {
       unsubWorkouts();
       unsubPtSessions();
     };
-  }, [firebaseUser, tenantId, isDevPreviewSession, profile?.name]);
+  }, [firebaseUser, tenantId, isDevPreviewSession, profile?.name, realRole]);
 
   const assignWorkoutPlan = useCallback(
     async ({ member, plan, meta }: AssignWorkoutInput): Promise<WorkoutPlan> => {

@@ -1,4 +1,4 @@
-import type { Firestore } from 'firebase-admin/firestore';
+import { Timestamp, type Firestore } from 'firebase-admin/firestore';
 import type { SaasPayment, Tenant } from '../../types/schema';
 import { calculateSubscriptionPeriodEnd } from '../../utils/tenant';
 
@@ -21,6 +21,7 @@ export async function activateTenantSubscription(
 ): Promise<ActivateSubscriptionResult> {
   const effectiveNow = params.now ?? new Date();
   const isoNow = effectiveNow.toISOString();
+  const tsNow = Timestamp.fromDate(effectiveNow);
 
   return params.db.runTransaction(async (tx) => {
     const paymentRef = params.db.collection('saasPayments').doc(params.orderId);
@@ -37,6 +38,11 @@ export async function activateTenantSubscription(
         tenantId: payment.tenantId,
       };
     }
+    if (payment.status === 'rejected' || payment.status === 'refunded') {
+      throw new Error(
+        `SaaS payment order "${params.orderId}" has status "${payment.status}" and cannot be activated.`,
+      );
+    }
 
     const tenantRef = params.db.collection('tenants').doc(payment.tenantId);
     const tenantSnap = await tx.get(tenantRef);
@@ -52,29 +58,31 @@ export async function activateTenantSubscription(
       );
     }
 
-    const nextPeriodEnd = calculateSubscriptionPeriodEnd(
-      tenant.currentPeriodEnd ?? null,
-      30,
-      effectiveNow,
-    );
+    // Stack +30 days onto max(now, currentPeriodEnd ?? remaining trialEndsAt on initial activation)
+    const baseWindowEnd =
+      tenant.currentPeriodEnd ??
+      (payment.paymentType === 'onboarding_and_month_1' ? tenant.trialEndsAt : null) ??
+      null;
+    const nextPeriodEnd = calculateSubscriptionPeriodEnd(baseWindowEnd, 30, effectiveNow);
     const nextEndIso = nextPeriodEnd.toISOString();
+    const nextEndTs = Timestamp.fromDate(nextPeriodEnd);
     const onboardingFeePaid =
       Boolean(tenant.onboardingFeePaid) || payment.paymentType === 'onboarding_and_month_1';
 
     tx.update(paymentRef, {
       status: 'paid',
-      gatewayPaymentRef: params.gatewayPaymentRef,
+      gatewayPaymentId: params.gatewayPaymentRef,
       verifiedBy: params.verifiedBy,
       verifiedAt: isoNow,
-      paidAt: isoNow,
+      paidAt: tsNow,
     });
 
     tx.update(tenantRef, {
       saasPlan: 'all_in_one',
       subscriptionStatus: 'active',
       onboardingFeePaid,
-      currentPeriodEnd: nextEndIso,
-      lastPaymentAt: isoNow,
+      currentPeriodEnd: nextEndTs,
+      lastPaymentAt: tsNow,
     });
 
     return {

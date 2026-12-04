@@ -35,6 +35,7 @@ export function TrainerSessionsPage() {
   const [sessionFee, setSessionFee] = useState('1000');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
 
   const todaysSessions = useMemo(
     () => ptSessions.filter((s) => s.sessionDate === todayIso && s.status !== 'cancelled'),
@@ -99,6 +100,15 @@ export function TrainerSessionsPage() {
     }
   };
 
+  const handleStatusUpdate = async (sessionId: string, status: 'completed' | 'cancelled') => {
+    setActionError(null);
+    try {
+      await updatePtSessionStatus(sessionId, status);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Unable to update PT session.');
+    }
+  };
+
   return (
     <div className="space-y-5">
       <div className="flex items-start justify-between gap-3">
@@ -157,6 +167,11 @@ export function TrainerSessionsPage() {
       {/* PT Session List */}
       <div className="space-y-3">
         <h3 className="text-sm font-bold">Upcoming &amp; Recent PT Sessions</h3>
+        {actionError && (
+          <div className="rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 px-3.5 py-2 text-xs text-red-600 dark:text-red-300">
+            {actionError}
+          </div>
+        )}
         {sortedSessions.length === 0 ? (
           <div className="rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#12151c] p-8 text-center space-y-2">
             <Calendar className="h-7 w-7 mx-auto text-[#82cb15]" />
@@ -171,7 +186,16 @@ export function TrainerSessionsPage() {
               session.sessionFee ?? 0,
               session.trainerSplitPct ?? 60,
             );
-            return (
+            const handleStatusUpdate = async (sessionId: string, status: 'completed' | 'cancelled') => {
+    setActionError(null);
+    try {
+      await updatePtSessionStatus(sessionId, status);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Unable to update PT session.');
+    }
+  };
+
+  return (
               <div
                 key={session.id}
                 className="rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#12151c] p-4 space-y-3"
@@ -211,7 +235,7 @@ export function TrainerSessionsPage() {
                   <div className="flex items-center gap-2 pt-1 border-t border-zinc-100 dark:border-zinc-800">
                     <button
                       type="button"
-                      onClick={() => void updatePtSessionStatus(session.id, 'completed')}
+                      onClick={() => void handleStatusUpdate(session.id, 'completed')}
                       className="flex-1 h-8 rounded-lg bg-[#82cb15] text-[#0a0c10] text-xs font-semibold inline-flex items-center justify-center gap-1 cursor-pointer"
                     >
                       <CheckCircle2 className="h-3.5 w-3.5" />
@@ -219,7 +243,7 @@ export function TrainerSessionsPage() {
                     </button>
                     <button
                       type="button"
-                      onClick={() => void updatePtSessionStatus(session.id, 'cancelled')}
+                      onClick={() => void handleStatusUpdate(session.id, 'cancelled')}
                       className="h-8 px-3 rounded-lg border border-zinc-200 dark:border-zinc-700 text-red-500 text-xs font-medium inline-flex items-center gap-1 cursor-pointer"
                     >
                       <XCircle className="h-3.5 w-3.5" />

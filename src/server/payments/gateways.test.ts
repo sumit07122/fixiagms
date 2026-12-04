@@ -1,6 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
+import { extractTimestampDate } from '../../utils/gymOperations';
 import {
   generateUpiPayload,
   generateUpiQrCode,
@@ -168,7 +169,7 @@ describe('activateTenantSubscription', () => {
     assert.equal(store.tenants.gym_1.onboardingFeePaid, true);
     assert.equal(store.tenants.gym_1.subscriptionStatus, 'active');
     assert.equal(
-      store.tenants.gym_1.currentPeriodEnd,
+      extractTimestampDate(store.tenants.gym_1.currentPeriodEnd as any)?.toISOString(),
       '2027-01-02T10:00:00.000Z',
     );
   });
@@ -224,7 +225,7 @@ describe('activateTenantSubscription', () => {
           paymentType: 'monthly_renewal',
           amountInr: 999,
           gateway: 'cashfree',
-          status: 'awaiting_payment',
+          status: 'pending_payment',
         },
       },
     });
@@ -238,7 +239,66 @@ describe('activateTenantSubscription', () => {
     });
 
     assert.equal(result.alreadyPaid, false);
-    assert.equal(store.tenants.gym_1.currentPeriodEnd, '2027-02-01T10:00:00.000Z');
+    assert.equal(
+      extractTimestampDate(store.tenants.gym_1.currentPeriodEnd as any)?.toISOString(),
+      '2027-02-01T10:00:00.000Z',
+    );
+  });
+
+  it('stacks +30 days onto remaining trialEndsAt when onboarding early, and blocks rejected orders', async () => {
+    const fixedNow = new Date('2026-12-03T10:00:00.000Z');
+    const { db, store } = createMockFirestore({
+      tenants: {
+        gym_early: {
+          name: 'Early Bird Gym',
+          status: 'active',
+          subscriptionStatus: 'trialing',
+          onboardingFeePaid: false,
+          trialEndsAt: '2026-12-13T10:00:00.000Z',
+        },
+      },
+      saasPayments: {
+        ORD_EARLY: {
+          tenantId: 'gym_early',
+          paymentType: 'onboarding_and_month_1',
+          amountInr: 4999,
+          gateway: 'manual_upi',
+          status: 'pending_verification',
+        },
+        ORD_REJ: {
+          tenantId: 'gym_early',
+          paymentType: 'monthly_renewal',
+          amountInr: 999,
+          gateway: 'manual_upi',
+          status: 'rejected',
+        },
+      },
+    });
+
+    const res = await activateTenantSubscription({
+      db,
+      orderId: 'ORD_EARLY',
+      gatewayPaymentRef: '123456789012',
+      verifiedBy: 'sa_1',
+      now: fixedNow,
+    });
+    assert.equal(res.alreadyPaid, false);
+    assert.equal(
+      extractTimestampDate(store.tenants.gym_early.currentPeriodEnd as any)?.toISOString(),
+      '2027-01-12T10:00:00.000Z',
+    );
+
+    await assert.rejects(
+      () =>
+        activateTenantSubscription({
+          db,
+          orderId: 'ORD_REJ',
+          gatewayPaymentRef: '123456789013',
+          verifiedBy: 'sa_1',
+          now: fixedNow,
+        }),
+      /rejected/i,
+    );
   });
 
   it('refuses activation if tenant.status is manually suspended by Super Admin', async () => {

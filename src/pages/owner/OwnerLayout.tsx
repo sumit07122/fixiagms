@@ -358,7 +358,7 @@ function buildDevPreviewSeeds(tenantId: string, currency: CurrencyCode): {
 }
 
 export function OwnerLayout() {
-  const { firebaseUser, tenant, tenantId, isDevPreviewSession, patchDevPreviewTenant } =
+  const { firebaseUser, tenant, tenantId, realRole, isDevPreviewSession, patchDevPreviewTenant } =
     useAuth();
   const [plans, setPlans] = useState<Plan[]>([]);
   const [members, setMembers] = useState<Member[]>([]);
@@ -503,15 +503,22 @@ export function OwnerLayout() {
       () => {},
     );
 
-    const unsubSaasPayments = onSnapshot(
-      query(collection(db, 'saasPayments'), where('tenantId', '==', tenantId)),
-      (snap) => {
-        setSaasPayments(
-          snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<SaasPayment, 'id'>) })),
-        );
-      },
-      () => {},
-    );
+    const unsubSaasPayments =
+      realRole === 'owner' || realRole === 'super_admin'
+        ? onSnapshot(
+            query(
+              collection(db, 'saasPayments'),
+              where('ownerUid', '==', firebaseUser.uid),
+              where('tenantId', '==', tenantId),
+            ),
+            (snap) => {
+              setSaasPayments(
+                snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<SaasPayment, 'id'>) })),
+              );
+            },
+            (err) => handleFirestoreError(err, OperationType.LIST, 'saasPayments'),
+          )
+        : () => {};
 
     return () => {
       unsubPlans();
@@ -524,7 +531,7 @@ export function OwnerLayout() {
       unsubInvites();
       unsubSaasPayments();
     };
-  }, [firebaseUser, tenantId, currency, isDevPreviewSession]);
+  }, [firebaseUser, tenantId, realRole, currency, isDevPreviewSession]);
 
   const savePlan = useCallback(
     async (input: SavePlanInput) => {
@@ -1313,9 +1320,22 @@ export function OwnerLayout() {
   const importMembersCsv = useCallback(
     async (rows: ParsedCsvMemberRow[]): Promise<{ importedCount: number }> => {
       if (!tenantId) throw new Error('Active gym workspace is missing.');
+      if (isTenantAccessBlocked(tenant).blocked) {
+        throw new Error('Workspace paused. Renew Fixia GMS before importing members.');
+      }
       if (rows.length === 0) return { importedCount: 0 };
 
       const validRows = rows.filter((r) => r.errors.length === 0);
+      const quota = canAddActiveMember(tenant, members);
+      if (!quota.allowed) {
+        throw new Error(quota.reason || 'Member cap reached on your current plan.');
+      }
+      if (quota.limit !== null && quota.activeCount + validRows.length > quota.limit) {
+        throw new Error(
+          `CSV contains ${validRows.length} rows, exceeding remaining Starter limit (${quota.limit - quota.activeCount}).`,
+        );
+      }
+
       if (isDevPreviewSession) {
         const nowIso = new Date().toISOString();
         const imported: Member[] = validRows.map((row, idx) => ({
@@ -1338,38 +1358,43 @@ export function OwnerLayout() {
         return { importedCount: imported.length };
       }
 
-      const batch = writeBatch(db);
-      for (const row of validRows) {
-        const mRef = doc(collection(db, 'tenants', tenantId, 'members'));
-        const status = computeMemberValidity(row.expiryDate).category;
-        batch.set(mRef, {
-          tenantId,
-          uid: null,
-          name: row.name.slice(0, 120),
-          email: normalizeEmail(row.email).slice(0, 254),
-          phone: row.phone ? row.phone.slice(0, 30) : null,
-          planId: row.matchedPlanId || null,
-          planName: row.planName.slice(0, 100),
-          status,
-          startDate: row.startDate,
-          expiryDate: row.expiryDate,
-          qrCodeToken: generateQrCodeToken(tenantId),
-          lastReminderSentAt: null,
-          createdAt: serverTimestamp(),
-        });
-        const phoneKey = buildMemberPhoneLookupKey(row.phone);
-        if (phoneKey) {
-          batch.set(doc(db, 'tenants', tenantId, 'memberLookups', phoneKey), {
+      // Chunk commits to 200 members (<= 400 ops) so Firestore's 500-op batch limit is never exceeded
+      const CHUNK_SIZE = 200;
+      for (let i = 0; i < validRows.length; i += CHUNK_SIZE) {
+        const chunk = validRows.slice(i, i + CHUNK_SIZE);
+        const batch = writeBatch(db);
+        for (const row of chunk) {
+          const mRef = doc(collection(db, 'tenants', tenantId, 'members'));
+          const status = computeMemberValidity(row.expiryDate).category;
+          batch.set(mRef, {
             tenantId,
-            memberId: mRef.id,
+            uid: null,
+            name: row.name.slice(0, 120),
+            email: normalizeEmail(row.email).slice(0, 254),
+            phone: row.phone ? row.phone.slice(0, 30) : null,
+            planId: row.matchedPlanId || null,
+            planName: row.planName.slice(0, 100),
+            status,
+            startDate: row.startDate,
+            expiryDate: row.expiryDate,
+            qrCodeToken: generateQrCodeToken(tenantId),
+            lastReminderSentAt: null,
             createdAt: serverTimestamp(),
           });
+          const phoneKey = buildMemberPhoneLookupKey(row.phone);
+          if (phoneKey) {
+            batch.set(doc(db, 'tenants', tenantId, 'memberLookups', phoneKey), {
+              tenantId,
+              memberId: mRef.id,
+              createdAt: serverTimestamp(),
+            });
+          }
         }
+        await batch.commit();
       }
-      await batch.commit();
       return { importedCount: validRows.length };
     },
-    [tenantId, isDevPreviewSession],
+    [tenantId, tenant, members, isDevPreviewSession],
   );
 
   const reviewMemberUpiPayment = useCallback(
@@ -1473,7 +1498,7 @@ export function OwnerLayout() {
   const trialDaysLeft = trialEndDate
     ? Math.max(0, Math.ceil((trialEndDate.getTime() - Date.now()) / (24 * 60 * 60 * 1000)))
     : 14;
-  const planBadge = isTrialing ? `${trialDaysLeft}d Free Trial` : 'Fixia GMS Pro';
+  const planBadge = isTrialing ? `${trialDaysLeft}d Free Trial` : 'Fixia GMS';
 
   const trialBanner = isTrialing ? (
     <div className="bg-[#0a0c10] text-white border-b border-[#82cb15]/30 px-4 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs sm:text-sm">

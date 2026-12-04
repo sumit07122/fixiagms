@@ -49,9 +49,16 @@ service cloud.firestore {
       );
     }
 
+    function isTenantNotBillingExpired(t) {
+      return (!('subscriptionStatus' in t) || t.subscriptionStatus != 'expired')
+        && (!('subscriptionStatus' in t) || t.subscriptionStatus != 'trialing' || !('trialEndsAt' in t) || !(t.trialEndsAt is timestamp) || request.time <= t.trialEndsAt)
+        && (!('onboardingFeePaid' in t) || t.onboardingFeePaid != true || !('currentPeriodEnd' in t) || !(t.currentPeriodEnd is timestamp) || request.time <= t.currentPeriodEnd);
+    }
+
     function isTenantActive(tenantId) {
       return exists(/databases/$(database)/documents/tenants/$(tenantId))
-        && get(/databases/$(database)/documents/tenants/$(tenantId)).data.status == 'active';
+        && get(/databases/$(database)/documents/tenants/$(tenantId)).data.status == 'active'
+        && isTenantNotBillingExpired(get(/databases/$(database)/documents/tenants/$(tenantId)).data);
     }
 
     function isTenantOwner(tenantId) {
@@ -687,17 +694,109 @@ service cloud.firestore {
         );
       }
 
-      // --- /tenants/{tenantId}/trainerInvites/{inviteId} ---
+    function isValidTrainerInvite(data, tenantId) {
+      return data.keys().hasAll(['tenantId', 'code', 'isActive', 'createdByUid', 'createdAt'])
+        && data.keys().hasOnly([
+          'tenantId', 'code', 'label', 'allowedEmail', 'isActive',
+          'usedByUid', 'usedAt', 'createdByUid', 'createdAt'
+        ])
+        && data.tenantId is string && data.tenantId == tenantId && isValidId(data.tenantId)
+        && data.code is string && data.code.size() >= 4 && data.code.size() <= 40
+        && (!('label' in data) || data.label == null || (data.label is string && data.label.size() <= 80))
+        && (!('allowedEmail' in data) || data.allowedEmail == null || (data.allowedEmail is string && data.allowedEmail.size() <= 254))
+        && data.isActive is bool
+        && (!('usedByUid' in data) || data.usedByUid == null || (data.usedByUid is string && isValidId(data.usedByUid)))
+        && (!('usedAt' in data) || data.usedAt == null || (data.usedAt is string && data.usedAt.size() <= 40))
+        && isValidId(data.createdByUid)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidPtSession(data, tenantId) {
+      return data.keys().hasAll([
+          'tenantId', 'trainerUid', 'trainerName', 'memberId', 'memberName',
+          'sessionDate', 'startTime', 'durationMin', 'focus', 'status', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'tenantId', 'trainerUid', 'trainerName', 'memberId', 'memberName',
+          'sessionDate', 'startTime', 'durationMin', 'focus', 'sessionFee',
+          'trainerSplitPct', 'notes', 'status', 'createdAt'
+        ])
+        && data.tenantId is string && data.tenantId == tenantId && isValidId(data.tenantId)
+        && isValidId(data.trainerUid)
+        && data.trainerName is string && data.trainerName.size() >= 1 && data.trainerName.size() <= 120
+        && isValidId(data.memberId)
+        && data.memberName is string && data.memberName.size() >= 1 && data.memberName.size() <= 120
+        && data.sessionDate is string && data.sessionDate.size() >= 4 && data.sessionDate.size() <= 20
+        && data.startTime is string && data.startTime.size() >= 3 && data.startTime.size() <= 20
+        && data.durationMin is int && data.durationMin >= 15 && data.durationMin <= 240
+        && data.focus is string && data.focus.size() >= 1 && data.focus.size() <= 140
+        && (!('sessionFee' in data) || (data.sessionFee is number && data.sessionFee >= 0 && data.sessionFee <= 1000000))
+        && (!('trainerSplitPct' in data) || (data.trainerSplitPct is number && data.trainerSplitPct >= 0 && data.trainerSplitPct <= 100))
+        && (!('notes' in data) || data.notes == null || (data.notes is string && data.notes.size() <= 500))
+        && data.status in ['scheduled', 'completed', 'cancelled']
+        && data.createdAt is timestamp;
+    }
+
+    function isValidWorkoutLog(data, tenantId) {
+      return data.keys().hasAll([
+          'tenantId', 'memberId', 'workoutId', 'dateIso',
+          'completedKeys', 'totalExercises', 'updatedAt', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'tenantId', 'memberId', 'memberUid', 'workoutId', 'dateIso',
+          'completedKeys', 'totalExercises', 'updatedAt', 'createdAt'
+        ])
+        && data.tenantId is string && data.tenantId == tenantId && isValidId(data.tenantId)
+        && isValidId(data.memberId)
+        && (!('memberUid' in data) || data.memberUid == null || (data.memberUid is string && isValidId(data.memberUid)))
+        && isValidId(data.workoutId)
+        && data.dateIso is string && data.dateIso.size() == 10
+        && data.completedKeys is list && data.completedKeys.size() <= 100
+        && data.totalExercises is int && data.totalExercises >= 0 && data.totalExercises <= 500
+        && data.updatedAt is timestamp
+        && data.createdAt is timestamp;
+    }
+
+    function isValidGymClass(data, tenantId) {
+      return data.keys().hasAll([
+          'tenantId', 'title', 'category', 'instructorName',
+          'dateIso', 'startTime', 'durationMin', 'capacity', 'bookedCount', 'status', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'tenantId', 'title', 'category', 'instructorUid', 'instructorName',
+          'dateIso', 'startTime', 'durationMin', 'capacity', 'bookedCount', 'status', 'createdAt'
+        ])
+        && data.tenantId is string && data.tenantId == tenantId && isValidId(data.tenantId)
+        && data.title is string && data.title.size() >= 2 && data.title.size() <= 100
+        && data.category in ['Strength', 'HIIT', 'Yoga', 'CrossFit', 'MMA', 'Cardio']
+        && (!('instructorUid' in data) || data.instructorUid == null || isValidId(data.instructorUid))
+        && data.instructorName is string && data.instructorName.size() >= 1 && data.instructorName.size() <= 100
+        && data.dateIso is string && data.dateIso.size() == 10
+        && data.startTime is string && data.startTime.size() >= 3 && data.startTime.size() <= 20
+        && data.durationMin is int && data.durationMin >= 15 && data.durationMin <= 240
+        && data.capacity is int && data.capacity >= 1 && data.capacity <= 500
+        && data.bookedCount is int && data.bookedCount >= 0 && data.bookedCount <= 500
+        && data.status in ['scheduled', 'cancelled']
+        && data.createdAt is timestamp;
+    }
+
+    // --- /tenants/{tenantId}/trainerInvites/{inviteId} ---
       match /trainerInvites/{inviteId} {
         allow get, list: if isSignedIn() && isValidId(tenantId) && (
           isSuperAdmin() || isTenantOwner(tenantId)
         );
         allow create: if isVerifiedUser() && isValidId(tenantId) && isValidId(inviteId)
-          && incoming().tenantId == tenantId
+          && isValidTrainerInvite(incoming(), tenantId)
           && incoming().createdByUid == request.auth.uid
           && incoming().createdAt == request.time
           && (isSuperAdmin() || (isTenantOwner(tenantId) && isTenantActive(tenantId)));
-        allow update, delete: if isVerifiedUser() && isValidId(tenantId) && isValidId(inviteId)
+        allow update: if isVerifiedUser() && isValidId(tenantId) && isValidId(inviteId)
+          && isValidTrainerInvite(incoming(), tenantId)
+          && incoming().tenantId == existing().tenantId
+          && incoming().createdByUid == existing().createdByUid
+          && incoming().createdAt == existing().createdAt
+          && (isSuperAdmin() || (isTenantOwner(tenantId) && isTenantActive(tenantId)));
+        allow delete: if isVerifiedUser() && isValidId(tenantId) && isValidId(inviteId)
           && (isSuperAdmin() || (isTenantOwner(tenantId) && isTenantActive(tenantId)));
       }
 
@@ -712,13 +811,27 @@ service cloud.firestore {
           || existing().memberId == request.auth.uid || hasLinkedMemberId(existing().memberId)
         );
         allow create: if isVerifiedUser() && isValidId(tenantId) && isValidId(sessionId)
-          && incoming().tenantId == tenantId
+          && isValidPtSession(incoming(), tenantId)
           && incoming().createdAt == request.time
-          && (isSuperAdmin() || (isTenantStaff(tenantId) && isTenantActive(tenantId)));
+          && (
+            isSuperAdmin() || (
+              isTenantActive(tenantId) && (
+                isTenantOwner(tenantId) || (isTenantStaff(tenantId) && incoming().trainerUid == request.auth.uid)
+              )
+            )
+          );
         allow update: if isVerifiedUser() && isValidId(tenantId) && isValidId(sessionId)
+          && isValidPtSession(incoming(), tenantId)
           && incoming().tenantId == existing().tenantId
+          && incoming().trainerUid == existing().trainerUid
           && incoming().createdAt == existing().createdAt
-          && (isSuperAdmin() || (isTenantStaff(tenantId) && isTenantActive(tenantId)));
+          && (
+            isSuperAdmin() || (
+              isTenantActive(tenantId) && (
+                isTenantOwner(tenantId) || (isTenantStaff(tenantId) && existing().trainerUid == request.auth.uid)
+              )
+            )
+          );
         allow delete: if isVerifiedUser() && isValidId(tenantId) && isValidId(sessionId)
           && (isSuperAdmin() || (isTenantOwner(tenantId) && isTenantActive(tenantId)));
       }
@@ -733,12 +846,25 @@ service cloud.firestore {
           isSuperAdmin() || isTenantStaff(tenantId)
           || existing().memberId == request.auth.uid || existing().memberUid == request.auth.uid || hasLinkedMemberId(existing().memberId)
         );
-        allow create, update: if isVerifiedUser() && isValidId(tenantId) && isValidId(logId)
-          && incoming().tenantId == tenantId
+        allow create: if isVerifiedUser() && isValidId(tenantId) && isValidId(logId)
+          && isValidWorkoutLog(incoming(), tenantId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
           && isTenantActive(tenantId)
           && (
             isSuperAdmin() || isTenantStaff(tenantId)
             || (isTenantMember(tenantId) && (incoming().memberId == request.auth.uid || incoming().memberUid == request.auth.uid || hasLinkedMemberId(incoming().memberId)))
+          );
+        allow update: if isVerifiedUser() && isValidId(tenantId) && isValidId(logId)
+          && isValidWorkoutLog(incoming(), tenantId)
+          && incoming().tenantId == existing().tenantId
+          && incoming().memberId == existing().memberId
+          && incoming().workoutId == existing().workoutId
+          && incoming().createdAt == existing().createdAt
+          && isTenantActive(tenantId)
+          && (
+            isSuperAdmin() || isTenantStaff(tenantId)
+            || (isTenantMember(tenantId) && (existing().memberId == request.auth.uid || existing().memberUid == request.auth.uid || hasLinkedMemberId(existing().memberId)))
           );
         allow delete: if isSuperAdmin();
       }
@@ -751,8 +877,16 @@ service cloud.firestore {
         allow list: if isSignedIn() && existing().tenantId == tenantId && (
           isSuperAdmin() || isTenantOwner(tenantId) || isTenantMember(tenantId)
         );
-        allow create, update: if isVerifiedUser() && isValidId(tenantId) && isValidId(classId)
-          && incoming().tenantId == tenantId
+        allow create: if isVerifiedUser() && isValidId(tenantId) && isValidId(classId)
+          && isValidGymClass(incoming(), tenantId)
+          && incoming().bookedCount == 0
+          && incoming().createdAt == request.time
+          && (isSuperAdmin() || (isTenantStaff(tenantId) && isTenantActive(tenantId)));
+        allow update: if isVerifiedUser() && isValidId(tenantId) && isValidId(classId)
+          && isValidGymClass(incoming(), tenantId)
+          && incoming().tenantId == existing().tenantId
+          && incoming().createdAt == existing().createdAt
+          && incoming().bookedCount == existing().bookedCount
           && (isSuperAdmin() || (isTenantStaff(tenantId) && isTenantActive(tenantId)));
         allow delete: if isVerifiedUser() && isValidId(tenantId) && isValidId(classId)
           && (isSuperAdmin() || (isTenantOwner(tenantId) && isTenantActive(tenantId)));

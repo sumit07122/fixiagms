@@ -223,8 +223,9 @@ describe('operationsRoutes', () => {
         onboardingFeePaid: true,
         currentPeriodEnd: '2027-01-15T00:00:00.000Z',
       },
-      'tenants/gym_1/members/mem_1': { tenantId: 'gym_1', uid: 'u_1', name: 'Kabir' },
-      'tenants/gym_1/members/mem_2': { tenantId: 'gym_1', uid: 'u_2', name: 'Meera' },
+      'tenants/gym_1/members/mem_1': { tenantId: 'gym_1', uid: 'u_1', name: 'Kabir', status: 'active', expiryDate: '2027-02-01' },
+      'tenants/gym_1/members/mem_2': { tenantId: 'gym_1', uid: 'u_2', name: 'Meera', status: 'active', expiryDate: '2027-02-01' },
+      'tenants/gym_1/members/mem_exp': { tenantId: 'gym_1', uid: 'u_exp', name: 'Expired', status: 'expired', expiryDate: '2025-01-01' },
       'tenants/gym_1/classes/cls_hiit': {
         tenantId: 'gym_1',
         title: 'Evening HIIT Burn',
@@ -277,6 +278,21 @@ describe('operationsRoutes', () => {
     );
     assert.equal(fullBook.status, 409);
 
+    const expiredBook = await handleBookClass(
+      { authHeader: 'Bearer exp', body: { classId: 'cls_hiit' } },
+      {
+        db,
+        authenticate: async () => ({
+          uid: 'u_exp',
+          email: 'exp@gym.in',
+          emailVerified: true,
+          role: 'member',
+          tenantId: 'gym_1',
+        }),
+      },
+    );
+    assert.equal(expiredBook.status, 403);
+
     const cancel = await handleCancelClassBooking(
       { authHeader: 'Bearer 1', body: { classId: 'cls_hiit' } },
       user1Deps,
@@ -313,6 +329,19 @@ describe('operationsRoutes', () => {
         isActive: false,
       },
     });
+
+    const unverified = await handleJoinTrainerWithInvite(
+      { authHeader: 'Bearer tok', body: { inviteCode: 'TRAIN-VIP1', name: 'Unverified' } },
+      {
+        db,
+        verifyTokenOnly: async () => ({
+          uid: 'new_uid_unv',
+          email: 'coach.vip@apex.in',
+          emailVerified: false,
+        }),
+      },
+    );
+    assert.equal(unverified.status, 403);
 
     const wrongEmail = await handleJoinTrainerWithInvite(
       { authHeader: 'Bearer tok', body: { inviteCode: 'TRAIN-VIP1', name: 'Intruder' } },

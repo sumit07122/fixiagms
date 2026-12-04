@@ -2,6 +2,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import {
+  handleBillingStatus,
   handleCreateUpiOrder,
   handleVerifyUpiUtr,
   handleUpiWebhook,
@@ -472,5 +473,65 @@ describe('billingRoutes', () => {
     );
     assert.equal(ok.status, 201);
     assert.equal(Object.keys(store.onboardingInquiries || {}).length, 1);
+  });
+
+  it('denies billing status to trainers/members and processes Cashfree refund webhooks', async () => {
+    const secret = 'cf_secret_refund';
+    const { db, store } = createMockDb({
+      tenants: {
+        gym_1: {
+          name: 'Iron Temple',
+          status: 'active',
+          ownerUid: 'owner_1',
+          onboardingFeePaid: true,
+          subscriptionStatus: 'active',
+        },
+      },
+      saasPayments: {
+        CF_REF_1: {
+          tenantId: 'gym_1',
+          ownerUid: 'owner_1',
+          paymentType: 'monthly_renewal',
+          amountInr: 999,
+          gateway: 'cashfree',
+          status: 'paid',
+        },
+      },
+    });
+
+    const memberStatus = await handleBillingStatus(
+      { authHeader: 'Bearer mem', query: { tenantId: 'gym_1' } },
+      {
+        db,
+        authenticate: async () => ({
+          uid: 'mem_u1',
+          email: 'mem@gym.in',
+          emailVerified: true,
+          role: 'member',
+          tenantId: 'gym_1',
+        }),
+      },
+    );
+    assert.equal(memberStatus.status, 403);
+
+    const ts = '1700000010';
+    const refundBody = JSON.stringify({
+      type: 'REFUND_STATUS_WEBHOOK',
+      data: {
+        refund: { order_id: 'CF_REF_1', refund_status: 'SUCCESS', cf_refund_id: 'ref_1' },
+      },
+    });
+    const sig = crypto.createHmac('sha256', secret).update(`${ts}${refundBody}`).digest('base64');
+
+    const refundRes = await handleCashfreeWebhook(
+      {
+        rawBody: refundBody,
+        headers: { 'x-webhook-timestamp': ts, 'x-webhook-signature': sig },
+      },
+      { db, cashfreeSecret: secret },
+    );
+    assert.equal(refundRes.status, 200);
+    assert.equal(store.saasPayments.CF_REF_1.status, 'refunded');
+    assert.equal(store.tenants.gym_1.subscriptionStatus, 'expired');
   });
 });

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useOutletContext } from 'react-router-dom';
 import { doc, onSnapshot, serverTimestamp, setDoc } from 'firebase/firestore';
 import {
@@ -32,6 +32,7 @@ export function WorkoutsPage() {
   const [viewMode, setViewMode] = useState<MemberWorkoutTab>('workout');
   const [expandedDayIndex, setExpandedDayIndex] = useState<number>(0);
   const [completedKeys, setCompletedKeys] = useState<string[]>([]);
+  const existingCreatedAtRef = useRef<unknown>(null);
 
   const todayIso = formatLocalDateIso();
   const storageKey = useMemo(() => {
@@ -72,12 +73,17 @@ export function WorkoutsPage() {
       return;
     }
 
+    existingCreatedAtRef.current = null;
     const logRef = doc(db, 'tenants', tenantId, 'workoutLogs', workoutLogId);
     const unsub = onSnapshot(
       logRef,
       (snap) => {
-        if (!snap.exists()) return;
-        const data = snap.data() as { completedKeys?: unknown };
+        if (!snap.exists()) {
+          existingCreatedAtRef.current = null;
+          return;
+        }
+        const data = snap.data() as { completedKeys?: unknown; createdAt?: unknown };
+        existingCreatedAtRef.current = data.createdAt ?? null;
         if (Array.isArray(data.completedKeys)) {
           const synced = data.completedKeys.filter((k): k is string => typeof k === 'string');
           setCompletedKeys(synced);
@@ -121,21 +127,20 @@ export function WorkoutsPage() {
       workoutLogId
     ) {
       const logRef = doc(db, 'tenants', tenantId, 'workoutLogs', workoutLogId);
-      void setDoc(
-        logRef,
-        {
-          tenantId,
-          memberId: memberRecord.id,
-          memberUid: firebaseUser.uid,
-          workoutId: activeWorkout.id,
-          dateIso: todayIso,
-          completedKeys: next,
-          totalExercises: totalExerciseCount,
-          updatedAt: serverTimestamp(),
-          createdAt: serverTimestamp(),
-        },
-        { merge: true },
-      ).catch(() => {});
+      const payload: Record<string, unknown> = {
+        tenantId,
+        memberId: memberRecord.id,
+        memberUid: firebaseUser.uid,
+        workoutId: activeWorkout.id,
+        dateIso: todayIso,
+        completedKeys: next,
+        totalExercises: totalExerciseCount,
+        updatedAt: serverTimestamp(),
+      };
+      if (existingCreatedAtRef.current === null) {
+        payload.createdAt = serverTimestamp();
+      }
+      void setDoc(logRef, payload, { merge: true }).catch(() => {});
     }
   };
 

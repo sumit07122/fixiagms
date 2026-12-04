@@ -23,7 +23,6 @@ import type {
   GeneratedWorkoutPlan,
 } from '../../types/schema';
 import type { TrainerOutletContext } from './TrainerLayout';
-import { STARTER_PLAN_LIMITS } from '../../types/schema';
 import {
   buildWorkoutWhatsAppSummary,
   COACH_GENDERS,
@@ -486,12 +485,12 @@ export function AICoachPage() {
           {isGenerating ? (
             <>
               <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-              <span>Building Plan with Gemini...</span>
+              <span>Building Custom Plan...</span>
             </>
           ) : (
             <>
               <Sparkles className="h-4 w-4" aria-hidden="true" />
-              <span>Generate Plan with Gemini</span>
+              <span>Generate Workout & Diet Plan</span>
             </>
           )}
         </button>

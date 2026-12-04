@@ -414,7 +414,8 @@ export function MemberPlansPage() {
 
                 <form onSubmit={(e) => void handleSubmitUtr(e)} className="space-y-2 pt-1">
                   <label className="block text-[11px] font-semibold">
-                    12-Digit UTR Number after paying {formatCurrency(upiOrder.amountInr)}
+                    12-Digit UTR Number after paying{' '}
+                    {formatCurrency(upiOrder.amountInr, tenant?.currency ?? 'INR')}
                   </label>
                   <div className="flex gap-2">
                     <input

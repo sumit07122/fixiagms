@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import type { Firestore } from 'firebase-admin/firestore';
+import { Timestamp, type Firestore } from 'firebase-admin/firestore';
 import { z } from 'zod';
 import {
   SAAS_FLAT_PRICING_INR,
@@ -224,7 +224,10 @@ export async function handleCreateUpiOrder(
     createdAt: isoNow,
   };
 
-  await db.collection('saasPayments').doc(orderId).set({ id: orderId, ...paymentDoc });
+  await db.collection('saasPayments').doc(orderId).set({
+    ...paymentDoc,
+    createdAt: Timestamp.fromDate(now),
+  });
 
   return {
     status: 201,
@@ -273,43 +276,20 @@ export async function handleVerifyUpiUtr(
   }
 
   const db = deps?.db ?? getAdminDb();
+  const now = (deps?.now ?? (() => new Date()))();
+  const isoNow = now.toISOString();
   const orderRef = db.collection('saasPayments').doc(parsed.data.orderId);
-  const orderSnap = await orderRef.get();
-  if (!orderSnap.exists) {
-    return { status: 404, body: { error: 'Payment order not found.' } };
-  }
+  const lockRef = db.collection('utrLocks').doc(`saas_${cleanUtr}`);
 
-  const order = orderSnap.data() as SaasPayment;
-  if (actor.role !== 'super_admin' && order.ownerUid !== actor.uid && order.tenantId !== actor.tenantId) {
-    return { status: 403, body: { error: 'You cannot submit a UTR for another gym order.' } };
-  }
-
-  if (order.status === 'paid') {
-    return {
-      status: 200,
-      body: { orderId: order.orderId, status: 'paid', utr: order.utr },
-    };
-  }
-
-  const tenantSnap = await db.collection('tenants').doc(order.tenantId).get();
-  if (tenantSnap.exists && (tenantSnap.data() as Tenant).status === 'suspended') {
-    return {
-      status: 403,
-      body: { error: 'Suspended gym accounts cannot submit UTR verifications.' },
-    };
-  }
-
-  // Deduplicate 12-digit UTR across all non-rejected orders
   const existingUtrSnap = await db
     .collection('saasPayments')
     .where('utr', '==', cleanUtr)
     .get();
-  const conflictingOrder = existingUtrSnap.docs.find((doc) => {
+  const legacyConflict = existingUtrSnap.docs.find((doc) => {
     const data = doc.data() as SaasPayment;
     return doc.id !== parsed.data.orderId && data.status !== 'rejected';
   });
-
-  if (conflictingOrder) {
+  if (legacyConflict) {
     return {
       status: 409,
       body: {
@@ -319,23 +299,96 @@ export async function handleVerifyUpiUtr(
     };
   }
 
-  const isoNow = (deps?.now ?? (() => new Date()))().toISOString();
-  await orderRef.update({
-    utr: cleanUtr,
-    status: 'pending_verification',
-    submittedByUid: actor.uid,
-    submittedAt: isoNow,
-  });
+  try {
+    const txResult = await db.runTransaction(async (tx) => {
+      const orderSnap = await tx.get(orderRef);
+      if (!orderSnap.exists) {
+        throw new Error('NOT_FOUND:Payment order not found.');
+      }
+      const order = orderSnap.data() as SaasPayment;
+      if (
+        actor.role !== 'super_admin' &&
+        order.ownerUid !== actor.uid &&
+        order.tenantId !== actor.tenantId
+      ) {
+        throw new Error('FORBIDDEN:You cannot submit a UTR for another gym order.');
+      }
 
-  return {
-    status: 200,
-    body: {
-      orderId: parsed.data.orderId,
-      status: 'pending_verification',
-      utr: cleanUtr,
-      message: 'UTR received. Your payment is queued for quick verification.',
-    },
-  };
+      if (order.status === 'paid') {
+        return { alreadyPaid: true, utr: order.utr };
+      }
+      if (order.status !== 'pending_payment' && order.status !== 'rejected') {
+        throw new Error(
+          `CONFLICT:Order cannot accept a new UTR in status "${order.status}".`,
+        );
+      }
+
+      const tenantSnap = await tx.get(db.collection('tenants').doc(order.tenantId));
+      if (tenantSnap.exists && (tenantSnap.data() as Tenant).status === 'suspended') {
+        throw new Error('FORBIDDEN:Suspended gym accounts cannot submit UTR verifications.');
+      }
+
+      const lockSnap = await tx.get(lockRef);
+      if (lockSnap.exists) {
+        const lockData = lockSnap.data() as { orderId?: string };
+        if (lockData.orderId && lockData.orderId !== parsed.data.orderId) {
+          const lockedOrderSnap = await tx.get(
+            db.collection('saasPayments').doc(lockData.orderId),
+          );
+          const lockedStatus = (lockedOrderSnap.data() as SaasPayment | undefined)?.status;
+          if (lockedOrderSnap.exists && lockedStatus !== 'rejected') {
+            throw new Error(
+              'CONFLICT:This 12-digit UTR has already been used for another payment. Contact support@fixia.in if you need help.',
+            );
+          }
+        }
+      }
+
+      tx.set(lockRef, {
+        orderId: parsed.data.orderId,
+        utr: cleanUtr,
+        tenantId: order.tenantId,
+        lockedAt: Timestamp.fromDate(now),
+      });
+      tx.update(orderRef, {
+        utr: cleanUtr,
+        status: 'pending_verification',
+        submittedByUid: actor.uid,
+        submittedAt: isoNow,
+      });
+
+      return { alreadyPaid: false, utr: cleanUtr };
+    });
+
+    if (txResult.alreadyPaid) {
+      return {
+        status: 200,
+        body: { orderId: parsed.data.orderId, status: 'paid', utr: txResult.utr },
+      };
+    }
+
+    return {
+      status: 200,
+      body: {
+        orderId: parsed.data.orderId,
+        status: 'pending_verification',
+        utr: cleanUtr,
+        message: 'UTR received. Your payment is queued for quick verification.',
+      },
+    };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Unable to submit UTR.';
+    if (msg.startsWith('NOT_FOUND:')) {
+      return { status: 404, body: { error: msg.replace('NOT_FOUND:', '') } };
+    }
+    if (msg.startsWith('FORBIDDEN:')) {
+      return { status: 403, body: { error: msg.replace('FORBIDDEN:', '') } };
+    }
+    if (msg.startsWith('CONFLICT:')) {
+      return { status: 409, body: { error: msg.replace('CONFLICT:', '') } };
+    }
+    return { status: 400, body: { error: msg } };
+  }
 }
 
 export async function handleUpiWebhook(
@@ -432,10 +485,9 @@ export async function handleBillingStatus(
   const tenant = tenantSnap.data() as Tenant;
   if (
     actor.role !== 'super_admin' &&
-    actor.tenantId !== targetTenantId &&
-    tenant.ownerUid !== actor.uid
+    !(actor.role === 'owner' && tenant.ownerUid === actor.uid)
   ) {
-    return { status: 403, body: { error: 'Access denied.' } };
+    return { status: 403, body: { error: 'Billing status is restricted to the gym owner.' } };
   }
 
   const [billingCfg, paymentsSnap] = await Promise.all([
@@ -498,6 +550,7 @@ export async function handleCreateCashfreeOrder(
   const bodyObj = (ctx.body && typeof ctx.body === 'object' ? ctx.body : {}) as {
     tenantId?: string;
     returnUrl?: string;
+    returnOrigin?: string;
     phone?: string;
   };
   const targetTenantId = getTargetTenantId(actor, bodyObj.tenantId);
@@ -521,7 +574,9 @@ export async function handleCreateCashfreeOrder(
   const { amountInr, paymentType } = computeSubscriptionCheckoutAmount(tenant);
   const orderId = generateOrderId('FIXCF');
   const appBaseUrl =
-    process.env.PUBLIC_APP_URL?.trim().replace(/\/$/, '') || 'https://fixia-gms.vercel.app';
+    bodyObj.returnOrigin?.trim().replace(/\/$/, '') ||
+    process.env.PUBLIC_APP_URL?.trim().replace(/\/$/, '') ||
+    'https://fixia-gms.vercel.app';
   const returnUrl =
     bodyObj.returnUrl || `${appBaseUrl}/owner/subscription?cf_order_id=${orderId}`;
   const notifyUrl = `${appBaseUrl}/api/webhooks/cashfree`;
@@ -542,7 +597,8 @@ export async function handleCreateCashfreeOrder(
         : `Fixia GMS Monthly Renewal (${tenant.name})`,
   });
 
-  const isoNow = (deps?.now ?? (() => new Date()))().toISOString();
+  const cfNow = (deps?.now ?? (() => new Date()))();
+  const isoNow = cfNow.toISOString();
   const paymentDoc: Omit<SaasPayment, 'id'> = {
     orderId,
     tenantId: targetTenantId,
@@ -558,7 +614,10 @@ export async function handleCreateCashfreeOrder(
     invoiceNo: `INV-${orderId}`,
     createdAt: isoNow,
   };
-  await db.collection('saasPayments').doc(orderId).set({ id: orderId, ...paymentDoc });
+  await db.collection('saasPayments').doc(orderId).set({
+    ...paymentDoc,
+    createdAt: Timestamp.fromDate(cfNow),
+  });
 
   const cfCfg = getCashfreeConfig();
   return {
@@ -595,8 +654,11 @@ export async function handleCashfreeVerify(
   }
 
   const order = orderSnap.data() as SaasPayment;
-  if (actor.role !== 'super_admin' && order.ownerUid !== actor.uid && order.tenantId !== actor.tenantId) {
-    return { status: 403, body: { error: 'Access denied.' } };
+  if (
+    actor.role !== 'super_admin' &&
+    !(actor.role === 'owner' && (order.ownerUid === actor.uid || order.tenantId === actor.tenantId))
+  ) {
+    return { status: 403, body: { error: 'Only the gym owner can verify subscription orders.' } };
   }
 
   if (order.status === 'paid') {
@@ -645,6 +707,7 @@ export async function handleCashfreeWebhook(
     data?: {
       order?: { order_id?: string; order_amount?: number | string };
       payment?: { payment_status?: string; cf_payment_id?: string | number };
+      refund?: { order_id?: string; refund_status?: string; cf_refund_id?: string | number };
     };
   };
 
@@ -654,8 +717,9 @@ export async function handleCashfreeWebhook(
     return { status: 400, body: { error: 'Invalid JSON payload.' } };
   }
 
-  const orderId = payload.data?.order?.order_id?.trim() || '';
+  const orderId = (payload.data?.order?.order_id || payload.data?.refund?.order_id || '').trim();
   const paymentStatus = (payload.data?.payment?.payment_status || '').toUpperCase();
+  const refundStatus = (payload.data?.refund?.refund_status || '').toUpperCase();
   const orderAmount = payload.data?.order?.order_amount;
   const cfPaymentId = String(payload.data?.payment?.cf_payment_id || orderId);
 
@@ -663,11 +727,34 @@ export async function handleCashfreeWebhook(
     return { status: 400, body: { error: 'Missing order_id in Cashfree webhook.' } };
   }
 
+  const db = deps?.db ?? getAdminDb();
+
+  if (
+    refundStatus === 'SUCCESS' ||
+    (payload.type || '').toUpperCase().includes('REFUND')
+  ) {
+    await db.runTransaction(async (tx) => {
+      const orderRef = db.collection('saasPayments').doc(orderId);
+      const orderSnap = await tx.get(orderRef);
+      if (!orderSnap.exists) return;
+      const ord = orderSnap.data() as SaasPayment;
+      tx.update(orderRef, {
+        status: 'refunded',
+        verifiedAt: (deps?.now ?? (() => new Date()))().toISOString(),
+      });
+      if (ord.tenantId) {
+        tx.update(db.collection('tenants').doc(ord.tenantId), {
+          subscriptionStatus: 'expired',
+        });
+      }
+    });
+    return { status: 200, body: { ok: true, refunded: true, orderId } };
+  }
+
   if (paymentStatus !== 'SUCCESS' && payload.type !== 'PAYMENT_SUCCESS_WEBHOOK') {
     return { status: 200, body: { ok: true, ignored: true, paymentStatus } };
   }
 
-  const db = deps?.db ?? getAdminDb();
   const orderSnap = await db.collection('saasPayments').doc(orderId).get();
   if (!orderSnap.exists) {
     return { status: 404, body: { error: 'Order not found.' } };
@@ -750,14 +837,35 @@ export async function handleSuperAdminReviewUtr(
   }
 
   const isoNow = (deps?.now ?? (() => new Date()))().toISOString();
-  await orderRef.update({
-    status: 'rejected',
-    verifiedBy: actor.uid,
-    rejectionReason:
-      parsed.data.rejectionReason?.trim() || 'UTR not matched in bank statement.',
-    paidAt: null,
-    verifiedAt: isoNow,
-  });
+  try {
+    await db.runTransaction(async (tx) => {
+      const snap = await tx.get(orderRef);
+      if (!snap.exists) {
+        throw new Error('NOT_FOUND:SaaS payment order not found.');
+      }
+      const liveOrder = snap.data() as SaasPayment;
+      if (liveOrder.status === 'paid') {
+        throw new Error('CONFLICT:Paid orders cannot be marked rejected.');
+      }
+      tx.update(orderRef, {
+        status: 'rejected',
+        verifiedBy: actor.uid,
+        rejectionReason:
+          parsed.data.rejectionReason?.trim() || 'UTR not matched in bank statement.',
+        paidAt: null,
+        verifiedAt: isoNow,
+      });
+    });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Unable to reject order.';
+    if (msg.startsWith('NOT_FOUND:')) {
+      return { status: 404, body: { error: msg.replace('NOT_FOUND:', '') } };
+    }
+    if (msg.startsWith('CONFLICT:')) {
+      return { status: 400, body: { error: msg.replace('CONFLICT:', '') } };
+    }
+    return { status: 400, body: { error: msg } };
+  }
 
   return {
     status: 200,
@@ -810,7 +918,8 @@ export async function handlePublicContactSubmit(
   }
 
   const db = deps?.db ?? getAdminDb();
-  const isoNow = (deps?.now ?? (() => new Date()))().toISOString();
+  const now = (deps?.now ?? (() => new Date()))();
+  const isoNow = now.toISOString();
   const inquiryId = generateOrderId('INQ');
   const noteParts = [
     data.city ? `City: ${data.city}` : null,
@@ -828,7 +937,10 @@ export async function handlePublicContactSubmit(
     createdAt: isoNow,
   };
 
-  await db.collection('onboardingInquiries').doc(inquiryId).set({ id: inquiryId, ...inquiry });
+  await db.collection('onboardingInquiries').doc(inquiryId).set({
+    ...inquiry,
+    createdAt: Timestamp.fromDate(now),
+  });
 
   return {
     status: 201,
