@@ -112,7 +112,7 @@ export function ClientsPage() {
                   buildWorkoutWhatsAppSummary(
                     activePlan,
                     member.name,
-                    tenant?.name || 'FIXIA Fitness Club',
+                    tenant?.name || 'Fixia GMS',
                   ),
                 )
               : null;

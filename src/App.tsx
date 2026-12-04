@@ -40,6 +40,7 @@ import {
 } from './pages/trainer/TrainerPages';
 import { MemberLayout } from './pages/member/MemberLayout';
 import { WorkoutsPage } from './pages/member/WorkoutsPage';
+import { MemberClassesPage } from './pages/member/MemberClassesPage';
 import {
   MemberPassPage,
   MemberPlansPage,
@@ -166,6 +167,7 @@ function AppRoutes() {
         <Route path="/member" element={<MemberLayout />}>
           <Route index element={<Navigate to="/member/pass" replace />} />
           <Route path="pass" element={<MemberPassPage />} />
+          <Route path="classes" element={<MemberClassesPage />} />
           <Route path="workouts" element={<WorkoutsPage />} />
           <Route path="plans" element={<MemberPlansPage />} />
           <Route path="profile" element={<MemberProfilePage />} />

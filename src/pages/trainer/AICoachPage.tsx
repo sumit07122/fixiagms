@@ -40,7 +40,7 @@ import { canCreateAiWorkoutPlan } from '../../utils/tenant';
 type CoachResultTab = 'workout' | 'diet' | 'tips';
 
 export function AICoachPage() {
-  const { tenant } = useAuth();
+  const { tenant, firebaseUser } = useAuth();
   const { members, workouts, loading, assignWorkoutPlan } =
     useOutletContext<TrainerOutletContext>();
   const [searchParams] = useSearchParams();
@@ -114,11 +114,17 @@ export function AICoachPage() {
     setIsGenerating(true);
 
     try {
+      const headers: Record<string, string> = {
+        'Content-Type': 'application/json',
+      };
+      if (firebaseUser) {
+        const token = await firebaseUser.getIdToken();
+        headers.Authorization = `Bearer ${token}`;
+      }
+
       const response = await fetch('/api/ai/generate-plan', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
+        headers,
         body: JSON.stringify({
           memberName: selectedMember.name,
           age: Number(age),
@@ -141,7 +147,7 @@ export function AICoachPage() {
           'error' in payload &&
           typeof (payload as { error?: unknown }).error === 'string'
             ? (payload as { error: string }).error
-            : `Gemini AI request failed (${response.status}).`;
+            : `Unable to build plan right now (${response.status}).`;
         throw new Error(message);
       }
 
@@ -189,7 +195,7 @@ export function AICoachPage() {
       setAssignedMemberName(selectedMember.name);
     } catch (err) {
       setAssignError(
-        err instanceof Error ? err.message : 'Could not save workout plan to Firestore.',
+        err instanceof Error ? err.message : 'Could not save workout plan right now.',
       );
     } finally {
       setIsAssigning(false);
@@ -201,7 +207,7 @@ export function AICoachPage() {
     const summary = buildWorkoutWhatsAppSummary(
       generatedPlan,
       selectedMember.name,
-      tenant?.name || 'FIXIA Fitness Club',
+      tenant?.name || 'Fixia GMS',
     );
     return buildWhatsAppUrl(selectedMember.phone, summary);
   }, [generatedPlan, selectedMember, tenant?.name]);
@@ -210,35 +216,20 @@ export function AICoachPage() {
     <div className="space-y-5">
       <div>
         <div className="flex items-center gap-2">
-          <Bot className="h-5 w-5 text-emerald-600 dark:text-lime-400" aria-hidden="true" />
-          <h2 className="text-xl font-bold tracking-tight">AI Workout &amp; Diet Coach</h2>
+          <Bot className="h-5 w-5 text-[#65a30d] dark:text-[#82cb15]" aria-hidden="true" />
+          <h2 className="text-xl font-bold tracking-tight">Smart Workout &amp; Diet Builder</h2>
         </div>
         <p className="text-xs text-zinc-600 dark:text-zinc-400 mt-0.5">
-          Generate custom splits and meal plans, then assign directly to your client&apos;s app.
+          Create custom weekly splits and meal plans, then send straight to your client&apos;s app.
         </p>
       </div>
 
-      {tenant?.saasPlan === 'starter' && (
+      {tenant?.saasPlan === 'starter' && !aiQuota.allowed && (
         <div
           data-testid="starter-ai-quota-banner"
-          className={[
-            'rounded-2xl border p-3.5 text-xs space-y-1',
-            aiQuota.allowed
-              ? 'border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 text-zinc-700 dark:text-zinc-300'
-              : 'border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 text-amber-900 dark:text-amber-200',
-          ].join(' ')}
+          className="rounded-2xl border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 p-3.5 text-xs text-amber-900 dark:text-amber-200"
         >
-          <div className="flex items-center justify-between gap-2">
-            <span className="font-semibold">Starter Plan AI Coach Quota</span>
-            <span className="font-mono font-bold tabular-nums">
-              {aiQuota.usedThisMonth} / {aiQuota.limit ?? STARTER_PLAN_LIMITS.maxMonthlyAiPlans} this month
-            </span>
-          </div>
-          <p className="text-[11px] opacity-90">
-            {aiQuota.allowed
-              ? 'Starter includes up to 2 assigned AI Coach plans per month. Upgrade to Pro for unlimited generations.'
-              : 'Monthly Starter AI Coach limit reached. Ask your gym owner to upgrade to Pro for unlimited AI workout & diet plans.'}
-          </p>
+          Monthly workout builder limit reached on legacy plan. Ask your gym owner to activate All-Inclusive Fixia GMS.
         </div>
       )}
 

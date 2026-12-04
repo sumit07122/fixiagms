@@ -2,10 +2,12 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Outlet } from 'react-router-dom';
 import { Bot, Calendar, User, Users } from 'lucide-react';
 import {
+  addDoc,
   collection,
   doc,
   onSnapshot,
   serverTimestamp,
+  updateDoc,
   writeBatch,
 } from 'firebase/firestore';
 import { MobileShell, type MobileTabItem } from '../../layouts/MobileShell';
@@ -17,6 +19,8 @@ import type {
   ExperienceLevel,
   GeneratedWorkoutPlan,
   Member,
+  PtSession,
+  SessionStatus,
   WorkoutPlan,
 } from '../../types/schema';
 import {
@@ -25,7 +29,19 @@ import {
   generateQrCodeToken,
 } from '../../utils/gymOperations';
 import { buildDevPreviewWorkout, sanitizePlanForFirestore } from '../../utils/aiCoach';
-import { canCreateAiWorkoutPlan, isTenantSuspended } from '../../utils/tenant';
+import { canCreateAiWorkoutPlan, isTenantAccessBlocked } from '../../utils/tenant';
+
+export interface CreatePtSessionInput {
+  memberId: string;
+  memberName: string;
+  sessionDate: string;
+  startTime: string;
+  durationMin: number;
+  focus: string;
+  sessionFee: number;
+  trainerSplitPct?: number;
+  notes?: string;
+}
 
 export interface AssignWorkoutInput {
   member: Member;
@@ -41,8 +57,11 @@ export interface AssignWorkoutInput {
 export interface TrainerOutletContext {
   members: Member[];
   workouts: WorkoutPlan[];
+  ptSessions: PtSession[];
   loading: boolean;
   assignWorkoutPlan: (input: AssignWorkoutInput) => Promise<WorkoutPlan>;
+  createPtSession: (input: CreatePtSessionInput) => Promise<PtSession>;
+  updatePtSessionStatus: (sessionId: string, status: SessionStatus) => Promise<void>;
 }
 
 const TRAINER_TABS: MobileTabItem[] = [
@@ -124,16 +143,36 @@ function buildTrainerPreviewSeeds(tenantId: string): {
 }
 
 export function TrainerLayout() {
-  const { firebaseUser, tenant, tenantId, isDevPreviewSession } = useAuth();
+  const { firebaseUser, profile, tenant, tenantId, isDevPreviewSession } = useAuth();
   const [members, setMembers] = useState<Member[]>([]);
   const [workouts, setWorkouts] = useState<WorkoutPlan[]>([]);
+  const [ptSessions, setPtSessions] = useState<PtSession[]>([]);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     if (isDevPreviewSession && tenantId) {
       const seeds = buildTrainerPreviewSeeds(tenantId);
+      const todayIso = formatLocalDateIso();
       setMembers(seeds.members);
       setWorkouts(seeds.workouts);
+      setPtSessions([
+        {
+          id: 'pt_seed_1',
+          tenantId,
+          trainerUid: 'dev-preview-user',
+          trainerName: profile?.name || 'Coach Vikram',
+          memberId: 'mem_rohan',
+          memberName: 'Rohan Sharma',
+          sessionDate: todayIso,
+          startTime: '18:00',
+          durationMin: 60,
+          focus: 'Hypertrophy Upper Push + Mobility',
+          sessionFee: 1000,
+          trainerSplitPct: 60,
+          status: 'scheduled',
+          createdAt: new Date().toISOString(),
+        },
+      ]);
       setLoading(false);
       return;
     }
@@ -141,6 +180,7 @@ export function TrainerLayout() {
     if (!firebaseUser || !tenantId) {
       setMembers([]);
       setWorkouts([]);
+      setPtSessions([]);
       setLoading(false);
       return;
     }
@@ -168,23 +208,34 @@ export function TrainerLayout() {
       (err) => handleFirestoreError(err, OperationType.LIST, `tenants/${tenantId}/workouts`),
     );
 
+    const unsubPtSessions = onSnapshot(
+      collection(db, 'tenants', tenantId, 'ptSessions'),
+      (snap) => {
+        setPtSessions(
+          snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<PtSession, 'id'>) })),
+        );
+      },
+      () => {},
+    );
+
     return () => {
       unsubMembers();
       unsubWorkouts();
+      unsubPtSessions();
     };
-  }, [firebaseUser, tenantId, isDevPreviewSession]);
+  }, [firebaseUser, tenantId, isDevPreviewSession, profile?.name]);
 
   const assignWorkoutPlan = useCallback(
     async ({ member, plan, meta }: AssignWorkoutInput): Promise<WorkoutPlan> => {
       if (!tenantId) throw new Error('Active gym workspace is missing.');
-      if (isTenantSuspended(tenant)) {
-        throw new Error('Subscription is paused. Contact FIXIA Support to reactivate writes.');
+      if (isTenantAccessBlocked(tenant).blocked) {
+        throw new Error('Workspace paused. Ask your gym owner to renew Fixia GMS.');
       }
       const aiQuota = canCreateAiWorkoutPlan(tenant, workouts);
       if (!aiQuota.allowed) {
         throw new Error(
           aiQuota.reason ||
-            'Starter plan monthly AI Coach limit reached. Upgrade to Pro for unlimited plans.',
+            'Monthly plan limit reached. Upgrade to Fixia GMS All-Inclusive for unlimited plans.',
         );
       }
 
@@ -271,19 +322,100 @@ export function TrainerLayout() {
     [tenantId, tenant, firebaseUser, isDevPreviewSession, workouts],
   );
 
+  const createPtSession = useCallback(
+    async (input: CreatePtSessionInput): Promise<PtSession> => {
+      if (!tenantId) throw new Error('Active gym workspace is missing.');
+      if (isTenantAccessBlocked(tenant).blocked) {
+        throw new Error('Workspace paused. Renew Fixia GMS to schedule PT sessions.');
+      }
+      const nowIso = new Date().toISOString();
+      const trainerUid = firebaseUser?.uid || 'dev-preview-user';
+      const trainerName = profile?.name || 'Coach';
+      const splitPct = Math.max(0, Math.min(100, Math.round(input.trainerSplitPct ?? 60)));
+      const fee = Math.max(0, Math.round(input.sessionFee || 0));
+
+      if (isDevPreviewSession) {
+        const created: PtSession = {
+          id: `pt_${Date.now().toString(36)}`,
+          tenantId,
+          trainerUid,
+          trainerName,
+          memberId: input.memberId,
+          memberName: input.memberName,
+          sessionDate: input.sessionDate,
+          startTime: input.startTime,
+          durationMin: Math.max(15, Math.min(240, Math.round(input.durationMin || 60))),
+          focus: input.focus.trim().slice(0, 140) || 'Strength & Conditioning',
+          sessionFee: fee,
+          trainerSplitPct: splitPct,
+          notes: input.notes?.trim() || null,
+          status: 'scheduled',
+          createdAt: nowIso,
+        };
+        setPtSessions((prev) => [created, ...prev]);
+        return created;
+      }
+
+      if (!firebaseUser) {
+        throw new Error('Please sign in to schedule PT sessions.');
+      }
+
+      const payload = {
+        tenantId,
+        trainerUid: firebaseUser.uid,
+        trainerName,
+        memberId: input.memberId,
+        memberName: input.memberName,
+        sessionDate: input.sessionDate,
+        startTime: input.startTime,
+        durationMin: Math.max(15, Math.min(240, Math.round(input.durationMin || 60))),
+        focus: input.focus.trim().slice(0, 140) || 'Strength & Conditioning',
+        sessionFee: fee,
+        trainerSplitPct: splitPct,
+        notes: input.notes?.trim() || null,
+        status: 'scheduled' as SessionStatus,
+        createdAt: serverTimestamp(),
+      };
+      const ref = await addDoc(collection(db, 'tenants', tenantId, 'ptSessions'), payload);
+      return {
+        id: ref.id,
+        ...payload,
+        createdAt: nowIso,
+      };
+    },
+    [tenantId, tenant, firebaseUser, profile?.name, isDevPreviewSession],
+  );
+
+  const updatePtSessionStatus = useCallback(
+    async (sessionId: string, status: SessionStatus) => {
+      if (!tenantId) return;
+      if (isDevPreviewSession) {
+        setPtSessions((prev) =>
+          prev.map((s) => (s.id === sessionId ? { ...s, status } : s)),
+        );
+        return;
+      }
+      await updateDoc(doc(db, 'tenants', tenantId, 'ptSessions', sessionId), { status });
+    },
+    [tenantId, isDevPreviewSession],
+  );
+
   const contextValue = useMemo<TrainerOutletContext>(
     () => ({
       members,
       workouts,
+      ptSessions,
       loading,
       assignWorkoutPlan,
+      createPtSession,
+      updatePtSessionStatus,
     }),
-    [members, workouts, loading, assignWorkoutPlan],
+    [members, workouts, ptSessions, loading, assignWorkoutPlan, createPtSession, updatePtSessionStatus],
   );
 
   return (
     <MobileShell
-      title={tenant?.name || 'Trainer Portal'}
+      title={tenant?.name || 'Fixia GMS'}
       subtitle="Trainer Workspace"
       tabs={TRAINER_TABS}
     >

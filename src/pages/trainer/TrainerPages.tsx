@@ -1,60 +1,355 @@
-import { Link } from 'react-router-dom';
+import { useMemo, useState, type FormEvent } from 'react';
+import { Link, useOutletContext } from 'react-router-dom';
 import {
   ArrowRight,
   Bot,
   Calendar,
+  CheckCircle2,
   Clock,
+  IndianRupee,
+  Loader2,
   LogOut,
+  Plus,
+  X,
+  XCircle,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
-import { EmptyStateCard } from '../../components/EmptyStateCard';
+import { formatLocalDateIso } from '../../utils/gymOperations';
+import { calculatePtSplitAmounts, formatCurrency } from '../../utils/tenant';
+import type { TrainerOutletContext } from './TrainerLayout';
 
 export function TrainerSessionsPage() {
   const { profile, tenant } = useAuth();
+  const { members, ptSessions, createPtSession, updatePtSessionStatus } =
+    useOutletContext<TrainerOutletContext>();
+
+  const currency = tenant?.currency ?? 'INR';
+  const todayIso = formatLocalDateIso();
+
+  const [modalOpen, setModalOpen] = useState(false);
+  const [memberId, setMemberId] = useState('');
+  const [sessionDate, setSessionDate] = useState(todayIso);
+  const [startTime, setStartTime] = useState('18:00');
+  const [durationMin, setDurationMin] = useState(60);
+  const [focus, setFocus] = useState('Strength & Conditioning');
+  const [sessionFee, setSessionFee] = useState('1000');
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const todaysSessions = useMemo(
+    () => ptSessions.filter((s) => s.sessionDate === todayIso && s.status !== 'cancelled'),
+    [ptSessions, todayIso],
+  );
+
+  const completedMonthlyEarnings = useMemo(() => {
+    const monthPrefix = todayIso.slice(0, 7);
+    let trainerTotal = 0;
+    let completedCount = 0;
+    for (const s of ptSessions) {
+      if (s.status === 'completed' && s.sessionDate.startsWith(monthPrefix)) {
+        const split = calculatePtSplitAmounts(s.sessionFee ?? 0, s.trainerSplitPct ?? 60);
+        trainerTotal += split.trainerShare;
+        completedCount += 1;
+      }
+    }
+    return { trainerTotal, completedCount };
+  }, [ptSessions, todayIso]);
+
+  const sortedSessions = useMemo(
+    () =>
+      [...ptSessions].sort((a, b) =>
+        `${b.sessionDate} ${b.startTime}`.localeCompare(`${a.sessionDate} ${a.startTime}`),
+      ),
+    [ptSessions],
+  );
+
+  const openModal = () => {
+    if (!memberId && members.length > 0) {
+      setMemberId(members[0]!.id);
+    }
+    setError(null);
+    setModalOpen(true);
+  };
+
+  const handleSchedule = async (e: FormEvent) => {
+    e.preventDefault();
+    const targetMember = members.find((m) => m.id === memberId);
+    if (!targetMember) {
+      setError('Please select a gym member first.');
+      return;
+    }
+    setSaving(true);
+    setError(null);
+    try {
+      await createPtSession({
+        memberId: targetMember.id,
+        memberName: targetMember.name,
+        sessionDate,
+        startTime,
+        durationMin,
+        focus,
+        sessionFee: Number(sessionFee) || 0,
+        trainerSplitPct: 60,
+      });
+      setModalOpen(false);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to schedule session.');
+    } finally {
+      setSaving(false);
+    }
+  };
 
   return (
     <div className="space-y-5">
-      <div>
-        <p className="text-xs font-medium text-emerald-700 dark:text-lime-400">
-          {tenant?.name || 'Personal Training'}
-        </p>
-        <h2 className="text-xl font-bold tracking-tight mt-0.5">
-          Welcome, {profile?.name?.split(' ')[0] || 'Coach'}
-        </h2>
+      <div className="flex items-start justify-between gap-3">
+        <div>
+          <p className="text-xs font-medium text-[#65a30d] dark:text-[#82cb15]">
+            {tenant?.name || 'Personal Training'}
+          </p>
+          <h2 className="text-xl font-bold tracking-tight mt-0.5">
+            Welcome, {profile?.name?.split(' ')[0] || 'Coach'}
+          </h2>
+        </div>
+
+        <button
+          type="button"
+          onClick={openModal}
+          className="h-9 px-3.5 rounded-xl bg-[#82cb15] hover:bg-[#75b812] text-[#0a0c10] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer shrink-0"
+        >
+          <Plus className="h-3.5 w-3.5" />
+          Schedule PT
+        </button>
       </div>
 
-      {/* Requested Mobile Summary Card: Today's PT Sessions + Quick Action to launch AI Coach */}
-      <section className="rounded-2xl bg-zinc-950 dark:bg-zinc-900 border border-zinc-800 text-zinc-50 p-5 space-y-5">
-        <div className="flex items-start justify-between gap-3">
+      {/* Summary Hero Card */}
+      <section className="rounded-2xl bg-[#0a0c10] border border-zinc-800 text-white p-5 space-y-4">
+        <div className="grid grid-cols-2 gap-4">
           <div>
-            <p className="text-xs font-medium text-zinc-400">Today&apos;s PT Sessions</p>
-            <p className="mt-1.5 text-3xl font-bold font-mono tabular-nums text-lime-400">0</p>
-            <p className="text-xs text-zinc-400 mt-1">
-              No personal training slots booked for today yet.
+            <p className="text-[11px] font-medium text-zinc-400 flex items-center gap-1">
+              <Clock className="h-3.5 w-3.5 text-[#82cb15]" />
+              Today&apos;s PT Sessions
+            </p>
+            <p className="mt-1 text-3xl font-bold font-mono tabular-nums text-[#82cb15]">
+              {todaysSessions.length}
             </p>
           </div>
-          <div className="h-10 w-10 rounded-xl bg-lime-400/15 text-lime-400 flex items-center justify-center shrink-0">
-            <Clock className="h-5 w-5" aria-hidden="true" />
+          <div className="border-l border-zinc-800 pl-4">
+            <p className="text-[11px] font-medium text-zinc-400 flex items-center gap-1">
+              <IndianRupee className="h-3.5 w-3.5 text-[#82cb15]" />
+              Your Month Earnings (60%)
+            </p>
+            <p className="mt-1 text-2xl font-bold font-mono tabular-nums text-white">
+              {formatCurrency(completedMonthlyEarnings.trainerTotal, currency)}
+            </p>
           </div>
         </div>
 
         <Link
           to="/trainer/ai-coach"
-          className="w-full h-11 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-zinc-950 text-sm font-semibold flex items-center justify-center gap-2 transition-colors"
+          className="w-full h-10 rounded-xl bg-[#82cb15] hover:bg-[#75b812] text-[#0a0c10] text-xs sm:text-sm font-semibold flex items-center justify-center gap-2 transition-colors"
         >
           <Bot className="h-4 w-4" aria-hidden="true" />
-          <span>Launch AI Coach</span>
+          <span>Open Workout &amp; Diet Builder</span>
           <ArrowRight className="h-4 w-4" aria-hidden="true" />
         </Link>
       </section>
 
-      <EmptyStateCard
-        icon={Calendar}
-        title="Schedule Your First PT Session"
-        description="Assign training slots to gym members and track session completions from your phone."
-        actionLabel="Schedule Session"
-        nextStepHint="Session scheduling is ready to be connected to your tenant calendar."
-      />
+      {/* PT Session List */}
+      <div className="space-y-3">
+        <h3 className="text-sm font-bold">Upcoming &amp; Recent PT Sessions</h3>
+        {sortedSessions.length === 0 ? (
+          <div className="rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#12151c] p-8 text-center space-y-2">
+            <Calendar className="h-7 w-7 mx-auto text-[#82cb15]" />
+            <p className="text-sm font-semibold">No PT sessions scheduled yet</p>
+            <p className="text-xs text-zinc-500">
+              Tap &ldquo;Schedule PT&rdquo; above to log a personal training session with automatic 60/40 commission tracking.
+            </p>
+          </div>
+        ) : (
+          sortedSessions.map((session) => {
+            const split = calculatePtSplitAmounts(
+              session.sessionFee ?? 0,
+              session.trainerSplitPct ?? 60,
+            );
+            return (
+              <div
+                key={session.id}
+                className="rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#12151c] p-4 space-y-3"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <p className="font-bold text-sm">{session.memberName}</p>
+                    <p className="text-xs text-zinc-500">{session.focus}</p>
+                  </div>
+                  <span
+                    className={[
+                      'px-2 py-0.5 rounded-full text-[11px] font-semibold capitalize',
+                      session.status === 'completed'
+                        ? 'bg-[#82cb15]/15 text-[#4d7c0f] dark:text-[#82cb15]'
+                        : session.status === 'cancelled'
+                          ? 'bg-red-500/15 text-red-600'
+                          : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300',
+                    ].join(' ')}
+                  >
+                    {session.status}
+                  </span>
+                </div>
+
+                <div className="flex items-center justify-between text-xs font-mono text-zinc-600 dark:text-zinc-400">
+                  <span>
+                    {session.sessionDate} · {session.startTime} ({session.durationMin}m)
+                  </span>
+                  <span>
+                    Fee {formatCurrency(session.sessionFee ?? 0, currency)} · Coach{' '}
+                    <strong className="text-zinc-950 dark:text-white">
+                      {formatCurrency(split.trainerShare, currency)}
+                    </strong>
+                  </span>
+                </div>
+
+                {session.status === 'scheduled' && (
+                  <div className="flex items-center gap-2 pt-1 border-t border-zinc-100 dark:border-zinc-800">
+                    <button
+                      type="button"
+                      onClick={() => void updatePtSessionStatus(session.id, 'completed')}
+                      className="flex-1 h-8 rounded-lg bg-[#82cb15] text-[#0a0c10] text-xs font-semibold inline-flex items-center justify-center gap-1 cursor-pointer"
+                    >
+                      <CheckCircle2 className="h-3.5 w-3.5" />
+                      Mark Completed
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void updatePtSessionStatus(session.id, 'cancelled')}
+                      className="h-8 px-3 rounded-lg border border-zinc-200 dark:border-zinc-700 text-red-500 text-xs font-medium inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <XCircle className="h-3.5 w-3.5" />
+                      Cancel
+                    </button>
+                  </div>
+                )}
+              </div>
+            );
+          })
+        )}
+      </div>
+
+      {/* Schedule PT Modal */}
+      {modalOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-xs"
+          onClick={() => setModalOpen(false)}
+        >
+          <div
+            className="w-full max-w-sm rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#12151c] p-5 space-y-4 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-bold">Schedule PT Session</h3>
+              <button
+                type="button"
+                onClick={() => setModalOpen(false)}
+                className="h-8 w-8 rounded-lg flex items-center justify-center text-zinc-500 cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {error && (
+              <div className="rounded-lg bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 px-3 py-2 text-xs text-red-600">
+                {error}
+              </div>
+            )}
+
+            <form onSubmit={(e) => void handleSchedule(e)} className="space-y-3">
+              <div className="space-y-1">
+                <label className="text-xs font-medium">Member</label>
+                <select
+                  value={memberId}
+                  onChange={(e) => setMemberId(e.target.value)}
+                  className="w-full h-10 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-[#0a0c10] px-3 text-sm"
+                >
+                  {members.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-1">
+                  <label className="text-xs font-medium">Date</label>
+                  <input
+                    type="date"
+                    required
+                    value={sessionDate}
+                    onChange={(e) => setSessionDate(e.target.value)}
+                    className="w-full h-10 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-[#0a0c10] px-3 text-xs font-mono"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-xs font-medium">Start Time</label>
+                  <input
+                    type="time"
+                    required
+                    value={startTime}
+                    onChange={(e) => setStartTime(e.target.value)}
+                    className="w-full h-10 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-[#0a0c10] px-3 text-xs font-mono"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-1">
+                  <label className="text-xs font-medium">Fee ({currency})</label>
+                  <input
+                    type="number"
+                    min={0}
+                    required
+                    value={sessionFee}
+                    onChange={(e) => setSessionFee(e.target.value)}
+                    className="w-full h-10 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-[#0a0c10] px-3 text-sm font-mono"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-xs font-medium">Duration (min)</label>
+                  <input
+                    type="number"
+                    min={15}
+                    max={180}
+                    required
+                    value={durationMin}
+                    onChange={(e) => setDurationMin(Number(e.target.value))}
+                    className="w-full h-10 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-[#0a0c10] px-3 text-sm font-mono"
+                  />
+                </div>
+              </div>
+
+              <div className="space-y-1">
+                <label className="text-xs font-medium">Session Focus</label>
+                <input
+                  type="text"
+                  required
+                  value={focus}
+                  onChange={(e) => setFocus(e.target.value)}
+                  placeholder="Upper Body Strength & Core"
+                  className="w-full h-10 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-[#0a0c10] px-3 text-sm"
+                />
+              </div>
+
+              <button
+                type="submit"
+                disabled={saving}
+                className="w-full h-10 rounded-xl bg-[#82cb15] hover:bg-[#75b812] text-[#0a0c10] text-sm font-semibold inline-flex items-center justify-center gap-2 cursor-pointer"
+              >
+                {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Confirm PT Session'}
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -71,7 +366,7 @@ export function TrainerProfilePage() {
         </p>
       </div>
 
-      <div className="rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 divide-y divide-zinc-200 dark:divide-zinc-800 text-sm">
+      <div className="rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#12151c] divide-y divide-zinc-200 dark:divide-zinc-800 text-sm">
         <div className="p-4 flex items-center justify-between gap-3">
           <span className="text-zinc-500 dark:text-zinc-400">Name</span>
           <span className="font-semibold truncate">{profile?.name || 'Trainer'}</span>

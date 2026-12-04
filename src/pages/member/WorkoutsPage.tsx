@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useOutletContext } from 'react-router-dom';
+import { doc, onSnapshot, serverTimestamp, setDoc } from 'firebase/firestore';
 import {
   Check,
   ChevronDown,
@@ -10,6 +11,7 @@ import {
   Utensils,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
+import { db } from '../../lib/firebase';
 import { EmptyStateCard } from '../../components/EmptyStateCard';
 import type { MemberOutletContext } from './MemberLayout';
 import {
@@ -23,7 +25,7 @@ import { formatLocalDateIso } from '../../utils/gymOperations';
 type MemberWorkoutTab = 'workout' | 'diet';
 
 export function WorkoutsPage() {
-  const { tenantId } = useAuth();
+  const { firebaseUser, tenantId, isDevPreviewSession } = useAuth();
   const { memberRecord, activeWorkout, isPreviewFallbackMember, loading, workoutsLoading } =
     useOutletContext<MemberOutletContext>();
 
@@ -42,6 +44,11 @@ export function WorkoutsPage() {
     );
   }, [tenantId, memberRecord?.id, activeWorkout?.id, todayIso]);
 
+  const workoutLogId = useMemo(() => {
+    if (!activeWorkout?.id || !memberRecord?.id) return null;
+    return `${activeWorkout.id}_${todayIso}_${memberRecord.id}`;
+  }, [activeWorkout?.id, todayIso, memberRecord?.id]);
+
   useEffect(() => {
     if (!storageKey) {
       setCompletedKeys([]);
@@ -54,6 +61,44 @@ export function WorkoutsPage() {
     }
   }, [storageKey]);
 
+  useEffect(() => {
+    if (
+      isDevPreviewSession ||
+      isPreviewFallbackMember ||
+      !firebaseUser ||
+      !tenantId ||
+      !workoutLogId
+    ) {
+      return;
+    }
+
+    const logRef = doc(db, 'tenants', tenantId, 'workoutLogs', workoutLogId);
+    const unsub = onSnapshot(
+      logRef,
+      (snap) => {
+        if (!snap.exists()) return;
+        const data = snap.data() as { completedKeys?: unknown };
+        if (Array.isArray(data.completedKeys)) {
+          const synced = data.completedKeys.filter((k): k is string => typeof k === 'string');
+          setCompletedKeys(synced);
+          if (storageKey) {
+            try {
+              localStorage.setItem(storageKey, JSON.stringify(synced));
+            } catch {
+              // Ignore localStorage quota limits
+            }
+          }
+        }
+      },
+      () => {},
+    );
+    return () => unsub();
+  }, [isDevPreviewSession, isPreviewFallbackMember, firebaseUser, tenantId, workoutLogId, storageKey]);
+
+  const totalExerciseCount = activeWorkout
+    ? activeWorkout.workoutDays.reduce((sum, day) => sum + day.exercises.length, 0)
+    : 0;
+
   const handleToggleExercise = (dayIdx: number, exIdx: number) => {
     const key = makeExerciseCompletionKey(dayIdx, exIdx);
     const next = toggleExerciseCompletionKey(completedKeys, key);
@@ -64,6 +109,33 @@ export function WorkoutsPage() {
       } catch {
         // Ignore storage quota issues in restricted browser contexts.
       }
+    }
+
+    if (
+      !isDevPreviewSession &&
+      !isPreviewFallbackMember &&
+      firebaseUser &&
+      tenantId &&
+      memberRecord?.id &&
+      activeWorkout?.id &&
+      workoutLogId
+    ) {
+      const logRef = doc(db, 'tenants', tenantId, 'workoutLogs', workoutLogId);
+      void setDoc(
+        logRef,
+        {
+          tenantId,
+          memberId: memberRecord.id,
+          memberUid: firebaseUser.uid,
+          workoutId: activeWorkout.id,
+          dateIso: todayIso,
+          completedKeys: next,
+          totalExercises: totalExerciseCount,
+          updatedAt: serverTimestamp(),
+          createdAt: serverTimestamp(),
+        },
+        { merge: true },
+      ).catch(() => {});
     }
   };
 
@@ -94,9 +166,9 @@ export function WorkoutsPage() {
         <EmptyStateCard
           icon={Dumbbell}
           title="No workout plan assigned yet"
-          description="Ask your trainer to build your personalized AI workout split and daily diet plan so you can track sets and meals here."
+          description="Ask your trainer to build your custom weekly workout split and meal plan so you can track exercises and meals here."
           actionLabel="Request Plan from Trainer"
-          nextStepHint="Your trainer can assign your custom plan directly from Trainer -> AI Coach in seconds."
+          nextStepHint="Your trainer can assign a tailored workout & meal plan from their coaching workspace in seconds."
         />
       </div>
     );
