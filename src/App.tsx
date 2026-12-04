@@ -1,54 +1,139 @@
+import { lazy, Suspense } from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { Loader2 } from 'lucide-react';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { ThemeProvider } from './context/ThemeContext';
-import { AuthPage } from './pages/auth/AuthPage';
 import { MarketingLayout } from './components/marketing/MarketingLayout';
 import { HomePage } from './pages/marketing/HomePage';
-import { FeaturesPage } from './pages/marketing/FeaturesPage';
-import { PortalsPage } from './pages/marketing/PortalsPage';
-import { PricingPage } from './pages/marketing/PricingPage';
-import { FaqPage } from './pages/marketing/FaqPage';
-import { ContactPage } from './pages/marketing/ContactPage';
-import {
-  PrivacyPage,
-  RefundPolicyPage,
-  TermsPage,
-} from './pages/marketing/LegalPages';
-import { OnboardingPage } from './pages/onboarding/OnboardingPage';
-import { SuperAdminLayout } from './pages/super-admin/SuperAdminLayout';
-import { SuperAdminOverview } from './pages/super-admin/SuperAdminOverview';
-import { SuperAdminTenants } from './pages/super-admin/SuperAdminTenants';
-import { SuperAdminBilling } from './pages/super-admin/SuperAdminBilling';
-import { SuperAdminSettings } from './pages/super-admin/SuperAdminSettings';
-import { OwnerLayout } from './pages/owner/OwnerLayout';
-import { DashboardPage } from './pages/owner/DashboardPage';
-import { PlansPage } from './pages/owner/PlansPage';
-import { MembersPage } from './pages/owner/MembersPage';
-import { AttendancePage } from './pages/owner/AttendancePage';
-import { PaymentsPage } from './pages/owner/PaymentsPage';
-import { LeadsPage } from './pages/owner/LeadsPage';
-import { SettingsPage } from './pages/owner/SettingsPage';
-import { ClassesPage } from './pages/owner/ClassesPage';
-import { SubscriptionPage } from './pages/owner/SubscriptionPage';
-import { TrainerLayout } from './pages/trainer/TrainerLayout';
-import { ClientsPage } from './pages/trainer/ClientsPage';
-import { AICoachPage } from './pages/trainer/AICoachPage';
-import {
-  TrainerProfilePage,
-  TrainerSessionsPage,
-} from './pages/trainer/TrainerPages';
-import { MemberLayout } from './pages/member/MemberLayout';
-import { WorkoutsPage } from './pages/member/WorkoutsPage';
-import { MemberClassesPage } from './pages/member/MemberClassesPage';
-import {
-  MemberPassPage,
-  MemberPlansPage,
-  MemberProfilePage,
-} from './pages/member/MemberPages';
 import { getDefaultRouteForRole, isTenantAccessBlocked } from './utils/tenant';
-import { SuspendedScreen } from './components/SuspendedScreen';
+
+const AuthPage = lazy(() =>
+  import('./pages/auth/AuthPage').then((m) => ({ default: m.AuthPage })),
+);
+const FeaturesPage = lazy(() =>
+  import('./pages/marketing/FeaturesPage').then((m) => ({ default: m.FeaturesPage })),
+);
+const PortalsPage = lazy(() =>
+  import('./pages/marketing/PortalsPage').then((m) => ({ default: m.PortalsPage })),
+);
+const PricingPage = lazy(() =>
+  import('./pages/marketing/PricingPage').then((m) => ({ default: m.PricingPage })),
+);
+const FaqPage = lazy(() =>
+  import('./pages/marketing/FaqPage').then((m) => ({ default: m.FaqPage })),
+);
+const ContactPage = lazy(() =>
+  import('./pages/marketing/ContactPage').then((m) => ({ default: m.ContactPage })),
+);
+const TermsPage = lazy(() =>
+  import('./pages/marketing/LegalPages').then((m) => ({ default: m.TermsPage })),
+);
+const PrivacyPage = lazy(() =>
+  import('./pages/marketing/LegalPages').then((m) => ({ default: m.PrivacyPage })),
+);
+const RefundPolicyPage = lazy(() =>
+  import('./pages/marketing/LegalPages').then((m) => ({ default: m.RefundPolicyPage })),
+);
+const OnboardingPage = lazy(() =>
+  import('./pages/onboarding/OnboardingPage').then((m) => ({ default: m.OnboardingPage })),
+);
+const SuspendedScreen = lazy(() =>
+  import('./components/SuspendedScreen').then((m) => ({ default: m.SuspendedScreen })),
+);
+
+const SuperAdminLayout = lazy(() =>
+  import('./pages/super-admin/SuperAdminLayout').then((m) => ({ default: m.SuperAdminLayout })),
+);
+const SuperAdminOverview = lazy(() =>
+  import('./pages/super-admin/SuperAdminOverview').then((m) => ({ default: m.SuperAdminOverview })),
+);
+const SuperAdminTenants = lazy(() =>
+  import('./pages/super-admin/SuperAdminTenants').then((m) => ({ default: m.SuperAdminTenants })),
+);
+const SuperAdminBilling = lazy(() =>
+  import('./pages/super-admin/SuperAdminBilling').then((m) => ({ default: m.SuperAdminBilling })),
+);
+const SuperAdminSettings = lazy(() =>
+  import('./pages/super-admin/SuperAdminSettings').then((m) => ({ default: m.SuperAdminSettings })),
+);
+
+const OwnerLayout = lazy(() =>
+  import('./pages/owner/OwnerLayout').then((m) => ({ default: m.OwnerLayout })),
+);
+const DashboardPage = lazy(() =>
+  import('./pages/owner/DashboardPage').then((m) => ({ default: m.DashboardPage })),
+);
+const PlansPage = lazy(() =>
+  import('./pages/owner/PlansPage').then((m) => ({ default: m.PlansPage })),
+);
+const MembersPage = lazy(() =>
+  import('./pages/owner/MembersPage').then((m) => ({ default: m.MembersPage })),
+);
+const AttendancePage = lazy(() =>
+  import('./pages/owner/AttendancePage').then((m) => ({ default: m.AttendancePage })),
+);
+const PaymentsPage = lazy(() =>
+  import('./pages/owner/PaymentsPage').then((m) => ({ default: m.PaymentsPage })),
+);
+const LeadsPage = lazy(() =>
+  import('./pages/owner/LeadsPage').then((m) => ({ default: m.LeadsPage })),
+);
+const SettingsPage = lazy(() =>
+  import('./pages/owner/SettingsPage').then((m) => ({ default: m.SettingsPage })),
+);
+const ClassesPage = lazy(() =>
+  import('./pages/owner/ClassesPage').then((m) => ({ default: m.ClassesPage })),
+);
+const SubscriptionPage = lazy(() =>
+  import('./pages/owner/SubscriptionPage').then((m) => ({ default: m.SubscriptionPage })),
+);
+
+const TrainerLayout = lazy(() =>
+  import('./pages/trainer/TrainerLayout').then((m) => ({ default: m.TrainerLayout })),
+);
+const ClientsPage = lazy(() =>
+  import('./pages/trainer/ClientsPage').then((m) => ({ default: m.ClientsPage })),
+);
+const AICoachPage = lazy(() =>
+  import('./pages/trainer/AICoachPage').then((m) => ({ default: m.AICoachPage })),
+);
+const TrainerProfilePage = lazy(() =>
+  import('./pages/trainer/TrainerPages').then((m) => ({ default: m.TrainerProfilePage })),
+);
+const TrainerSessionsPage = lazy(() =>
+  import('./pages/trainer/TrainerPages').then((m) => ({ default: m.TrainerSessionsPage })),
+);
+
+const MemberLayout = lazy(() =>
+  import('./pages/member/MemberLayout').then((m) => ({ default: m.MemberLayout })),
+);
+const WorkoutsPage = lazy(() =>
+  import('./pages/member/WorkoutsPage').then((m) => ({ default: m.WorkoutsPage })),
+);
+const MemberClassesPage = lazy(() =>
+  import('./pages/member/MemberClassesPage').then((m) => ({ default: m.MemberClassesPage })),
+);
+const MemberPassPage = lazy(() =>
+  import('./pages/member/MemberPages').then((m) => ({ default: m.MemberPassPage })),
+);
+const MemberPlansPage = lazy(() =>
+  import('./pages/member/MemberPages').then((m) => ({ default: m.MemberPlansPage })),
+);
+const MemberProfilePage = lazy(() =>
+  import('./pages/member/MemberPages').then((m) => ({ default: m.MemberProfilePage })),
+);
+
+function RouteFallback() {
+  return (
+    <div className="min-h-screen flex items-center justify-center bg-[#f8fafc] dark:bg-[#0a0c10] text-zinc-700 dark:text-zinc-300">
+      <div className="flex items-center gap-2.5 text-sm font-medium">
+        <Loader2 className="h-4 w-4 animate-spin text-[#82cb15]" />
+        <span>Loading Fixia GMS...</span>
+      </div>
+    </div>
+  );
+}
 
 function AppRoutes() {
   const {
@@ -187,7 +272,9 @@ export default function App() {
       <ThemeProvider>
         <BrowserRouter>
           <AuthProvider>
-            <AppRoutes />
+            <Suspense fallback={<RouteFallback />}>
+              <AppRoutes />
+            </Suspense>
           </AuthProvider>
         </BrowserRouter>
       </ThemeProvider>

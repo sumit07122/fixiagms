@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { Link, useOutletContext } from 'react-router-dom';
 import heroShowcaseImg from '../../assets/images/hero_fixia_gms_showcase.jpg';
+import heroGymFloorImg from '../../assets/images/hero_gym_floor_1796146269965.jpg';
 import type { MarketingOutletContext } from '../../components/marketing/MarketingLayout';
 
 const LAUNCH_STEPS = [
@@ -116,7 +117,22 @@ export function HomePage() {
     <div className="bg-[#f8fafc] dark:bg-[#0a0c10]">
       {/* Hero Section */}
       <section className="relative overflow-hidden bg-[#0a0c10] text-white border-b border-zinc-800/80">
-        <div className="fixia-hero-glow fixia-grid-bg absolute inset-0 pointer-events-none" />
+        <img
+          src={heroGymFloorImg}
+          alt=""
+          aria-hidden="true"
+          className="absolute inset-0 w-full h-full object-cover object-center opacity-45 scale-[1.02] pointer-events-none select-none"
+        />
+        <div
+          aria-hidden="true"
+          className="absolute inset-0 bg-gradient-to-r from-[#0a0c10] via-[#0a0c10]/88 to-[#0a0c10]/60 pointer-events-none"
+        />
+        <div
+          aria-hidden="true"
+          className="absolute inset-0 bg-gradient-to-t from-[#0a0c10] via-transparent to-[#0a0c10]/70 pointer-events-none"
+        />
+        <div aria-hidden="true" className="fixia-grid-bg absolute inset-0 pointer-events-none opacity-80" />
+        <div aria-hidden="true" className="fixia-hero-glow absolute inset-0 pointer-events-none" />
         <div className="relative max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-12 pb-16 sm:pt-16 sm:pb-24">
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-center">
             {/* Hero Left Copy */}
@@ -179,6 +195,8 @@ export function HomePage() {
                 <img
                   src={heroShowcaseImg}
                   alt="Fixia GMS gym management dashboard and mobile member QR pass showcase"
+                  fetchPriority="high"
+                  decoding="async"
                   className="w-full h-auto rounded-xl object-cover"
                 />
 

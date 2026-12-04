@@ -61,6 +61,12 @@ export function MarketingLayout() {
 
   return (
     <div className="min-h-screen flex flex-col bg-[#f8fafc] dark:bg-[#0a0c10] text-zinc-950 dark:text-zinc-50">
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:px-4 focus:py-2 focus:rounded-lg focus:bg-[#82cb15] focus:text-[#0a0c10] focus:font-semibold focus:shadow-lg"
+      >
+        Skip to main content
+      </a>
       {/* Top Navbar */}
       <header className="sticky top-0 z-40 h-16 border-b border-zinc-200/80 dark:border-zinc-800/80 bg-white/90 dark:bg-[#0a0c10]/90 backdrop-blur-md">
         <div className="max-w-7xl mx-auto h-full px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-6">
@@ -166,7 +172,7 @@ export function MarketingLayout() {
         )}
       </header>
 
-      <main className="flex-1">
+      <main id="main-content" className="flex-1">
         <Outlet context={{ openAuthModal } satisfies MarketingOutletContext} />
       </main>
 

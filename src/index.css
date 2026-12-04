@@ -28,11 +28,17 @@
 }
 
 .fixia-hero-glow {
-  background: radial-gradient(
-    ellipse 70% 50% at 50% 0%,
-    rgba(130, 203, 21, 0.14),
-    rgba(10, 12, 16, 0) 70%
-  );
+  background:
+    radial-gradient(
+      ellipse 55% 60% at 78% 35%,
+      rgba(130, 203, 21, 0.2),
+      rgba(10, 12, 16, 0) 70%
+    ),
+    radial-gradient(
+      ellipse 50% 45% at 20% 10%,
+      rgba(37, 211, 102, 0.1),
+      rgba(10, 12, 16, 0) 70%
+    );
 }
 
 .fixia-grid-bg {

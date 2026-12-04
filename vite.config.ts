@@ -89,6 +89,24 @@ export default defineConfig({
       '@': path.resolve(import.meta.dirname, '.'),
     },
   },
+  build: {
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          groups: [
+            {
+              name: 'firebase-vendor',
+              test: /node_modules[\\/](?:@?firebase|@grpc|protobufjs)/,
+            },
+            {
+              name: 'react-vendor',
+              test: /node_modules[\\/](?:react|react-dom|react-router|motion|lucide-react)/,
+            },
+          ],
+        },
+      },
+    },
+  },
   server: {
     port: 3000,
     host: '0.0.0.0',

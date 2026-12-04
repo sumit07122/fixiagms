@@ -1,0 +1,21 @@
+User-agent: *
+Allow: /
+Allow: /features
+Allow: /for-gyms
+Allow: /pricing
+Allow: /faq
+Allow: /contact
+Allow: /terms
+Allow: /privacy
+Allow: /refund-policy
+
+Disallow: /api/
+Disallow: /owner/
+Disallow: /trainer/
+Disallow: /member/
+Disallow: /super-admin/
+Disallow: /onboarding
+Disallow: /login
+Disallow: /signup
+
+Sitemap: https://fixia.in/sitemap.xml
