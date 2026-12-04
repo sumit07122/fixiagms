@@ -186,16 +186,8 @@ export function TrainerSessionsPage() {
               session.sessionFee ?? 0,
               session.trainerSplitPct ?? 60,
             );
-            const handleStatusUpdate = async (sessionId: string, status: 'completed' | 'cancelled') => {
-    setActionError(null);
-    try {
-      await updatePtSessionStatus(sessionId, status);
-    } catch (err) {
-      setActionError(err instanceof Error ? err.message : 'Unable to update PT session.');
-    }
-  };
 
-  return (
+            return (
               <div
                 key={session.id}
                 className="rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#12151c] p-4 space-y-3"

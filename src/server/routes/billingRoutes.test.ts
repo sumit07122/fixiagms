@@ -515,6 +515,27 @@ describe('billingRoutes', () => {
     assert.equal(memberStatus.status, 403);
 
     const ts = '1700000010';
+    const failedRefundBody = JSON.stringify({
+      type: 'REFUND_STATUS_WEBHOOK',
+      data: {
+        refund: { order_id: 'CF_REF_1', refund_status: 'FAILED', cf_refund_id: 'ref_fail' },
+      },
+    });
+    const failedSig = crypto
+      .createHmac('sha256', secret)
+      .update(`${ts}${failedRefundBody}`)
+      .digest('base64');
+    const failedRes = await handleCashfreeWebhook(
+      {
+        rawBody: failedRefundBody,
+        headers: { 'x-webhook-timestamp': ts, 'x-webhook-signature': failedSig },
+      },
+      { db, cashfreeSecret: secret },
+    );
+    assert.equal(failedRes.status, 200);
+    assert.equal(store.saasPayments.CF_REF_1.status, 'paid');
+    assert.equal(store.tenants.gym_1.subscriptionStatus, 'active');
+
     const refundBody = JSON.stringify({
       type: 'REFUND_STATUS_WEBHOOK',
       data: {

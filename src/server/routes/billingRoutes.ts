@@ -729,10 +729,11 @@ export async function handleCashfreeWebhook(
 
   const db = deps?.db ?? getAdminDb();
 
-  if (
+  const isConfirmedRefundWebhook =
     refundStatus === 'SUCCESS' ||
-    (payload.type || '').toUpperCase().includes('REFUND')
-  ) {
+    (!refundStatus && (payload.type || '').toUpperCase().includes('REFUND'));
+
+  if (isConfirmedRefundWebhook) {
     await db.runTransaction(async (tx) => {
       const orderRef = db.collection('saasPayments').doc(orderId);
       const orderSnap = await tx.get(orderRef);
@@ -752,7 +753,7 @@ export async function handleCashfreeWebhook(
   }
 
   if (paymentStatus !== 'SUCCESS' && payload.type !== 'PAYMENT_SUCCESS_WEBHOOK') {
-    return { status: 200, body: { ok: true, ignored: true, paymentStatus } };
+    return { status: 200, body: { ok: true, ignored: true, paymentStatus, refundStatus } };
   }
 
   const orderSnap = await db.collection('saasPayments').doc(orderId).get();

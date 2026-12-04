@@ -528,9 +528,10 @@ export async function handleBookClass(
         createdAt: isoNow,
       };
 
+      const { id: _omittedBookingId, ...bookingFields } = bookingDoc;
       tx.update(classRef, { bookedCount: currentBooked + 1 });
       tx.set(bookingRef, {
-        ...bookingDoc,
+        ...bookingFields,
         createdAt: Timestamp.fromDate(now),
       });
       return bookingDoc;
