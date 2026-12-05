@@ -2066,3 +2066,154 @@ export function extractUniqueMuscleGroups(
   }
   return Array.from(set);
 }
+
+export type SmartSplitId = 'ppl' | 'upper_lower' | 'full_body' | 'chest_back_legs_arms';
+
+export interface SmartSplitDayTemplate {
+  title: string;
+  targetMuscles: readonly MuscleRegionId[];
+}
+
+export interface SmartSplitDefinition {
+  id: SmartSplitId;
+  name: string;
+  frequencyLabel: string;
+  summary: string;
+  days: readonly SmartSplitDayTemplate[];
+}
+
+export interface GeneratedSplitDay {
+  title: string;
+  focusGroups: MuscleGroupCategory[];
+  exercises: MuscleExercise[];
+}
+
+export const SMART_SPLIT_TEMPLATES: readonly SmartSplitDefinition[] = [
+  {
+    id: 'ppl',
+    name: 'Push / Pull / Legs',
+    frequencyLabel: '3–6 Days / Week',
+    summary: 'Balanced hypertrophy split separating pressing, pulling, and lower body days.',
+    days: [
+      {
+        title: 'Push Day — Chest, Shoulders & Triceps',
+        targetMuscles: ['upper_chest', 'middle_chest', 'front_delts', 'side_delts', 'triceps'],
+      },
+      {
+        title: 'Pull Day — Back, Rear Delts & Biceps',
+        targetMuscles: ['lats', 'upper_back', 'rear_delts', 'traps', 'biceps'],
+      },
+      {
+        title: 'Legs & Core — Quads, Posterior Chain & Abs',
+        targetMuscles: ['quadriceps', 'hamstrings', 'glutes', 'calves', 'abs'],
+      },
+    ],
+  },
+  {
+    id: 'upper_lower',
+    name: 'Upper / Lower Strength',
+    frequencyLabel: '4 Days / Week',
+    summary: 'High-efficiency athletic split hitting every major muscle group twice weekly.',
+    days: [
+      {
+        title: 'Upper Body — Chest, Back, Delts & Arms',
+        targetMuscles: ['upper_chest', 'lats', 'upper_back', 'side_delts', 'biceps', 'triceps'],
+      },
+      {
+        title: 'Lower Body & Core — Quads, Glutes & Hams',
+        targetMuscles: ['quadriceps', 'hamstrings', 'glutes', 'adductors', 'calves', 'obliques'],
+      },
+    ],
+  },
+  {
+    id: 'full_body',
+    name: '3-Day Full Body',
+    frequencyLabel: '3 Days / Week',
+    summary: 'Compound-driven sessions built for busy schedules and steady strength gains.',
+    days: [
+      {
+        title: 'Full Body A — Squat, Push & Pull',
+        targetMuscles: ['quadriceps', 'middle_chest', 'lats', 'side_delts', 'abs'],
+      },
+      {
+        title: 'Full Body B — Hinge, Incline & Row',
+        targetMuscles: ['hamstrings', 'upper_chest', 'upper_back', 'biceps', 'calves'],
+      },
+      {
+        title: 'Full Body C — Glutes, Overhead & Arms',
+        targetMuscles: ['glutes', 'front_delts', 'rear_delts', 'triceps', 'obliques'],
+      },
+    ],
+  },
+  {
+    id: 'chest_back_legs_arms',
+    name: '4-Day Hypertrophy Split',
+    frequencyLabel: '4 Days / Week',
+    summary: 'Dedicated muscle-focus sessions for maximum volume and mind-muscle connection.',
+    days: [
+      {
+        title: 'Chest & Triceps Focus',
+        targetMuscles: ['upper_chest', 'middle_chest', 'lower_chest', 'triceps'],
+      },
+      {
+        title: 'Back & Biceps Focus',
+        targetMuscles: ['lats', 'upper_back', 'lower_back', 'biceps', 'forearms'],
+      },
+      {
+        title: 'Legs & Glutes Focus',
+        targetMuscles: ['quadriceps', 'hamstrings', 'glutes', 'adductors', 'calves'],
+      },
+      {
+        title: 'Shoulders & Core Focus',
+        targetMuscles: ['front_delts', 'side_delts', 'rear_delts', 'traps', 'abs', 'obliques'],
+      },
+    ],
+  },
+] as const;
+
+/**
+ * Generates equipment-aware personal workout routines from the verified Muscle Explorer library.
+ * Always prioritizes compound lifts first and avoids duplicate exercises within a session.
+ */
+export function generateSmartWorkoutSplit(
+  splitId: SmartSplitId,
+  availableEquipment?: readonly ExerciseEquipment[] | null,
+): GeneratedSplitDay[] {
+  const template =
+    SMART_SPLIT_TEMPLATES.find((t) => t.id === splitId) ?? SMART_SPLIT_TEMPLATES[0]!;
+  const allowedEquip =
+    availableEquipment && availableEquipment.length > 0 ? new Set(availableEquipment) : null;
+
+  return template.days.map((day) => {
+    const usedIds = new Set<string>();
+    const chosen: MuscleExercise[] = [];
+
+    for (const muscleId of day.targetMuscles) {
+      const matchingAll = MUSCLE_EXERCISES.filter((ex) => ex.targetMuscle === muscleId);
+      const matchingEquip = allowedEquip
+        ? matchingAll.filter((ex) => allowedEquip.has(ex.equipment))
+        : matchingAll;
+      const pool = matchingEquip.length > 0 ? matchingEquip : matchingAll;
+
+      // Prefer compound movements first when picking from pool
+      const sortedPool = [...pool].sort((a, b) => {
+        if (a.exerciseType === 'Compound' && b.exerciseType !== 'Compound') return -1;
+        if (b.exerciseType === 'Compound' && a.exerciseType !== 'Compound') return 1;
+        return 0;
+      });
+
+      const pick = sortedPool.find((ex) => !usedIds.has(ex.id)) ?? sortedPool[0];
+      if (pick && !usedIds.has(pick.id)) {
+        usedIds.add(pick.id);
+        chosen.push(pick);
+      }
+    }
+
+    return {
+      title: day.title,
+      focusGroups: extractUniqueMuscleGroups(chosen.map((c) => c.targetMuscle)),
+      exercises: chosen,
+    };
+  });
+}
+

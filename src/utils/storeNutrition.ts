@@ -5,9 +5,14 @@ import type {
   StoreCategory,
   StoreImagePreset,
   StoreItem,
+  StoreOrder,
   StoreOrderItem,
 } from '../types/schema.js';
-import { computeMemberValidity, getAttendanceDate } from './gymOperations.js';
+import {
+  computeMemberValidity,
+  extractTimestampDate,
+  getAttendanceDate,
+} from './gymOperations.js';
 
 export function slugifyCategoryName(name: string): string {
   return name
@@ -539,3 +544,268 @@ export function inferImagePresetForCategory(
   }
   return 'whey';
 }
+
+// ============================================================================
+// FEATURE #4: CHURN RISK SCORING + 1-TAP WIN-BACK OFFER BUILDER
+// ============================================================================
+
+export type WinBackOfferType = 'free_freeze' | 'comeback_discount' | 'coach_checkin';
+
+export interface ChurnRiskEntry {
+  member: Member;
+  score: number;
+  tier: 'high' | 'medium';
+  daysSinceLastVisit: number | null;
+  daysUntilExpiry: number;
+  visitsLast30Days: number;
+  reasons: string[];
+}
+
+export function buildChurnRiskWinBackList(
+  members: Member[],
+  attendance: Attendance[],
+  referenceDate: Date = new Date(),
+): ChurnRiskEntry[] {
+  const refMs = referenceDate.getTime();
+  const msPerDay = 86_400_000;
+  const thirtyDaysAgoMs = refMs - 30 * msPerDay;
+
+  const lastVisitByMember = new Map<string, Date>();
+  const visits30dByMember = new Map<string, number>();
+
+  for (const record of attendance) {
+    const dt = getAttendanceDate(record);
+    if (!dt) continue;
+    const prev = lastVisitByMember.get(record.memberId);
+    if (!prev || dt.getTime() > prev.getTime()) {
+      lastVisitByMember.set(record.memberId, dt);
+    }
+    if (dt.getTime() >= thirtyDaysAgoMs && dt.getTime() <= refMs) {
+      visits30dByMember.set(record.memberId, (visits30dByMember.get(record.memberId) ?? 0) + 1);
+    }
+  }
+
+  const results: ChurnRiskEntry[] = [];
+
+  for (const member of members) {
+    const validity = computeMemberValidity(member.expiryDate, member.status, referenceDate);
+    if (validity.category === 'paused' || validity.category === 'pending') continue;
+    // Focus on active, expiring, or recently expired (<= 21 days overdue) members
+    if (validity.daysRemaining < -21) continue;
+
+    const lastVisit = lastVisitByMember.get(member.id) ?? null;
+    const daysSinceLastVisit = lastVisit
+      ? Math.max(0, Math.floor((refMs - lastVisit.getTime()) / msPerDay))
+      : null;
+    const visitsLast30Days = visits30dByMember.get(member.id) ?? 0;
+
+    let score = 0;
+    const reasons: string[] = [];
+
+    if (daysSinceLastVisit === null) {
+      score += 45;
+      reasons.push('No check-ins logged yet');
+    } else if (daysSinceLastVisit >= 14) {
+      score += 55;
+      reasons.push(`Absent ${daysSinceLastVisit}d`);
+    } else if (daysSinceLastVisit >= 10) {
+      score += 40;
+      reasons.push(`Absent ${daysSinceLastVisit}d`);
+    } else if (daysSinceLastVisit >= 7) {
+      score += 25;
+      reasons.push(`No visit in ${daysSinceLastVisit}d`);
+    }
+
+    if (validity.daysRemaining < 0) {
+      score += 35;
+      reasons.push(`Overdue ${Math.abs(validity.daysRemaining)}d`);
+    } else if (validity.daysRemaining <= 5) {
+      score += 30;
+      reasons.push(`Expires in ${validity.daysRemaining}d`);
+    } else if (validity.daysRemaining <= 10) {
+      score += 15;
+      reasons.push(`Expires in ${validity.daysRemaining}d`);
+    }
+
+    if (visitsLast30Days <= 2) {
+      score += 15;
+      reasons.push(`${visitsLast30Days} visits / 30d`);
+    }
+
+    const clampedScore = Math.min(100, score);
+    if (clampedScore >= 40) {
+      results.push({
+        member,
+        score: clampedScore,
+        tier: clampedScore >= 70 ? 'high' : 'medium',
+        daysSinceLastVisit,
+        daysUntilExpiry: validity.daysRemaining,
+        visitsLast30Days,
+        reasons: reasons.slice(0, 2),
+      });
+    }
+  }
+
+  return results.sort((a, b) => b.score - a.score);
+}
+
+export function buildWinBackOfferMessage(params: {
+  memberName: string;
+  gymName: string;
+  offer: WinBackOfferType;
+  planName?: string | null;
+  daysAbsent?: number | null;
+}): string {
+  const firstName = params.memberName.trim().split(/\s+/)[0] || params.memberName;
+  const gym = params.gymName || 'our club';
+  const awayNote =
+    typeof params.daysAbsent === 'number' && params.daysAbsent >= 7
+      ? `It's been ${params.daysAbsent} days since your last session at ${gym}. `
+      : `We've missed seeing you on the floor at ${gym}. `;
+
+  if (params.offer === 'free_freeze') {
+    return `Hi ${firstName}! ${awayNote}If you're travelling or busy this week, reply YES and we'll add a complimentary 7-day freeze to your ${params.planName || 'membership'} so you don't lose a single day.`;
+  }
+  if (params.offer === 'comeback_discount') {
+    return `Hi ${firstName}! ${awayNote}We'd love to welcome you back strong — show this message at the front desk within 5 days for 15% off your next renewal or a free protein shake on us.`;
+  }
+  return `Hi ${firstName}! ${awayNote}Want a complimentary 20-min 1-on-1 coach reset & fresh workout split this week? Reply with your preferred time slot and we'll lock it in!`;
+}
+
+// ============================================================================
+// FEATURE #5: SUPPLEMENT AUTO-REFILL REMINDERS + 1-TAP REORDER
+// ============================================================================
+
+export type RefillStatus = 'due_now' | 'approaching' | 'stocked';
+
+export interface SupplementRefillReminder {
+  orderId: string;
+  memberId: string;
+  memberName: string;
+  memberPhone?: string | null;
+  item: StoreItem;
+  orderedQty: number;
+  purchasedAtIso: string;
+  daysSincePurchase: number;
+  estimatedCycleDays: number;
+  daysUntilEmpty: number;
+  status: RefillStatus;
+}
+
+export function isConsumableSupplementItem(
+  item: Pick<StoreItem, 'name' | 'categoryName' | 'imagePreset'>,
+): boolean {
+  if (item.imagePreset === 'whey' || item.imagePreset === 'creatine') return true;
+  const hay = `${item.name} ${item.categoryName}`.toLowerCase();
+  return /(whey|protein|creatine|pre-?workout|bcaa|eaa|electrolyte|omega|vitamin|glutamine|gainer|bar|shake|collagen)/i.test(
+    hay,
+  );
+}
+
+export function estimateSupplementCycleDays(
+  item: Pick<StoreItem, 'name' | 'variantLabel' | 'categoryName'>,
+  qty = 1,
+): number {
+  const hay = `${item.name} ${item.variantLabel ?? ''} ${item.categoryName}`.toLowerCase();
+  const safeQty = Math.max(1, Math.round(qty));
+  if (/creatine/i.test(hay)) return 45 * safeQty;
+  if (/bar|pack of 6|box of 6/i.test(hay)) return 14 * safeQty;
+  if (/2\s*kg|5\s*lb|60\s*serv/i.test(hay)) return 45 * safeQty;
+  return 30 * safeQty;
+}
+
+/**
+ * Scans completed or active store orders for consumable supplements (whey, creatine, pre-workout, etc.)
+ * and calculates each member's estimated refill window for 1-tap reorders and owner WhatsApp nudges.
+ */
+export function buildSupplementRefillReminders(
+  orders: StoreOrder[],
+  items: StoreItem[],
+  referenceDate: Date = new Date(),
+): SupplementRefillReminder[] {
+  const itemMap = new Map(items.map((it) => [it.id, it]));
+  const latestByMemberItem = new Map<
+    string,
+    {
+      order: StoreOrder;
+      purchasedAt: Date;
+      item: StoreItem;
+      qty: number;
+    }
+  >();
+
+  for (const order of orders) {
+    if (order.fulfillmentStatus === 'cancelled' || order.paymentStatus === 'rejected') continue;
+    const purchasedAt = extractTimestampDate(order.createdAt) ?? extractTimestampDate(order.updatedAt);
+    if (!purchasedAt) continue;
+
+    for (const line of order.items) {
+      const catalogItem = itemMap.get(line.itemId);
+      if (!catalogItem || !catalogItem.isActive || catalogItem.stockQty <= 0) continue;
+      if (!isConsumableSupplementItem(catalogItem)) continue;
+
+      const key = `${order.memberId}__${catalogItem.id}`;
+      const existing = latestByMemberItem.get(key);
+      if (!existing || purchasedAt.getTime() > existing.purchasedAt.getTime()) {
+        latestByMemberItem.set(key, {
+          order,
+          purchasedAt,
+          item: catalogItem,
+          qty: Math.max(1, Number(line.qty) || 1),
+        });
+      }
+    }
+  }
+
+  const refMs = referenceDate.getTime();
+  const msPerDay = 86_400_000;
+  const reminders: SupplementRefillReminder[] = [];
+
+  for (const entry of latestByMemberItem.values()) {
+    const daysSincePurchase = Math.max(
+      0,
+      Math.floor((refMs - entry.purchasedAt.getTime()) / msPerDay),
+    );
+    const estimatedCycleDays = estimateSupplementCycleDays(entry.item, entry.qty);
+    const daysUntilEmpty = estimatedCycleDays - daysSincePurchase;
+    const status: RefillStatus =
+      daysUntilEmpty <= 0 ? 'due_now' : daysUntilEmpty <= 7 ? 'approaching' : 'stocked';
+
+    reminders.push({
+      orderId: entry.order.id,
+      memberId: entry.order.memberId,
+      memberName: entry.order.memberName,
+      memberPhone: entry.order.memberPhone ?? null,
+      item: entry.item,
+      orderedQty: entry.qty,
+      purchasedAtIso: entry.purchasedAt.toISOString().slice(0, 10),
+      daysSincePurchase,
+      estimatedCycleDays,
+      daysUntilEmpty,
+      status,
+    });
+  }
+
+  const orderRank: Record<RefillStatus, number> = {
+    due_now: 0,
+    approaching: 1,
+    stocked: 2,
+  };
+
+  return reminders.sort((a, b) => {
+    const rankDiff = orderRank[a.status] - orderRank[b.status];
+    if (rankDiff !== 0) return rankDiff;
+    return a.daysUntilEmpty - b.daysUntilEmpty;
+  });
+}
+
+export function buildSupplementRefillWhatsAppMessage(params: {
+  memberName: string;
+  gymName: string;
+  itemName: string;
+  priceLabel: string;
+}): string {
+  const firstName = params.memberName.trim().split(/\s+/)[0] || params.memberName;
+  return `Hi ${firstName}! Your ${params.itemName} from ${params.gymName} is likely running low. We have fresh stock at the front desk (${params.priceLabel}) — tap Store in your FIXIA app or reply YES and we'll keep a tub ready for pickup after your next workout!`;
+}
+

@@ -61,7 +61,11 @@ import {
 } from '../../utils/gymOperations';
 import { formatCurrency } from '../../utils/tenant';
 import { buildWhatsAppUrl, renderWhatsAppMessage } from '../../utils/billing';
-import { buildMemberInactivityAlerts } from '../../utils/storeNutrition';
+import {
+  buildChurnRiskWinBackList,
+  buildWinBackOfferMessage,
+  type WinBackOfferType,
+} from '../../utils/storeNutrition';
 
 type WidgetKey =
   | 'gym_pulse'
@@ -156,11 +160,13 @@ export function DashboardPage() {
     [members, selectedMemberId],
   );
 
+  const [winBackOffer, setWinBackOffer] = useState<WinBackOfferType>('free_freeze');
+
   const gymPulse = useMemo(() => buildGymPulse(attendance), [attendance]);
   const renewalRadar = useMemo(() => buildRenewalRadar(members), [members]);
   const churnRisks = useMemo(() => computeChurnRiskMembers(members, attendance), [members, attendance]);
-  const inactivityAlerts = useMemo(
-    () => buildMemberInactivityAlerts(members, attendance, new Date(), 10),
+  const churnWinBackList = useMemo(
+    () => buildChurnRiskWinBackList(members, attendance, new Date()),
     [members, attendance],
   );
   const revenueTrend = useMemo(
@@ -875,68 +881,132 @@ export function DashboardPage() {
         </div>
       )}
 
-      {/* Silent Churn / Inactivity Radar */}
-      {inactivityAlerts.length > 0 && (
-        <SolidPanel className="p-4 sm:p-5 space-y-3.5">
-          <div className="flex flex-wrap items-center justify-between gap-2">
+      {/* Churn Risk Score + 1-Tap Win-Back Radar */}
+      {churnWinBackList.length > 0 && (
+        <SolidPanel className="p-4 sm:p-5 space-y-4">
+          <div className="flex flex-wrap items-start justify-between gap-3">
             <div className="flex items-center gap-2.5">
               <div className="h-9 w-9 rounded-xl bg-amber-500/15 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
                 <UserX className="h-4 w-4" />
               </div>
               <div>
                 <h3 className="font-display text-sm sm:text-base font-bold">
-                  Silent Churn &amp; Inactivity Radar
+                  Churn Risk Score &amp; 1-Tap Win-Back Radar
                 </h3>
                 <p className="text-xs text-[#525E56] dark:text-[#9AA39C]">
-                  Active members with no check-in for 10+ days — check in early before they drop off
+                  Scored from attendance drop-off, 30-day frequency &amp; expiry proximity — send a tailored save offer in one tap
                 </p>
               </div>
             </div>
-            <StatusBadge
-              label={`${inactivityAlerts.length} member${inactivityAlerts.length === 1 ? '' : 's'}`}
-              tone="amber"
-            />
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              {(
+                [
+                  { id: 'free_freeze', label: '7-Day Free Freeze' },
+                  { id: 'comeback_discount', label: '15% Comeback Offer' },
+                  { id: 'coach_checkin', label: 'Free Coach Reset' },
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setWinBackOffer(opt.id)}
+                  className={[
+                    'h-8 px-2.5 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer border',
+                    winBackOffer === opt.id
+                      ? 'bg-[#82CB15] text-[#0A0C10] border-[#82CB15]'
+                      : 'border-black/10 dark:border-white/10 text-[#525E56] dark:text-[#9AA39C] hover:border-[#82CB15]/45',
+                  ].join(' ')}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2.5">
-            {inactivityAlerts.slice(0, 6).map((alert) => {
-              const wa = alert.member.phone
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
+            {churnWinBackList.slice(0, 6).map((risk) => {
+              const wa = risk.member.phone
                 ? buildWhatsAppUrl(
-                    alert.member.phone,
-                    `Hi ${alert.member.name}, we missed seeing you at ${tenant?.name || 'the gym'}! Everything okay? Reply if you'd like a quick coach check-in or updated training split this week.`,
+                    risk.member.phone,
+                    buildWinBackOfferMessage({
+                      memberName: risk.member.name,
+                      gymName: tenant?.name || 'the gym',
+                      offer: winBackOffer,
+                      planName: risk.member.planName,
+                      daysAbsent: risk.daysSinceLastVisit,
+                    }),
                   )
                 : null;
               return (
                 <div
-                  key={alert.member.id}
-                  className="rounded-xl border border-black/8 dark:border-white/8 bg-black/[0.02] dark:bg-white/[0.02] p-3 flex items-center justify-between gap-2.5"
+                  key={risk.member.id}
+                  className="rounded-2xl border border-black/8 dark:border-white/8 bg-black/[0.02] dark:bg-white/[0.025] p-3.5 space-y-3"
                 >
-                  <button
-                    type="button"
-                    onClick={() => setSelectedMemberId(alert.member.id)}
-                    className="min-w-0 text-left flex-1 cursor-pointer"
-                  >
-                    <p className="text-xs sm:text-sm font-bold truncate hover:text-[#4D7C0F] dark:hover:text-[#82CB15]">
-                      {alert.member.name}
-                    </p>
-                    <p className="text-[11px] font-mono text-[#525E56] dark:text-[#9AA39C] truncate mt-0.5">
-                      {alert.daysSinceLastVisit === null
-                        ? 'No visits logged yet'
-                        : `${alert.daysSinceLastVisit} days since last visit`}
-                    </p>
-                  </button>
-                  {wa && (
-                    <a
-                      href={wa}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      onClick={() => void markReminderSent(alert.member.id)}
-                      className="h-8 px-2.5 rounded-lg bg-[#20D477]/15 text-[#15803D] dark:text-[#20D477] hover:bg-[#20D477]/25 inline-flex items-center gap-1 text-[11px] font-semibold shrink-0"
+                  <div className="flex items-start justify-between gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setSelectedMemberId(risk.member.id)}
+                      className="min-w-0 text-left flex-1 cursor-pointer"
                     >
-                      <MessageCircle className="h-3.5 w-3.5" />
-                      Check In
-                    </a>
-                  )}
+                      <p className="text-xs sm:text-sm font-bold truncate hover:text-[#4D7C0F] dark:hover:text-[#82CB15]">
+                        {risk.member.name}
+                      </p>
+                      <p className="text-[11px] font-mono text-[#525E56] dark:text-[#9AA39C] truncate mt-0.5">
+                        {risk.reasons.join(' · ')}
+                      </p>
+                    </button>
+                    <StatusBadge
+                      label={`${risk.score}/100 ${risk.tier === 'high' ? 'High' : 'Risk'}`}
+                      tone={risk.tier === 'high' ? 'rose' : 'amber'}
+                    />
+                  </div>
+
+                  {/* Risk bar */}
+                  <div className="h-1.5 rounded-full bg-black/8 dark:bg-white/10 overflow-hidden">
+                    <div
+                      className={
+                        risk.tier === 'high'
+                          ? 'h-full rounded-full bg-rose-500'
+                          : 'h-full rounded-full bg-amber-400'
+                      }
+                      style={{ width: `${risk.score}%` }}
+                    />
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setFreezeTarget(risk.member);
+                        setFreezeDays(7);
+                        setFreezeReason('Complimentary 7-day retention freeze');
+                      }}
+                      className="h-8 px-2.5 rounded-lg border border-black/10 dark:border-white/12 text-[11px] font-semibold hover:border-[#82CB15]/50 cursor-pointer"
+                    >
+                      7d Freeze
+                    </button>
+                    {wa ? (
+                      <a
+                        href={wa}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        onClick={() => void markReminderSent(risk.member.id)}
+                        className="h-8 px-3 rounded-lg bg-[#20D477]/15 text-[#15803D] dark:text-[#20D477] hover:bg-[#20D477]/25 inline-flex items-center gap-1.5 text-[11px] font-bold shrink-0"
+                      >
+                        <MessageCircle className="h-3.5 w-3.5" />
+                        Send Win-Back
+                      </a>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setSelectedMemberId(risk.member.id)}
+                        className="h-8 px-2.5 rounded-lg bg-black/5 dark:bg-white/8 text-[11px] font-semibold cursor-pointer"
+                      >
+                        Inspect
+                      </button>
+                    )}
+                  </div>
                 </div>
               );
             })}

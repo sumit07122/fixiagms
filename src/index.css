@@ -126,14 +126,19 @@
 .fixia-hero-glow {
   background:
     radial-gradient(
-      ellipse 52% 48% at 80% 18%,
-      rgba(130, 203, 21, 0.14),
+      ellipse 56% 52% at 32% 42%,
+      rgba(130, 203, 21, 0.22),
+      transparent 70%
+    ),
+    radial-gradient(
+      ellipse 46% 48% at 78% 58%,
+      rgba(32, 212, 119, 0.16),
       transparent 72%
     ),
     radial-gradient(
-      ellipse 44% 40% at 15% 6%,
-      rgba(32, 212, 119, 0.09),
-      transparent 72%
+      ellipse 68% 42% at 50% 50%,
+      rgba(130, 203, 21, 0.12),
+      transparent 76%
     );
 }
 

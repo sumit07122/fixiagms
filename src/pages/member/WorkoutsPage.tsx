@@ -33,6 +33,7 @@ import { formatLocalDateIso } from '../../utils/gymOperations';
 import { computeOneRepMaxKg } from '../../utils/storeNutrition';
 import {
   extractUniqueMuscleGroups,
+  type GeneratedSplitDay,
   type MuscleExercise,
   type MuscleRegionId,
 } from '../../data/muscleExercises';
@@ -411,6 +412,29 @@ export function WorkoutsPage({ initialSection }: WorkoutsPageProps = {}) {
         <MuscleExplorerPanel
           personalWorkouts={personalWorkouts}
           onAddExerciseToWorkout={handleAddExerciseFromExplorer}
+          onSaveGeneratedSplit={async (days: GeneratedSplitDay[]) => {
+            for (const day of days) {
+              await savePersonalWorkout({
+                title: day.title,
+                focusGroups: day.focusGroups,
+                exercises: day.exercises.map((ex) => ({
+                  exerciseId: ex.id,
+                  name: ex.name,
+                  targetMuscle: ex.targetMuscle,
+                  equipment: ex.equipment,
+                  sets: ex.defaultSets,
+                  reps: ex.defaultReps,
+                  rest: ex.restDuration,
+                })),
+              });
+            }
+            pushToast({
+              tone: 'success',
+              title: `Saved ${days.length}-day Smart Split`,
+              detail: 'Added to My Workouts — your trainer program remains unchanged.',
+            });
+            handleSelectSection('personal');
+          }}
         />
       )}
 

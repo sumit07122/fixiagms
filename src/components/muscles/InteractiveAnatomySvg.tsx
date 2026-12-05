@@ -1,5 +1,6 @@
-import { useId, useState } from 'react';
+import { useId, useRef, useState } from 'react';
 import { AnimatePresence, motion, MotionConfig } from 'framer-motion';
+import { RotateCw } from 'lucide-react';
 import {
   MUSCLE_REGION_MAP,
   type AnatomyView,
@@ -15,7 +16,7 @@ interface MusclePathSpec {
 
 /**
  * Modular anatomical SVG paths for Front & Back human musculature.
- * Animated via framer-motion for fluid path highlighting and view transitions.
+ * True 3D Y-axis turntable rotation (rotateY 0deg <-> 180deg) powered by framer-motion.
  */
 const FRONT_MUSCLE_PATHS: readonly MusclePathSpec[] = [
   {
@@ -255,6 +256,7 @@ export interface InteractiveAnatomySvgProps {
   selectedMuscle: MuscleRegionId | null;
   secondaryMuscles?: readonly MuscleRegionId[];
   onSelectMuscle: (muscleId: MuscleRegionId) => void;
+  onToggleView?: () => void;
   compact?: boolean;
   className?: string;
 }
@@ -264,209 +266,338 @@ const PATH_TRANSITION = {
   ease: [0.16, 1, 0.3, 1] as const,
 };
 
-export function InteractiveAnatomySvg({
-  view,
-  selectedMuscle,
-  secondaryMuscles = [],
-  onSelectMuscle,
-  compact = false,
-  className = '',
-}: InteractiveAnatomySvgProps) {
-  const uid = useId().replace(/:/g, '');
-  const [hoveredMuscle, setHoveredMuscle] = useState<MuscleRegionId | null>(null);
-  const specs = view === 'front' ? FRONT_MUSCLE_PATHS : BACK_MUSCLE_PATHS;
+interface AnatomyFaceProps {
+  face: AnatomyView;
+  uid: string;
+  isVisibleFace: boolean;
+  selectedMuscle: MuscleRegionId | null;
+  hoveredMuscle: MuscleRegionId | null;
+  secondaryMuscles: readonly MuscleRegionId[];
+  onHoverMuscle: (id: MuscleRegionId | null) => void;
+  onSelectMuscle: (id: MuscleRegionId) => void;
+}
 
+function AnatomyFaceSvg({
+  face,
+  uid,
+  isVisibleFace,
+  selectedMuscle,
+  hoveredMuscle,
+  secondaryMuscles,
+  onHoverMuscle,
+  onSelectMuscle,
+}: AnatomyFaceProps) {
+  const specs = face === 'front' ? FRONT_MUSCLE_PATHS : BACK_MUSCLE_PATHS;
   const activeFocusSpec = hoveredMuscle
     ? specs.find((s) => s.id === hoveredMuscle) ?? null
     : selectedMuscle
       ? specs.find((s) => s.id === selectedMuscle) ?? null
       : null;
 
-  const auraId = `fixia-aura-${uid}`;
-  const baseBodyId = `fixia-body-${uid}`;
-  const glowId = `fixia-glow-${uid}`;
+  const auraId = `fixia-aura-${face}-${uid}`;
+  const baseBodyId = `fixia-body-${face}-${uid}`;
+  const glowId = `fixia-glow-${face}-${uid}`;
+
+  return (
+    <svg
+      viewBox="0 0 300 470"
+      role="img"
+      aria-label={`Interactive 3D human muscle anatomy — ${face === 'front' ? 'Front View' : 'Back View'}`}
+      className="w-full h-auto block overflow-visible"
+    >
+      <defs>
+        <radialGradient id={auraId} cx="50%" cy="38%" r="54%">
+          <stop offset="0%" stopColor="#82CB15" stopOpacity="0.18" />
+          <stop offset="65%" stopColor="#20D477" stopOpacity="0.05" />
+          <stop offset="100%" stopColor="#080B0A" stopOpacity="0" />
+        </radialGradient>
+        <linearGradient id={baseBodyId} x1="0%" y1="0%" x2="0%" y2="100%">
+          <stop offset="0%" stopColor="#2D3732" stopOpacity="0.96" />
+          <stop offset="100%" stopColor="#141917" stopOpacity="0.98" />
+        </linearGradient>
+        <filter id={glowId} x="-30%" y="-30%" width="160%" height="160%">
+          <feGaussianBlur stdDeviation="3.4" result="blur" />
+          <feMerge>
+            <feMergeNode in="blur" />
+            <feMergeNode in="SourceGraphic" />
+          </feMerge>
+        </filter>
+      </defs>
+
+      {/* Studio Aura */}
+      <ellipse cx="150" cy="210" rx="116" ry="188" fill={`url(#${auraId})`} />
+
+      {/* Sculpted Silhouette */}
+      <g
+        fill={`url(#${baseBodyId})`}
+        stroke="rgba(245,247,245,0.17)"
+        strokeWidth="1.2"
+        strokeLinejoin="round"
+      >
+        <path d="M134 26 C134 15 166 15 166 26 C168 39 164 52 158 59 C155 62 145 62 142 59 C136 52 132 39 134 26 Z" />
+        <path d="M140 58 L160 58 L164 74 L136 74 Z" />
+        <path d="M114 82 C128 74 172 74 186 82 L206 94 C216 102 218 118 214 134 L224 194 L231 242 C233 250 227 256 221 254 L214 238 L200 184 L194 140 L185 206 C191 226 194 264 190 318 L188 352 C190 382 186 414 183 436 L191 452 C192 456 186 458 178 458 L166 456 L168 434 L161 364 L156 326 L151 258 L149 258 L144 326 L139 364 L132 434 L134 456 L122 458 C114 458 108 456 109 452 L117 436 C114 414 110 382 112 352 L110 318 C106 264 109 226 115 206 L106 140 L100 184 L86 238 L79 254 C73 256 67 250 69 242 L76 194 L86 134 C82 118 84 102 94 94 Z" />
+      </g>
+
+      {/* Anatomical Depth Lines */}
+      <g stroke="rgba(245,247,245,0.1)" strokeWidth="1" fill="none">
+        {face === 'front' ? (
+          <>
+            <path d="M119 85 Q150 93 181 85" />
+            <line x1="150" y1="88" x2="150" y2="232" strokeDasharray="3 4" />
+          </>
+        ) : (
+          <line x1="150" y1="72" x2="150" y2="220" strokeDasharray="2 3" />
+        )}
+        <ellipse cx="127" cy="336" rx="11" ry="7" />
+        <ellipse cx="173" cy="336" rx="11" ry="7" />
+      </g>
+
+      {/* Interactive Muscle Paths */}
+      {specs.map((spec) => {
+        const isSelected = selectedMuscle === spec.id;
+        const isSecondary = !isSelected && secondaryMuscles.includes(spec.id);
+        const isHovered = hoveredMuscle === spec.id;
+        const meta = MUSCLE_REGION_MAP[spec.id];
+
+        const targetFill = isSelected
+          ? '#82CB15'
+          : isSecondary
+            ? '#20D477'
+            : isHovered
+              ? '#9AE629'
+              : '#9AA39C';
+
+        const targetFillOpacity = isSelected
+          ? 0.92
+          : isSecondary
+            ? 0.56
+            : isHovered
+              ? 0.44
+              : 0.16;
+
+        const targetStroke = isSelected
+          ? '#E1FF9E'
+          : isSecondary
+            ? '#20D477'
+            : isHovered
+              ? '#82CB15'
+              : 'rgba(245, 247, 245, 0.24)';
+
+        const targetStrokeWidth = isSelected ? 1.75 : isHovered ? 1.4 : 1;
+
+        return (
+          <motion.g
+            key={`${face}-${spec.id}`}
+            role="button"
+            tabIndex={isVisibleFace ? 0 : -1}
+            aria-label={`Select ${meta.name}`}
+            aria-pressed={isSelected}
+            data-muscle-id={spec.id}
+            onClick={() => onSelectMuscle(spec.id)}
+            onMouseEnter={() => onHoverMuscle(spec.id)}
+            onMouseLeave={() => onHoverMuscle(null)}
+            onFocus={() => onHoverMuscle(spec.id)}
+            onBlur={() => onHoverMuscle(null)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                onSelectMuscle(spec.id);
+              }
+            }}
+            whileTap={{ scale: 0.985 }}
+            style={{ transformOrigin: `${spec.labelX}px ${spec.labelY}px` }}
+            className="cursor-pointer outline-none"
+            filter={isSelected ? `url(#${glowId})` : undefined}
+          >
+            {spec.paths.map((d, idx) => (
+              <motion.path
+                key={idx}
+                d={d}
+                initial={false}
+                animate={{
+                  fill: targetFill,
+                  fillOpacity: targetFillOpacity,
+                  stroke: targetStroke,
+                  strokeWidth: targetStrokeWidth,
+                }}
+                transition={PATH_TRANSITION}
+              />
+            ))}
+          </motion.g>
+        );
+      })}
+
+      {/* Animated Focus Beacon */}
+      {isVisibleFace && activeFocusSpec && (
+        <motion.g
+          pointerEvents="none"
+          initial={{ opacity: 0, scale: 0.6 }}
+          animate={{
+            opacity: 1,
+            scale: 1,
+            x: activeFocusSpec.labelX,
+            y: activeFocusSpec.labelY,
+          }}
+          transition={{ type: 'spring', stiffness: 420, damping: 28 }}
+        >
+          <motion.circle
+            cx={0}
+            cy={0}
+            r={9}
+            fill="none"
+            stroke="#82CB15"
+            strokeWidth="1.2"
+            animate={{ scale: [0.85, 1.35, 0.85], opacity: [0.65, 0.15, 0.65] }}
+            transition={{ duration: 2.1, repeat: Infinity, ease: 'easeInOut' }}
+          />
+          <circle cx={0} cy={0} r={4} fill="#82CB15" stroke="#080B0A" strokeWidth="1.5" />
+        </motion.g>
+      )}
+    </svg>
+  );
+}
+
+const ANATOMY_FLIP_VARIANTS = {
+  anterior: {
+    rotateY: 0,
+    scale: 1,
+    transition: {
+      type: 'spring' as const,
+      stiffness: 185,
+      damping: 24,
+      mass: 0.9,
+    },
+  },
+  flip: {
+    rotateY: 180,
+    scale: 1,
+    transition: {
+      type: 'spring' as const,
+      stiffness: 185,
+      damping: 24,
+      mass: 0.9,
+    },
+  },
+};
+
+const PEDESTAL_FLIP_VARIANTS = {
+  anterior: {
+    rotateZ: 0,
+    transition: { type: 'spring' as const, stiffness: 160, damping: 22 },
+  },
+  flip: {
+    rotateZ: 180,
+    transition: { type: 'spring' as const, stiffness: 160, damping: 22 },
+  },
+};
+
+export function InteractiveAnatomySvg({
+  view,
+  selectedMuscle,
+  secondaryMuscles = [],
+  onSelectMuscle,
+  onToggleView,
+  compact = false,
+  className = '',
+}: InteractiveAnatomySvgProps) {
+  const uid = useId().replace(/:/g, '');
+  const [hoveredMuscle, setHoveredMuscle] = useState<MuscleRegionId | null>(null);
+  const pointerStartX = useRef<number | null>(null);
+  const flipState: 'anterior' | 'flip' = view === 'back' ? 'flip' : 'anterior';
+
+  const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    pointerStartX.current = e.clientX;
+  };
+
+  const handlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (pointerStartX.current === null || !onToggleView) return;
+    const deltaX = e.clientX - pointerStartX.current;
+    pointerStartX.current = null;
+    if (Math.abs(deltaX) >= 40) {
+      onToggleView();
+    }
+  };
 
   return (
     <MotionConfig reducedMotion="user">
-      <div className={`relative select-none ${className}`}>
-        <svg
-          viewBox="0 0 300 470"
-          role="img"
-          aria-label={`Interactive human muscle anatomy — ${view === 'front' ? 'Front View' : 'Back View'}`}
-          className={`w-full h-auto mx-auto block overflow-visible ${compact ? 'max-w-[215px]' : 'max-w-[280px] sm:max-w-[305px]'}`}
+      <div
+        onPointerDown={handlePointerDown}
+        onPointerUp={handlePointerUp}
+        data-flip-state={flipState}
+        className={`relative select-none touch-pan-y ${className}`}
+      >
+        {/* 3D Perspective Stage */}
+        <div
+          style={{ perspective: '1150px' }}
+          className={`relative mx-auto ${compact ? 'max-w-[215px]' : 'max-w-[280px] sm:max-w-[305px]'}`}
         >
-          <defs>
-            <radialGradient id={auraId} cx="50%" cy="38%" r="54%">
-              <stop offset="0%" stopColor="#82CB15" stopOpacity="0.18" />
-              <stop offset="65%" stopColor="#20D477" stopOpacity="0.05" />
-              <stop offset="100%" stopColor="#080B0A" stopOpacity="0" />
-            </radialGradient>
-            <linearGradient id={baseBodyId} x1="0%" y1="0%" x2="0%" y2="100%">
-              <stop offset="0%" stopColor="#2A332E" stopOpacity="0.96" />
-              <stop offset="100%" stopColor="#141917" stopOpacity="0.98" />
-            </linearGradient>
-            <filter id={glowId} x="-30%" y="-30%" width="160%" height="160%">
-              <feGaussianBlur stdDeviation="3.4" result="blur" />
-              <feMerge>
-                <feMergeNode in="blur" />
-                <feMergeNode in="SourceGraphic" />
-              </feMerge>
-            </filter>
-          </defs>
-
-          {/* Subtle Studio Aura */}
-          <ellipse cx="150" cy="210" rx="116" ry="188" fill={`url(#${auraId})`} />
-
-          {/* Smooth Front <-> Back View Transition */}
-          <AnimatePresence mode="wait" initial={false}>
-            <motion.g
-              key={view}
-              initial={{ opacity: 0, scaleX: 0.86, y: 4 }}
-              animate={{ opacity: 1, scaleX: 1, y: 0 }}
-              exit={{ opacity: 0, scaleX: 0.86, y: -4 }}
-              transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
-              style={{ transformOrigin: '150px 235px' }}
+          {/* Rotating Dual-Face 3D Human Model ('anterior' 0deg <-> 'flip' 180deg) */}
+          <motion.div
+            initial={false}
+            variants={ANATOMY_FLIP_VARIANTS}
+            animate={flipState}
+            style={{ transformStyle: 'preserve-3d' }}
+            className="relative w-full"
+          >
+            {/* ANTERIOR / FRONT FACE (0deg) */}
+            <div
+              style={{
+                backfaceVisibility: 'hidden',
+                WebkitBackfaceVisibility: 'hidden',
+              }}
+              className={view === 'front' ? 'relative z-10' : 'relative z-0 pointer-events-none'}
             >
-              {/* Sculpted Base Silhouette */}
-              <g
-                fill={`url(#${baseBodyId})`}
-                stroke="rgba(245,247,245,0.16)"
-                strokeWidth="1.2"
-                strokeLinejoin="round"
-              >
-                <path d="M134 26 C134 15 166 15 166 26 C168 39 164 52 158 59 C155 62 145 62 142 59 C136 52 132 39 134 26 Z" />
-                <path d="M140 58 L160 58 L164 74 L136 74 Z" />
-                <path d="M114 82 C128 74 172 74 186 82 L206 94 C216 102 218 118 214 134 L224 194 L231 242 C233 250 227 256 221 254 L214 238 L200 184 L194 140 L185 206 C191 226 194 264 190 318 L188 352 C190 382 186 414 183 436 L191 452 C192 456 186 458 178 458 L166 456 L168 434 L161 364 L156 326 L151 258 L149 258 L144 326 L139 364 L132 434 L134 456 L122 458 C114 458 108 456 109 452 L117 436 C114 414 110 382 112 352 L110 318 C106 264 109 226 115 206 L106 140 L100 184 L86 238 L79 254 C73 256 67 250 69 242 L76 194 L86 134 C82 118 84 102 94 94 Z" />
-              </g>
+              <AnatomyFaceSvg
+                face="front"
+                uid={uid}
+                isVisibleFace={view === 'front'}
+                selectedMuscle={selectedMuscle}
+                hoveredMuscle={hoveredMuscle}
+                secondaryMuscles={secondaryMuscles}
+                onHoverMuscle={setHoveredMuscle}
+                onSelectMuscle={onSelectMuscle}
+              />
+            </div>
 
-              {/* Subtle Anatomical Contour Lines */}
-              <g stroke="rgba(245,247,245,0.09)" strokeWidth="1" fill="none">
-                {view === 'front' ? (
-                  <>
-                    <path d="M119 85 Q150 93 181 85" />
-                    <line x1="150" y1="88" x2="150" y2="232" strokeDasharray="3 4" />
-                  </>
-                ) : (
-                  <line x1="150" y1="74" x2="150" y2="220" strokeDasharray="2 3" />
-                )}
-                <ellipse cx="127" cy="336" rx="11" ry="7" />
-                <ellipse cx="173" cy="336" rx="11" ry="7" />
-              </g>
+            {/* POSTERIOR / BACK FACE (180deg) */}
+            <div
+              style={{
+                transform: 'rotateY(180deg)',
+                backfaceVisibility: 'hidden',
+                WebkitBackfaceVisibility: 'hidden',
+              }}
+              className={`absolute inset-0 ${view === 'back' ? 'z-10' : 'z-0 pointer-events-none'}`}
+            >
+              <AnatomyFaceSvg
+                face="back"
+                uid={uid}
+                isVisibleFace={view === 'back'}
+                selectedMuscle={selectedMuscle}
+                hoveredMuscle={hoveredMuscle}
+                secondaryMuscles={secondaryMuscles}
+                onHoverMuscle={setHoveredMuscle}
+                onSelectMuscle={onSelectMuscle}
+              />
+            </div>
+          </motion.div>
 
-              {/* Selectable Framer Motion Muscle Regions */}
-              {specs.map((spec) => {
-                const isSelected = selectedMuscle === spec.id;
-                const isSecondary = !isSelected && secondaryMuscles.includes(spec.id);
-                const isHovered = hoveredMuscle === spec.id;
-                const meta = MUSCLE_REGION_MAP[spec.id];
+          {/* 3D Turntable Pedestal Floor Ring */}
+          <div
+            aria-hidden="true"
+            className="pointer-events-none relative -mt-4 mx-auto w-[74%] h-7 flex items-center justify-center"
+          >
+            <motion.div
+              variants={PEDESTAL_FLIP_VARIANTS}
+              animate={flipState}
+              className="w-full h-full rounded-full border border-[#82CB15]/35 bg-[radial-gradient(ellipse_at_center,rgba(130,203,21,0.16),transparent_72%)]"
+              style={{ transform: 'rotateX(70deg)' }}
+            />
+          </div>
+        </div>
 
-                const targetFill = isSelected
-                  ? '#82CB15'
-                  : isSecondary
-                    ? '#20D477'
-                    : isHovered
-                      ? '#9AE629'
-                      : '#9AA39C';
-
-                const targetFillOpacity = isSelected
-                  ? 0.92
-                  : isSecondary
-                    ? 0.56
-                    : isHovered
-                      ? 0.44
-                      : 0.16;
-
-                const targetStroke = isSelected
-                  ? '#E1FF9E'
-                  : isSecondary
-                    ? '#20D477'
-                    : isHovered
-                      ? '#82CB15'
-                      : 'rgba(245, 247, 245, 0.24)';
-
-                const targetStrokeWidth = isSelected ? 1.75 : isHovered ? 1.4 : 1;
-
-                return (
-                  <motion.g
-                    key={`${view}-${spec.id}`}
-                    role="button"
-                    tabIndex={0}
-                    aria-label={`Select ${meta.name}`}
-                    aria-pressed={isSelected}
-                    data-muscle-id={spec.id}
-                    onClick={() => onSelectMuscle(spec.id)}
-                    onMouseEnter={() => setHoveredMuscle(spec.id)}
-                    onMouseLeave={() => setHoveredMuscle((curr) => (curr === spec.id ? null : curr))}
-                    onFocus={() => setHoveredMuscle(spec.id)}
-                    onBlur={() => setHoveredMuscle((curr) => (curr === spec.id ? null : curr))}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' || e.key === ' ') {
-                        e.preventDefault();
-                        onSelectMuscle(spec.id);
-                      }
-                    }}
-                    whileTap={{ scale: 0.985 }}
-                    style={{ transformOrigin: `${spec.labelX}px ${spec.labelY}px` }}
-                    className="cursor-pointer outline-none"
-                    filter={isSelected ? `url(#${glowId})` : undefined}
-                  >
-                    {spec.paths.map((d, idx) => (
-                      <motion.path
-                        key={idx}
-                        d={d}
-                        initial={false}
-                        animate={{
-                          fill: targetFill,
-                          fillOpacity: targetFillOpacity,
-                          stroke: targetStroke,
-                          strokeWidth: targetStrokeWidth,
-                        }}
-                        transition={PATH_TRANSITION}
-                      />
-                    ))}
-                  </motion.g>
-                );
-              })}
-
-              {/* Animated Focus Beacon on Hovered / Selected Muscle */}
-              {activeFocusSpec && (
-                <motion.g
-                  pointerEvents="none"
-                  initial={{ opacity: 0, scale: 0.6 }}
-                  animate={{
-                    opacity: 1,
-                    scale: 1,
-                    x: activeFocusSpec.labelX,
-                    y: activeFocusSpec.labelY,
-                  }}
-                  transition={{ type: 'spring', stiffness: 420, damping: 28 }}
-                >
-                  <motion.circle
-                    cx={0}
-                    cy={0}
-                    r={9}
-                    fill="none"
-                    stroke="#82CB15"
-                    strokeWidth="1.2"
-                    animate={{ scale: [0.85, 1.35, 0.85], opacity: [0.65, 0.15, 0.65] }}
-                    transition={{ duration: 2.1, repeat: Infinity, ease: 'easeInOut' }}
-                  />
-                  <circle
-                    cx={0}
-                    cy={0}
-                    r={4}
-                    fill="#82CB15"
-                    stroke="#080B0A"
-                    strokeWidth="1.5"
-                  />
-                </motion.g>
-              )}
-            </motion.g>
-          </AnimatePresence>
-        </svg>
-
-        {/* Smooth Live Muscle Readout */}
-        <div className="mt-2.5 min-h-[22px] flex items-center justify-center overflow-hidden">
+        {/* Smooth Live Readout + 3D Turn Control */}
+        <div className="mt-2 min-h-[26px] flex items-center justify-center gap-2.5 flex-wrap">
           <AnimatePresence mode="wait" initial={false}>
             {hoveredMuscle ? (
               <motion.span
@@ -489,7 +620,7 @@ export function InteractiveAnatomySvg({
                 transition={{ duration: 0.14 }}
                 className="text-[11px] font-semibold text-[#525E56] dark:text-[#9AA39C]"
               >
-                Target:{' '}
+                {view === 'front' ? 'Front' : 'Back'} ·{' '}
                 <strong className="text-[#4D7C0F] dark:text-[#82CB15]">
                   {MUSCLE_REGION_MAP[selectedMuscle].name}
                 </strong>
@@ -502,10 +633,21 @@ export function InteractiveAnatomySvg({
                 exit={{ opacity: 0 }}
                 className="text-[11px] text-[#525E56] dark:text-[#9AA39C]"
               >
-                Select any muscle region
+                Tap muscle or swipe to rotate 3D
               </motion.span>
             )}
           </AnimatePresence>
+
+          {onToggleView && !compact && (
+            <button
+              type="button"
+              onClick={onToggleView}
+              className="h-6 px-2.5 rounded-lg border border-white/12 bg-white/[0.05] hover:border-[#82CB15]/50 text-[10px] font-semibold text-[#F5F7F5] inline-flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <RotateCw className="h-3 w-3 text-[#82CB15]" aria-hidden="true" />
+              {view === 'front' ? 'Rotate to Back' : 'Rotate to Front'}
+            </button>
+          )}
         </div>
       </div>
     </MotionConfig>

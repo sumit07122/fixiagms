@@ -5,12 +5,14 @@ import {
   EXERCISE_MAP,
   extractUniqueMuscleGroups,
   filterExercises,
+  generateSmartWorkoutSplit,
   getExerciseCountByMuscle,
   getExercisesForMuscle,
   GYM_EQUIPMENT_PRESETS,
   MUSCLE_EXERCISES,
   MUSCLE_REGION_MAP,
   MUSCLE_REGIONS,
+  SMART_SPLIT_TEMPLATES,
 } from '../src/data/muscleExercises';
 
 test('defines all 20 required anatomical muscle regions across front and back views', () => {
@@ -142,4 +144,24 @@ test('computes completed workout volume and unique muscle group categories accur
   assert.ok(groups.includes('Chest'));
   assert.ok(groups.includes('Shoulders'));
   assert.equal(groups.length, 2);
+});
+
+test('generateSmartWorkoutSplit creates unique, equipment-aware routines for all split templates', () => {
+  assert.equal(SMART_SPLIT_TEMPLATES.length, 4);
+
+  const ppl = generateSmartWorkoutSplit('ppl');
+  assert.equal(ppl.length, 3);
+  for (const day of ppl) {
+    assert.ok(day.exercises.length >= 4);
+    assert.ok(day.focusGroups.length >= 1);
+    const uniqueIds = new Set(day.exercises.map((e) => e.id));
+    assert.equal(uniqueIds.size, day.exercises.length);
+  }
+
+  const dumbbellUpperLower = generateSmartWorkoutSplit('upper_lower', ['Dumbbell', 'Bodyweight']);
+  assert.equal(dumbbellUpperLower.length, 2);
+  const upperDay = dumbbellUpperLower[0]!;
+  assert.ok(
+    upperDay.exercises.some((ex) => ex.equipment === 'Dumbbell' || ex.equipment === 'Bodyweight'),
+  );
 });

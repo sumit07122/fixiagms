@@ -10,6 +10,7 @@ import {
   Clock,
   Copy,
   CreditCard,
+  Crosshair,
   Flame,
   Layers,
   Loader2,
@@ -17,6 +18,7 @@ import {
   LogOut,
   MapPin,
   Megaphone,
+  Navigation,
   PauseCircle,
   QrCode,
   Share2,
@@ -43,6 +45,10 @@ import {
   computeGstTaxSplit,
   formatAttendanceMethodLabel,
 } from '../../utils/gstReports';
+import {
+  calculateDistanceMeters,
+  clampGeofenceRadius,
+} from '../../utils/geofenceAttendance';
 import { computeNutritionTotals } from '../../utils/storeNutrition';
 import {
   Badge,
@@ -73,9 +79,15 @@ export function MemberPassPage() {
   } = useOutletContext<MemberOutletContext>();
 
   const [checkBusy, setCheckBusy] = useState(false);
+  const [locatingGps, setLocatingGps] = useState(false);
+  const [lastDistanceM, setLastDistanceM] = useState<number | null>(null);
+  const [gpsStatusNote, setGpsStatusNote] = useState<string | null>(null);
   const [bannerError, setBannerError] = useState<string | null>(null);
 
   const gymName = tenant?.name || 'Fixia GymOS';
+  const clubHasGpsPin = typeof tenant?.lat === 'number' && typeof tenant?.lng === 'number';
+  const geofenceRadiusM = clampGeofenceRadius(tenant?.geofenceRadiusMeters);
+  const geofenceEnabled = clubHasGpsPin && tenant?.geofenceAutoPrompt !== false;
   const memberName = memberRecord?.name || profile?.name || 'Member';
   const expiryDate = memberRecord?.expiryDate || '';
   const planName = memberRecord?.planName || 'Membership';
@@ -131,7 +143,89 @@ export function MemberPassPage() {
 
   const streakDays = useMemo(() => computeCheckInStreak(attendanceRecords), [attendanceRecords]);
 
-  const handleCheckIn = async () => {
+  const requestCurrentPosition = (): Promise<GeolocationPosition> =>
+    new Promise((resolve, reject) => {
+      if (typeof navigator === 'undefined' || !navigator.geolocation) {
+        reject(new Error('GPS location is not supported by this browser.'));
+        return;
+      }
+      navigator.geolocation.getCurrentPosition(resolve, reject, {
+        enableHighAccuracy: true,
+        timeout: 10000,
+        maximumAge: 15000,
+      });
+    });
+
+  const handleGpsCheckIn = async () => {
+    if (!membershipActive) {
+      setBannerError('Your membership is inactive. Renew your plan to check in.');
+      return;
+    }
+    if (!clubHasGpsPin || typeof tenant?.lat !== 'number' || typeof tenant?.lng !== 'number') {
+      await handleManualPassCheckIn();
+      return;
+    }
+    setCheckBusy(true);
+    setLocatingGps(true);
+    setBannerError(null);
+    setGpsStatusNote('Checking your GPS distance from the club...');
+
+    try {
+      const pos = await requestCurrentPosition();
+      const userLat = Number(pos.coords.latitude.toFixed(6));
+      const userLng = Number(pos.coords.longitude.toFixed(6));
+      const distanceMeters = Math.round(
+        calculateDistanceMeters(
+          { lat: userLat, lng: userLng },
+          { lat: tenant.lat, lng: tenant.lng },
+        ),
+      );
+      setLastDistanceM(distanceMeters);
+      setLocatingGps(false);
+
+      if (distanceMeters > geofenceRadiusM) {
+        setGpsStatusNote(null);
+        setBannerError(
+          `You are ${distanceMeters}m away from ${gymName}. Move within ${geofenceRadiusM}m of the club entrance to GPS check in.`,
+        );
+        return;
+      }
+
+      const res = await recordPassCheckIn({
+        lat: userLat,
+        lng: userLng,
+        distanceMeters,
+        verifiedByGps: true,
+      });
+      setGpsStatusNote(`GPS verified · ${distanceMeters}m from entrance`);
+      pushToast({
+        tone: 'success',
+        title: res.alreadyActive ? 'Already checked in' : `GPS Verified (${distanceMeters}m)`,
+        detail: `Checked in at ${gymName}. Tap Check Out when you finish.`,
+      });
+    } catch (err) {
+      setLocatingGps(false);
+      setGpsStatusNote(null);
+      const geoErr = err as GeolocationPositionError | Error;
+      if ('code' in geoErr && typeof geoErr.code === 'number') {
+        if (geoErr.code === 1) {
+          setBannerError(
+            'Location permission denied. Allow browser location for GPS Check-In, or use Digital Pass / Front Desk below.',
+          );
+        } else if (geoErr.code === 3) {
+          setBannerError('GPS signal timed out indoors. Try again near the entrance or use Digital Pass below.');
+        } else {
+          setBannerError('Unable to read GPS coordinates right now. Try again or use Digital Pass below.');
+        }
+      } else {
+        setBannerError(err instanceof Error ? err.message : 'Unable to record GPS check-in.');
+      }
+    } finally {
+      setCheckBusy(false);
+    }
+  };
+
+  const handleManualPassCheckIn = async () => {
     if (!membershipActive) {
       setBannerError('Your membership is inactive. Renew your plan to check in.');
       return;
@@ -157,7 +251,27 @@ export function MemberPassPage() {
     setCheckBusy(true);
     setBannerError(null);
     try {
-      const res = await recordPassCheckOut(activeSession.id);
+      let gpsPayload:
+        | { lat: number; lng: number; distanceMeters: number; verifiedByGps: boolean }
+        | undefined;
+      if (clubHasGpsPin && typeof tenant?.lat === 'number' && typeof tenant?.lng === 'number') {
+        try {
+          const pos = await requestCurrentPosition();
+          const lat = Number(pos.coords.latitude.toFixed(6));
+          const lng = Number(pos.coords.longitude.toFixed(6));
+          const distanceMeters = Math.round(
+            calculateDistanceMeters(
+              { lat, lng },
+              { lat: tenant.lat, lng: tenant.lng },
+            ),
+          );
+          gpsPayload = { lat, lng, distanceMeters, verifiedByGps: true };
+        } catch {
+          // Non-blocking: allow checkout even if indoor GPS is weak
+        }
+      }
+      const res = await recordPassCheckOut(activeSession.id, gpsPayload);
+      setGpsStatusNote(null);
       pushToast({
         tone: 'success',
         title: 'Checked out cleanly',
@@ -227,34 +341,60 @@ export function MemberPassPage() {
           />
         </div>
 
-        {/* Privacy-First 1-Tap Digital Pass Check-In / Check-Out */}
+        {/* Live GPS Geofence & Digital Pass Check-In / Check-Out */}
         <div
           data-testid="digital-pass-checkin-card"
           className="relative rounded-2xl bg-black/[0.04] dark:bg-white/[0.05] border border-black/8 dark:border-white/10 p-4 space-y-3"
         >
-          <div className="flex items-center justify-between gap-3">
+          <div className="flex items-start justify-between gap-3">
             <div>
-              <p className="text-sm font-bold">
-                {activeSession ? 'Checked In on Floor' : 'Digital Pass Check-In'}
-              </p>
-              <p className="text-[11px] text-[#525E56] dark:text-[#9AA39C] mt-0.5">
+              <div className="flex items-center gap-2 flex-wrap">
+                <p className="text-sm font-bold">
+                  {activeSession
+                    ? 'Checked In on Floor'
+                    : geofenceEnabled
+                      ? 'GPS Geofence Check-In'
+                      : 'Digital Pass Check-In'}
+                </p>
+                {geofenceEnabled && (
+                  <Badge tone={lastDistanceM !== null && lastDistanceM <= geofenceRadiusM ? 'lime' : 'neutral'}>
+                    <Navigation className="h-3 w-3 mr-1 inline" />
+                    {lastDistanceM !== null
+                      ? `${lastDistanceM}m away · ${geofenceRadiusM}m zone`
+                      : `${geofenceRadiusM}m GPS zone`}
+                  </Badge>
+                )}
+              </div>
+              <p className="text-[11px] text-[#525E56] dark:text-[#9AA39C] mt-1">
                 {loading
                   ? 'Verifying membership...'
                   : activeSession
                     ? `Checked in at ${new Date(
                         String(activeSession.checkInTime || activeSession.createdAt),
-                      ).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
-                    : 'Tap below when you arrive at the club, or check in at the front desk.'}
+                      ).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}${
+                        typeof activeSession.checkInDistanceM === 'number'
+                          ? ` · GPS ${activeSession.checkInDistanceM}m`
+                          : ''
+                      }`
+                    : geofenceEnabled
+                      ? `Tap below at ${gymName} to verify your GPS location within ${geofenceRadiusM}m.`
+                      : 'Tap below when you arrive at the club, or check in at the front desk.'}
               </p>
             </div>
             <span
-              className={`h-2.5 w-2.5 rounded-full shrink-0 ${
+              className={`h-2.5 w-2.5 rounded-full shrink-0 mt-1 ${
                 activeSession
                   ? 'bg-[#20D477] shadow-[0_0_10px_#20D477]'
                   : 'bg-[#82CB15]/50'
               }`}
             />
           </div>
+
+          {gpsStatusNote && !bannerError && (
+            <p className="text-xs text-[#4D7C0F] dark:text-[#82CB15] bg-[#82CB15]/10 border border-[#82CB15]/25 rounded-xl px-3 py-2">
+              {gpsStatusNote}
+            </p>
+          )}
 
           {bannerError && (
             <p className="text-xs text-rose-600 dark:text-rose-300 bg-rose-500/12 border border-rose-500/25 rounded-xl px-3 py-2">
@@ -277,11 +417,38 @@ export function MemberPassPage() {
               )}
               Check Out Now
             </button>
+          ) : geofenceEnabled ? (
+            <div className="space-y-2">
+              <button
+                type="button"
+                disabled={checkBusy || !membershipActive || loading}
+                onClick={() => void handleGpsCheckIn()}
+                data-testid="pass-gps-checkin-btn"
+                className="w-full h-11 rounded-xl bg-[#82CB15] hover:bg-[#73b610] text-[#0A0C10] text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 shadow-sm shadow-[#82CB15]/30"
+              >
+                {checkBusy ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <Crosshair className="h-4 w-4" />
+                )}
+                {locatingGps ? 'Verifying GPS Location...' : 'Verify GPS & Check In'}
+              </button>
+              <button
+                type="button"
+                disabled={checkBusy || !membershipActive || loading}
+                onClick={() => void handleManualPassCheckIn()}
+                data-testid="pass-checkin-btn"
+                className="w-full h-9 rounded-xl border border-black/10 dark:border-white/12 text-[11px] font-semibold text-[#525E56] dark:text-[#9AA39C] hover:text-[#0A0C10] dark:hover:text-[#F5F7F5] inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+              >
+                <LogIn className="h-3.5 w-3.5" />
+                Indoor / Front Desk Digital Pass Check-In
+              </button>
+            </div>
           ) : (
             <button
               type="button"
               disabled={checkBusy || !membershipActive || loading}
-              onClick={() => void handleCheckIn()}
+              onClick={() => void handleManualPassCheckIn()}
               data-testid="pass-checkin-btn"
               className="w-full h-11 rounded-xl bg-[#82CB15] hover:bg-[#73b610] text-[#0A0C10] text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 shadow-sm shadow-[#82CB15]/30"
             >

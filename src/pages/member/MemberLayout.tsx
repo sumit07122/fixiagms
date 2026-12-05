@@ -58,9 +58,18 @@ import {
 } from '../../utils/storeNutrition';
 import type { AppNotificationItem, CommandPaletteEntry } from '../../utils/dashboardAnalytics';
 
+export interface GpsCheckInPayload {
+  lat: number;
+  lng: number;
+  distanceMeters: number;
+  verifiedByGps: boolean;
+}
+
 export interface PassCheckInResult {
   attendance: Attendance;
   alreadyActive?: boolean;
+  verifiedByGps?: boolean;
+  distanceMeters?: number;
 }
 
 export interface PassCheckOutResult {
@@ -158,8 +167,8 @@ export interface MemberOutletContext {
   isPreviewFallbackMember: boolean;
   loading: boolean;
   workoutsLoading: boolean;
-  recordPassCheckIn: () => Promise<PassCheckInResult>;
-  recordPassCheckOut: (attendanceId: string) => Promise<PassCheckOutResult>;
+  recordPassCheckIn: (gps?: GpsCheckInPayload) => Promise<PassCheckInResult>;
+  recordPassCheckOut: (attendanceId: string, gps?: GpsCheckInPayload) => Promise<PassCheckOutResult>;
   toggleClassBooking: (classId: string, currentlyBooked: boolean) => Promise<void>;
   joinClassWaitlist: (classId: string) => Promise<{ waitlistId?: string; alreadyWaiting?: boolean }>;
   requestSelfFreeze: (days: number, reason: string) => Promise<{ nextExpiryDate: string }>;
@@ -454,6 +463,7 @@ export function MemberLayout() {
       }));
       setStoreCategories(seedCats);
       setStoreItems(seedItems);
+      const refillOrderIso = new Date(Date.now() - 27 * 86_400_000).toISOString();
       setStoreOrders([
         {
           id: 'ord_prev_1',
@@ -474,12 +484,12 @@ export function MemberLayout() {
           ],
           subtotalInr: seedItems[0]!.priceInr,
           paymentMethod: 'pay_at_desk',
-          paymentStatus: 'pay_at_desk',
-          fulfillmentStatus: 'ready_for_pickup',
+          paymentStatus: 'paid',
+          fulfillmentStatus: 'completed',
           utrReference: null,
-          notes: 'Hold at reception after 7 PM workout',
-          createdAt: nowIso,
-          updatedAt: nowIso,
+          notes: 'Collected after evening push workout',
+          createdAt: refillOrderIso,
+          updatedAt: refillOrderIso,
         },
       ]);
       setNutritionLogs([
@@ -1017,74 +1027,121 @@ export function MemberLayout() {
     );
   }, [walletTransactions]);
 
-  // Privacy-first explicit 1-tap Digital Pass check-in (zero GPS or background tracking)
-  const recordPassCheckIn = useCallback(async (): Promise<PassCheckInResult> => {
-    if (!tenantId) throw new Error('Active gym workspace is missing.');
-    const targetMemberId = memberRecord?.id || firebaseUser?.uid || 'mem_rohan';
-    const targetMemberName = memberRecord?.name || profile?.name || 'Member';
-    const now = new Date();
-    const isoNow = now.toISOString();
-    const todayIso = formatLocalDateIso(now);
+  // On-demand GPS Geofence & 1-tap Digital Pass check-in
+  const recordPassCheckIn = useCallback(
+    async (gps?: GpsCheckInPayload): Promise<PassCheckInResult> => {
+      if (!tenantId) throw new Error('Active gym workspace is missing.');
+      const targetMemberId = memberRecord?.id || firebaseUser?.uid || 'mem_rohan';
+      const targetMemberName = memberRecord?.name || profile?.name || 'Member';
+      const now = new Date();
+      const isoNow = now.toISOString();
+      const todayIso = formatLocalDateIso(now);
 
-    const existingActive =
-      attendanceRecords.find(
-        (r) =>
-          r.status !== 'checked_out' &&
-          (r.dateIso === todayIso || String(r.checkInTime || '').startsWith(todayIso)),
-      ) ?? null;
+      const existingActive =
+        attendanceRecords.find(
+          (r) =>
+            r.status !== 'checked_out' &&
+            (r.dateIso === todayIso || String(r.checkInTime || '').startsWith(todayIso)),
+        ) ?? null;
 
-    if (existingActive) {
-      return { attendance: existingActive, alreadyActive: true };
-    }
+      if (existingActive) {
+        return { attendance: existingActive, alreadyActive: true };
+      }
 
-    const dailyLimit = tenant?.dailyCheckInLimit ?? 4;
-    const todaysCount = attendanceRecords.filter(
-      (r) => r.dateIso === todayIso || String(r.checkInTime || '').startsWith(todayIso),
-    ).length;
+      const dailyLimit = tenant?.dailyCheckInLimit ?? 4;
+      const todaysCount = attendanceRecords.filter(
+        (r) => r.dateIso === todayIso || String(r.checkInTime || '').startsWith(todayIso),
+      ).length;
 
-    if (todaysCount >= dailyLimit) {
-      throw new Error(`Daily check-in limit (${dailyLimit}) reached for today.`);
-    }
+      if (todaysCount >= dailyLimit) {
+        throw new Error(`Daily check-in limit (${dailyLimit}) reached for today.`);
+      }
 
-    if (isDevPreviewSession) {
-      const entry: Attendance = {
-        id: `att_${Date.now().toString(36)}`,
-        tenantId,
-        memberId: targetMemberId,
-        memberName: targetMemberName,
-        method: 'Manual',
-        status: 'checked_in',
-        dateIso: todayIso,
-        checkInTime: isoNow,
-        checkedInAt: isoNow,
-        createdAt: isoNow,
-      };
-      setAttendanceRecords((prev) => [entry, ...prev]);
-      return { attendance: entry };
-    }
+      if (isDevPreviewSession) {
+        const entry: Attendance = {
+          id: `att_${Date.now().toString(36)}`,
+          tenantId,
+          memberId: targetMemberId,
+          memberName: targetMemberName,
+          method: gps?.verifiedByGps ? 'Geofence' : 'Manual',
+          status: 'checked_in',
+          dateIso: todayIso,
+          checkInTime: isoNow,
+          checkedInAt: isoNow,
+          checkInLat: gps?.lat ?? null,
+          checkInLng: gps?.lng ?? null,
+          checkInDistanceM: gps?.distanceMeters ?? null,
+          createdAt: isoNow,
+        };
+        setAttendanceRecords((prev) => [entry, ...prev]);
+        return {
+          attendance: entry,
+          verifiedByGps: Boolean(gps?.verifiedByGps),
+          distanceMeters: gps?.distanceMeters,
+        };
+      }
 
-    if (!firebaseUser) {
-      throw new Error('Sign in with your verified member account to check in.');
-    }
+      if (!firebaseUser) {
+        throw new Error('Sign in with your verified member account to check in.');
+      }
 
-    // Stored with legacy member self-check-in token so existing firestore.rules allow member create
-    // without collecting any GPS coordinates or location data. Displayed as "Digital Pass" in UI.
-    const storedMethod = canListTenantMembers ? 'Manual' : 'Geofence';
-    const ref = await addDoc(collection(db, 'tenants', tenantId, 'attendance'), {
-      tenantId,
-      memberId: targetMemberId,
-      memberName: targetMemberName,
-      method: storedMethod,
-      status: 'checked_in',
-      dateIso: todayIso,
-      checkInTime: isoNow,
-      checkedInAt: serverTimestamp(),
-      createdAt: serverTimestamp(),
-    });
+      // Try server-authoritative GPS geofence endpoint first when coordinates are provided
+      if (gps?.verifiedByGps) {
+        try {
+          const token = await firebaseUser.getIdToken();
+          const res = await fetch('/api/attendance/geofence', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${token}`,
+            },
+            body: JSON.stringify({
+              action: 'auto_check_in',
+              lat: gps.lat,
+              lng: gps.lng,
+            }),
+          });
+          if (res.ok) {
+            const data = (await res.json().catch(() => ({}))) as {
+              attendanceId?: string;
+              alreadyActive?: boolean;
+              distanceMeters?: number;
+            };
+            return {
+              attendance: {
+                id: data.attendanceId || `att_${Date.now().toString(36)}`,
+                tenantId,
+                memberId: targetMemberId,
+                memberName: targetMemberName,
+                method: 'Geofence',
+                status: 'checked_in',
+                dateIso: todayIso,
+                checkInTime: isoNow,
+                checkedInAt: isoNow,
+                checkInLat: gps.lat,
+                checkInLng: gps.lng,
+                checkInDistanceM: data.distanceMeters ?? gps.distanceMeters,
+                createdAt: isoNow,
+              },
+              alreadyActive: data.alreadyActive,
+              verifiedByGps: true,
+              distanceMeters: data.distanceMeters ?? gps.distanceMeters,
+            };
+          }
+          const errBody = (await res.json().catch(() => ({}))) as { error?: string };
+          if (res.status < 500 && res.status !== 404) {
+            throw new Error(errBody.error || 'GPS geofence verification failed.');
+          }
+        } catch (err) {
+          if (err instanceof Error && !(err instanceof TypeError)) {
+            throw err;
+          }
+        }
+      }
 
-    return {
-      attendance: {
-        id: ref.id,
+      // Direct Firestore write (works on Starter Tier without Firebase Admin SDK)
+      const storedMethod = gps?.verifiedByGps || !canListTenantMembers ? 'Geofence' : 'Manual';
+      const payload: Record<string, unknown> = {
         tenantId,
         memberId: targetMemberId,
         memberName: targetMemberName,
@@ -1092,24 +1149,52 @@ export function MemberLayout() {
         status: 'checked_in',
         dateIso: todayIso,
         checkInTime: isoNow,
-        checkedInAt: isoNow,
-        createdAt: isoNow,
-      },
-    };
-  }, [
-    tenantId,
-    memberRecord?.id,
-    memberRecord?.name,
-    firebaseUser,
-    profile?.name,
-    attendanceRecords,
-    tenant?.dailyCheckInLimit,
-    isDevPreviewSession,
-    canListTenantMembers,
-  ]);
+        checkedInAt: serverTimestamp(),
+        createdAt: serverTimestamp(),
+      };
+      if (gps?.verifiedByGps) {
+        payload.checkInLat = gps.lat;
+        payload.checkInLng = gps.lng;
+        payload.checkInDistanceM = gps.distanceMeters;
+      }
+
+      const ref = await addDoc(collection(db, 'tenants', tenantId, 'attendance'), payload);
+
+      return {
+        attendance: {
+          id: ref.id,
+          tenantId,
+          memberId: targetMemberId,
+          memberName: targetMemberName,
+          method: storedMethod,
+          status: 'checked_in',
+          dateIso: todayIso,
+          checkInTime: isoNow,
+          checkedInAt: isoNow,
+          checkInLat: gps?.lat ?? null,
+          checkInLng: gps?.lng ?? null,
+          checkInDistanceM: gps?.distanceMeters ?? null,
+          createdAt: isoNow,
+        },
+        verifiedByGps: Boolean(gps?.verifiedByGps),
+        distanceMeters: gps?.distanceMeters,
+      };
+    },
+    [
+      tenantId,
+      memberRecord?.id,
+      memberRecord?.name,
+      firebaseUser,
+      profile?.name,
+      attendanceRecords,
+      tenant?.dailyCheckInLimit,
+      isDevPreviewSession,
+      canListTenantMembers,
+    ],
+  );
 
   const recordPassCheckOut = useCallback(
-    async (attendanceId: string): Promise<PassCheckOutResult> => {
+    async (attendanceId: string, gps?: GpsCheckInPayload): Promise<PassCheckOutResult> => {
       if (!tenantId) throw new Error('Active gym workspace is missing.');
       const target = attendanceRecords.find((a) => a.id === attendanceId);
       const isoNow = new Date().toISOString();
@@ -1127,6 +1212,9 @@ export function MemberLayout() {
                   checkOutTime: isoNow,
                   checkedOutAt: isoNow,
                   durationMinutes,
+                  checkOutLat: gps?.lat ?? null,
+                  checkOutLng: gps?.lng ?? null,
+                  checkOutDistanceM: gps?.distanceMeters ?? null,
                   checkOutConfirmationStatus: 'confirmed',
                 }
               : a,
@@ -1139,13 +1227,20 @@ export function MemberLayout() {
         throw new Error('Sign in with your verified member account to check out.');
       }
 
-      await updateDoc(doc(db, 'tenants', tenantId, 'attendance', attendanceId), {
+      const updatePayload: Record<string, unknown> = {
         status: 'checked_out',
         checkOutTime: isoNow,
         checkedOutAt: serverTimestamp(),
         durationMinutes,
         checkOutConfirmationStatus: 'confirmed',
-      });
+      };
+      if (gps) {
+        updatePayload.checkOutLat = gps.lat;
+        updatePayload.checkOutLng = gps.lng;
+        updatePayload.checkOutDistanceM = gps.distanceMeters;
+      }
+
+      await updateDoc(doc(db, 'tenants', tenantId, 'attendance', attendanceId), updatePayload);
       return { durationMinutes };
     },
     [tenantId, attendanceRecords, isDevPreviewSession, firebaseUser],

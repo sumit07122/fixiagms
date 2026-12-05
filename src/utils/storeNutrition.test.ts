@@ -1,9 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  buildChurnRiskWinBackList,
   buildMemberInactivityAlerts,
   buildStarterStoreCategories,
   buildStarterStoreItems,
+  buildSupplementRefillReminders,
+  buildSupplementRefillWhatsAppMessage,
+  buildWinBackOfferMessage,
   calculateCartSubtotal,
   computeNutritionTotals,
   computeOneRepMaxKg,
@@ -11,7 +15,13 @@ import {
   slugifyCategoryName,
   validateStoreCartAgainstStock,
 } from './storeNutrition.js';
-import type { Attendance, Member, NutritionMealEntry, StoreItem } from '../types/schema.js';
+import type {
+  Attendance,
+  Member,
+  NutritionMealEntry,
+  StoreItem,
+  StoreOrder,
+} from '../types/schema.js';
 
 test('store category slugify, starter catalog, and order code generation work accurately', () => {
   assert.equal(slugifyCategoryName('Whey & Proteins!'), 'whey-proteins');
@@ -139,4 +149,170 @@ test('buildMemberInactivityAlerts flags active members absent for 10+ days', () 
   assert.equal(alerts.length, 1);
   assert.equal(alerts[0].member.id, 'm-active-silent');
   assert.equal(alerts[0].daysSinceLastVisit, 14);
+});
+
+test('buildChurnRiskWinBackList scores high-risk inactive expiring members and crafts win-back messages', () => {
+  const ref = new Date('2026-12-20T10:00:00Z');
+  const members: Member[] = [
+    {
+      id: 'm-high-risk',
+      tenantId: 't1',
+      name: 'Arjun Mehta',
+      email: 'arjun@example.com',
+      phone: '+919876543210',
+      planName: 'Quarterly Pro',
+      status: 'active',
+      expiryDate: '2026-12-23',
+      createdAt: '2026-09-20',
+    },
+    {
+      id: 'm-healthy',
+      tenantId: 't1',
+      name: 'Meera Nair',
+      email: 'meera@example.com',
+      status: 'active',
+      expiryDate: '2027-02-20',
+      createdAt: '2026-11-20',
+    },
+  ];
+  const attendance: Attendance[] = [
+    {
+      id: 'a-old',
+      tenantId: 't1',
+      memberId: 'm-high-risk',
+      memberName: 'Arjun Mehta',
+      method: 'Geofence',
+      checkedInAt: '2026-12-02T07:00:00Z',
+      createdAt: '2026-12-02T07:00:00Z',
+    },
+    {
+      id: 'a-m1',
+      tenantId: 't1',
+      memberId: 'm-healthy',
+      memberName: 'Meera Nair',
+      method: 'Geofence',
+      checkedInAt: '2026-12-19T07:00:00Z',
+      createdAt: '2026-12-19T07:00:00Z',
+    },
+    {
+      id: 'a-m2',
+      tenantId: 't1',
+      memberId: 'm-healthy',
+      memberName: 'Meera Nair',
+      method: 'Geofence',
+      checkedInAt: '2026-12-17T07:00:00Z',
+      createdAt: '2026-12-17T07:00:00Z',
+    },
+    {
+      id: 'a-m3',
+      tenantId: 't1',
+      memberId: 'm-healthy',
+      memberName: 'Meera Nair',
+      method: 'Geofence',
+      checkedInAt: '2026-12-15T07:00:00Z',
+      createdAt: '2026-12-15T07:00:00Z',
+    },
+  ];
+
+  const list = buildChurnRiskWinBackList(members, attendance, ref);
+  assert.equal(list.length, 1);
+  assert.equal(list[0].member.id, 'm-high-risk');
+  assert.equal(list[0].tier, 'high');
+  assert.ok(list[0].score >= 70);
+
+  const msg = buildWinBackOfferMessage({
+    memberName: 'Arjun Mehta',
+    gymName: 'IronForge',
+    offer: 'free_freeze',
+    planName: 'Quarterly Pro',
+    daysAbsent: 18,
+  });
+  assert.match(msg, /Hi Arjun/);
+  assert.match(msg, /7-day freeze/i);
+});
+
+test('buildSupplementRefillReminders detects due/approaching supplements and skips gear & cancelled orders', () => {
+  const ref = new Date('2026-12-30T10:00:00Z');
+  const items: StoreItem[] = [
+    {
+      id: 'whey-1',
+      tenantId: 't1',
+      categoryId: 'cat-whey',
+      categoryName: 'Whey & Proteins',
+      name: 'Gold Standard Whey 1kg',
+      priceInr: 2899,
+      stockQty: 8,
+      lowStockThreshold: 2,
+      imagePreset: 'whey',
+      isFeatured: true,
+      isActive: true,
+      createdAt: '2026-11-01T00:00:00Z',
+    },
+    {
+      id: 'belt-1',
+      tenantId: 't1',
+      categoryId: 'cat-gear',
+      categoryName: 'Gym Gear',
+      name: 'Leather Lifting Belt',
+      priceInr: 1499,
+      stockQty: 5,
+      lowStockThreshold: 2,
+      imagePreset: 'gear',
+      isFeatured: false,
+      isActive: true,
+      createdAt: '2026-11-01T00:00:00Z',
+    },
+  ];
+  const orders: StoreOrder[] = [
+    {
+      id: 'ord-1',
+      tenantId: 't1',
+      orderCode: 'ORD-1001',
+      memberId: 'mem-1',
+      memberUid: 'uid-1',
+      memberName: 'Rohan Sharma',
+      memberPhone: '+919876543210',
+      items: [
+        { itemId: 'whey-1', name: 'Gold Standard Whey 1kg', qty: 1, unitPriceInr: 2899 },
+        { itemId: 'belt-1', name: 'Leather Lifting Belt', qty: 1, unitPriceInr: 1499 },
+      ],
+      subtotalInr: 4398,
+      paymentMethod: 'direct_upi',
+      paymentStatus: 'paid',
+      fulfillmentStatus: 'completed',
+      createdAt: '2026-12-03T10:00:00Z',
+      updatedAt: '2026-12-03T10:00:00Z',
+    },
+    {
+      id: 'ord-cancelled',
+      tenantId: 't1',
+      orderCode: 'ORD-1002',
+      memberId: 'mem-2',
+      memberUid: 'uid-2',
+      memberName: 'Cancelled User',
+      items: [{ itemId: 'whey-1', name: 'Gold Standard Whey 1kg', qty: 1, unitPriceInr: 2899 }],
+      subtotalInr: 2899,
+      paymentMethod: 'pay_at_desk',
+      paymentStatus: 'pay_at_desk',
+      fulfillmentStatus: 'cancelled',
+      createdAt: '2026-11-25T10:00:00Z',
+      updatedAt: '2026-11-25T10:00:00Z',
+    },
+  ];
+
+  const reminders = buildSupplementRefillReminders(orders, items, ref);
+  assert.equal(reminders.length, 1);
+  assert.equal(reminders[0].memberId, 'mem-1');
+  assert.equal(reminders[0].item.id, 'whey-1');
+  assert.equal(reminders[0].status, 'approaching');
+  assert.equal(reminders[0].daysUntilEmpty, 3);
+
+  const waMsg = buildSupplementRefillWhatsAppMessage({
+    memberName: 'Rohan Sharma',
+    gymName: 'IronForge',
+    itemName: 'Gold Standard Whey 1kg',
+    priceLabel: '₹2,899',
+  });
+  assert.match(waMsg, /Hi Rohan/);
+  assert.match(waMsg, /Gold Standard Whey 1kg/);
 });

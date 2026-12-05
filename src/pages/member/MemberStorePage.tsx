@@ -9,6 +9,7 @@ import {
   Package,
   Plus,
   QrCode,
+  RefreshCw,
   Search,
   ShoppingBag,
   Sparkles,
@@ -21,7 +22,10 @@ import type { MemberOutletContext } from './MemberLayout';
 import type { StoreItem, StoreOrder, StoreOrderPaymentMethod } from '../../types/schema';
 import { formatCurrency } from '../../utils/tenant';
 import { resolveStoreItemImage } from '../../utils/storeImages';
-import { calculateCartSubtotal } from '../../utils/storeNutrition';
+import {
+  buildSupplementRefillReminders,
+  calculateCartSubtotal,
+} from '../../utils/storeNutrition';
 import {
   Badge,
   Dialog,
@@ -217,6 +221,23 @@ export function MemberStorePage() {
     [storeOrders],
   );
 
+  const refillReminders = useMemo(
+    () => buildSupplementRefillReminders(storeOrders, storeItems, new Date()),
+    [storeOrders, storeItems],
+  );
+
+  const handleQuickReorder = (item: StoreItem) => {
+    addToCart(item.id, 1);
+    setPlacedOrder(null);
+    setCheckoutError(null);
+    setCartOpen(true);
+    pushToast({
+      tone: 'success',
+      title: `Refill ready: ${item.name}`,
+      detail: 'Added to bag for 1-tap UPI or Pay at Desk checkout.',
+    });
+  };
+
   const getQtyInCart = (itemId: string) =>
     cart.find((c) => c.itemId === itemId)?.quantity ?? 0;
 
@@ -345,6 +366,75 @@ export function MemberStorePage() {
 
       {activeTab === 'shop' && (
         <div className="space-y-6">
+          {/* Supplement Auto-Refill Reminders & 1-Tap Reorder Strip */}
+          {refillReminders.length > 0 && selectedCategory === 'all' && !searchQuery && (
+            <section
+              aria-label="Supplement refill reminders"
+              className="glass-card rounded-3xl p-4 sm:p-5 space-y-3 border-[#82CB15]/30"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <RefreshCw className="h-4 w-4 text-[#82CB15]" aria-hidden="true" />
+                  <h2 className="font-display text-sm sm:text-base font-bold">
+                    Smart Supplement Refills
+                  </h2>
+                </div>
+                <span className="text-[11px] font-mono text-[#525E56] dark:text-[#9AA39C]">
+                  Based on your club purchase cycle
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {refillReminders.slice(0, 2).map((refill) => (
+                  <div
+                    key={`${refill.orderId}_${refill.item.id}`}
+                    className="rounded-2xl bg-black/[0.035] dark:bg-white/[0.04] border border-black/8 dark:border-white/10 p-3 flex items-center gap-3"
+                  >
+                    <img
+                      src={resolveStoreItemImage(refill.item.imageUrl, refill.item.imagePreset)}
+                      alt={refill.item.name}
+                      className="h-14 w-14 rounded-xl object-cover bg-[#080B0A] shrink-0"
+                    />
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <Badge
+                          tone={
+                            refill.status === 'due_now'
+                              ? 'danger'
+                              : refill.status === 'approaching'
+                                ? 'warning'
+                                : 'lime'
+                          }
+                        >
+                          {refill.status === 'due_now'
+                            ? 'Refill Due Now'
+                            : refill.status === 'approaching'
+                              ? `~${refill.daysUntilEmpty}d supply left`
+                              : `Bought ${refill.daysSincePurchase}d ago`}
+                        </Badge>
+                      </div>
+                      <p className="text-xs sm:text-sm font-bold truncate mt-1">
+                        {refill.item.name}
+                      </p>
+                      <p className="text-[11px] font-mono text-[#4D7C0F] dark:text-[#82CB15]">
+                        {formatCurrency(refill.item.priceInr, currency)} · In stock at desk
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleQuickReorder(refill.item)}
+                      data-testid="refill-1tap-reorder-btn"
+                      className="h-10 px-3.5 rounded-xl bg-[#82CB15] hover:bg-[#73b610] text-[#0A0C10] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer shrink-0 shadow-sm shadow-[#82CB15]/20"
+                    >
+                      <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                      Reorder
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
+
           {/* Editorial Liquid Glass Featured Spotlight */}
           {featuredItem && selectedCategory === 'all' && !searchQuery && (
             <section

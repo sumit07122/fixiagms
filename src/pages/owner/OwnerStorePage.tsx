@@ -6,10 +6,12 @@ import {
   FolderPlus,
   IndianRupee,
   Loader2,
+  MessageCircle,
   Minus,
   Package,
   Pencil,
   Plus,
+  RefreshCw,
   Search,
   ShoppingBag,
   Sparkles,
@@ -39,6 +41,11 @@ import {
 import { useToast } from '../../components/ui/ToastProvider';
 import { formatCurrency } from '../../utils/tenant';
 import { extractTimestampDate } from '../../utils/gymOperations';
+import { buildWhatsAppUrl } from '../../utils/billing';
+import {
+  buildSupplementRefillReminders,
+  buildSupplementRefillWhatsAppMessage,
+} from '../../utils/storeNutrition';
 import {
   STORE_PRESET_IMAGES,
   resolveStoreItemImage,
@@ -177,6 +184,14 @@ export function OwnerStorePage() {
       return true;
     });
   }, [storeOrders, orderFilter]);
+
+  const dueRefillOpportunities = useMemo(
+    () =>
+      buildSupplementRefillReminders(storeOrders, storeItems, new Date()).filter(
+        (r) => r.status === 'due_now' || r.status === 'approaching',
+      ),
+    [storeOrders, storeItems],
+  );
 
   const openNewCategoryModal = () => {
     setEditingCat(null);
@@ -889,6 +904,74 @@ export function OwnerStorePage() {
       {/* TAB 3: ORDERS & PICKUP DESK */}
       {activeTab === 'orders' && (
         <div className="space-y-4">
+          {/* Supplement Refill Opportunities (Auto-detected 25-30d cycle) */}
+          {dueRefillOpportunities.length > 0 && (
+            <SolidPanel className="p-4 sm:p-5 space-y-3 border-[#82CB15]/25">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <RefreshCw className="h-4 w-4 text-[#82CB15]" />
+                  <div>
+                    <h3 className="font-display text-sm font-bold">
+                      Supplement Refill Opportunities
+                    </h3>
+                    <p className="text-xs text-[#525E56] dark:text-[#9AA39C]">
+                      Members approaching the end of their protein/creatine tub — send a 1-tap WhatsApp refill nudge
+                    </p>
+                  </div>
+                </div>
+                <StatusBadge
+                  label={`${dueRefillOpportunities.length} due`}
+                  tone="lime"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                {dueRefillOpportunities.slice(0, 6).map((opp) => {
+                  const waUrl = opp.memberPhone
+                    ? buildWhatsAppUrl(
+                        opp.memberPhone,
+                        buildSupplementRefillWhatsAppMessage({
+                          memberName: opp.memberName,
+                          gymName: tenant?.name || 'our gym',
+                          itemName: opp.item.name,
+                          priceLabel: formatCurrency(opp.item.priceInr, currency),
+                        }),
+                      )
+                    : null;
+                  return (
+                    <div
+                      key={`${opp.orderId}_${opp.item.id}`}
+                      className="rounded-xl border border-black/8 dark:border-white/10 bg-black/[0.02] dark:bg-white/[0.03] p-3 flex items-center justify-between gap-3"
+                    >
+                      <div className="min-w-0">
+                        <p className="text-xs sm:text-sm font-bold truncate">
+                          {opp.memberName} · {opp.item.name}
+                        </p>
+                        <p className="text-[11px] font-mono text-[#525E56] dark:text-[#9AA39C] mt-0.5">
+                          {opp.status === 'due_now'
+                            ? `Refill due (${opp.daysSincePurchase}d since last buy)`
+                            : `~${opp.daysUntilEmpty}d supply left`}{' '}
+                          · {formatCurrency(opp.item.priceInr, currency)}
+                        </p>
+                      </div>
+                      {waUrl && (
+                        <a
+                          href={waUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="h-8 px-3 rounded-lg bg-[#20D477]/15 text-[#15803D] dark:text-[#20D477] hover:bg-[#20D477]/25 inline-flex items-center gap-1.5 text-[11px] font-bold shrink-0"
+                        >
+                          <MessageCircle className="h-3.5 w-3.5" />
+                          Nudge
+                        </a>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </SolidPanel>
+          )}
+
           <FilterBar<OrderFilter>
             ariaLabel="Filter store orders"
             value={orderFilter}

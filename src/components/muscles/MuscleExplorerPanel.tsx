@@ -20,20 +20,24 @@ import {
   MUSCLE_GROUP_CATEGORIES,
   MUSCLE_REGIONS,
   MUSCLE_REGION_MAP,
+  SMART_SPLIT_TEMPLATES,
   filterExercises,
+  generateSmartWorkoutSplit,
   getExerciseCountByMuscle,
   type AnatomyView,
   type ExerciseDifficulty,
   type ExerciseEquipment,
   type ExerciseType,
+  type GeneratedSplitDay,
   type MuscleExercise,
   type MuscleGroupCategory,
   type MuscleRegionId,
+  type SmartSplitId,
 } from '../../data/muscleExercises';
 import type { PersonalWorkout } from '../../types/schema';
 import { InteractiveAnatomySvg } from './InteractiveAnatomySvg';
 import { ExerciseMotionSvg } from './ExerciseMotionSvg';
-import { Badge, Drawer } from '../ui/LiquidGlass';
+import { Badge, Dialog, Drawer } from '../ui/LiquidGlass';
 
 const EQUIPMENT_OPTIONS: readonly (ExerciseEquipment | 'All')[] = [
   'All',
@@ -62,11 +66,13 @@ const TYPE_OPTIONS: readonly (ExerciseType | 'All')[] = [
 interface MuscleExplorerPanelProps {
   personalWorkouts: PersonalWorkout[];
   onAddExerciseToWorkout: (exercise: MuscleExercise, targetWorkoutId?: string, newRoutineTitle?: string) => Promise<void>;
+  onSaveGeneratedSplit?: (days: GeneratedSplitDay[]) => Promise<void>;
 }
 
 export function MuscleExplorerPanel({
   personalWorkouts,
   onAddExerciseToWorkout,
+  onSaveGeneratedSplit,
 }: MuscleExplorerPanelProps) {
   const [anatomyView, setAnatomyView] = useState<AnatomyView>('front');
   const [selectedMuscle, setSelectedMuscle] = useState<MuscleRegionId | null>('upper_chest');
@@ -80,6 +86,12 @@ export function MuscleExplorerPanel({
   const [gymPresetId, setGymPresetId] = useState<string>('full_gym');
   const [showFilters, setShowFilters] = useState(false);
 
+  // Smart Split Generator modal state
+  const [splitModalOpen, setSplitModalOpen] = useState(false);
+  const [selectedSplitId, setSelectedSplitId] = useState<SmartSplitId>('ppl');
+  const [splitEquipmentPresetId, setSplitEquipmentPresetId] = useState<string>('full_gym');
+  const [savingSplit, setSavingSplit] = useState(false);
+
   // Exercise Detail Inspector state
   const [detailExercise, setDetailExercise] = useState<MuscleExercise | null>(null);
   const [selectedRoutineId, setSelectedRoutineId] = useState<string>(
@@ -89,6 +101,27 @@ export function MuscleExplorerPanel({
   const [addingBusy, setAddingBusy] = useState(false);
 
   const exerciseCounts = useMemo(() => getExerciseCountByMuscle(), []);
+
+  const generatedSplitPreview = useMemo(() => {
+    const preset =
+      GYM_EQUIPMENT_PRESETS.find((p) => p.id === splitEquipmentPresetId) ??
+      GYM_EQUIPMENT_PRESETS[0]!;
+    return generateSmartWorkoutSplit(
+      selectedSplitId,
+      splitEquipmentPresetId === 'full_gym' ? null : preset.equipment,
+    );
+  }, [selectedSplitId, splitEquipmentPresetId]);
+
+  const handleConfirmGenerateSplit = async () => {
+    if (!onSaveGeneratedSplit || generatedSplitPreview.length === 0) return;
+    setSavingSplit(true);
+    try {
+      await onSaveGeneratedSplit(generatedSplitPreview);
+      setSplitModalOpen(false);
+    } finally {
+      setSavingSplit(false);
+    }
+  };
 
   const activeGymPreset = useMemo(
     () => GYM_EQUIPMENT_PRESETS.find((p) => p.id === gymPresetId) ?? GYM_EQUIPMENT_PRESETS[0]!,
@@ -159,6 +192,37 @@ export function MuscleExplorerPanel({
 
   return (
     <div className="space-y-5">
+      {/* Smart Split Quick-Launcher Banner */}
+      {onSaveGeneratedSplit && (
+        <div className="glass-card rounded-3xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3.5 border-[#82CB15]/25">
+          <div className="flex items-start gap-3 min-w-0">
+            <span className="h-10 w-10 rounded-2xl bg-[#82CB15]/15 border border-[#82CB15]/30 text-[#4D7C0F] dark:text-[#82CB15] inline-flex items-center justify-center shrink-0">
+              <Sparkles className="h-4.5 w-4.5" aria-hidden="true" />
+            </span>
+            <div className="min-w-0">
+              <p className="text-[10px] font-bold uppercase tracking-widest text-[#4D7C0F] dark:text-[#82CB15]">
+                1-Click Smart Split Generator
+              </p>
+              <p className="text-sm font-bold tracking-tight mt-0.5">
+                Build a tailored Push/Pull/Legs, Upper/Lower, or Full-Body split
+              </p>
+              <p className="text-xs text-[#525E56] dark:text-[#9AA39C] mt-0.5">
+                Auto-matches your available gym equipment and saves directly to My Workouts — never touches your trainer program.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setSplitModalOpen(true)}
+            data-testid="open-smart-split-btn"
+            className="h-11 px-4 rounded-2xl bg-[#82CB15] hover:bg-[#73b610] text-[#0A0C10] text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer shrink-0 shadow-sm shadow-[#82CB15]/25 whitespace-nowrap"
+          >
+            <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+            Generate Split
+          </button>
+        </div>
+      )}
+
       {/* Main Split Stage: Interactive Anatomy (Left) + Exercise Library (Right) */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
         {/* Interactive Anatomy Model Column */}
@@ -206,13 +270,14 @@ export function MuscleExplorerPanel({
             </div>
           </div>
 
-          {/* Interactive SVG Canvas */}
+          {/* Interactive 3D Rotating SVG Canvas */}
           <div className="rounded-2xl bg-[#0A0E0C] border border-white/10 p-3 sm:p-4">
             <InteractiveAnatomySvg
               view={anatomyView}
               selectedMuscle={selectedMuscle}
               secondaryMuscles={detailExercise?.secondaryMuscles ?? []}
               onSelectMuscle={handleSelectMuscle}
+              onToggleView={() => setAnatomyView((v) => (v === 'front' ? 'back' : 'front'))}
             />
           </div>
 
@@ -265,7 +330,17 @@ export function MuscleExplorerPanel({
                 <button
                   key={cat}
                   type="button"
-                  onClick={() => setActiveCategoryGroup(cat)}
+                  onClick={() => {
+                    setActiveCategoryGroup(cat);
+                    if (cat === 'Back') {
+                      setAnatomyView('back');
+                      if (!selectedMuscle || !MUSCLE_REGION_MAP[selectedMuscle].views.includes('back')) {
+                        setSelectedMuscle('lats');
+                      }
+                    } else if (cat === 'Chest' || cat === 'Core') {
+                      setAnatomyView('front');
+                    }
+                  }}
                   className={[
                     'h-8 px-2.5 rounded-lg text-[11px] font-semibold whitespace-nowrap cursor-pointer transition-colors',
                     activeCategoryGroup === cat
@@ -728,6 +803,132 @@ export function MuscleExplorerPanel({
           </div>
         )}
       </Drawer>
+
+      {/* Smart Split Generator Modal */}
+      <Dialog
+        open={splitModalOpen}
+        onClose={() => setSplitModalOpen(false)}
+        title="Smart Workout Split Generator"
+        subtitle="Generate equipment-matched personal routines directly from the Muscle Explorer library"
+        maxWidth="max-w-2xl"
+      >
+        <div className="space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            {SMART_SPLIT_TEMPLATES.map((tpl) => {
+              const active = selectedSplitId === tpl.id;
+              return (
+                <button
+                  key={tpl.id}
+                  type="button"
+                  onClick={() => setSelectedSplitId(tpl.id)}
+                  className={[
+                    'rounded-2xl border p-3.5 text-left transition-all cursor-pointer',
+                    active
+                      ? 'bg-[#82CB15]/12 border-[#82CB15] shadow-xs'
+                      : 'border-black/10 dark:border-white/10 hover:border-[#82CB15]/45',
+                  ].join(' ')}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs sm:text-sm font-bold">{tpl.name}</span>
+                    <Badge tone={active ? 'lime' : 'neutral'}>{tpl.frequencyLabel}</Badge>
+                  </div>
+                  <p className="text-[11px] text-[#525E56] dark:text-[#9AA39C] mt-1 leading-relaxed">
+                    {tpl.summary}
+                  </p>
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="space-y-1.5">
+            <label className="text-[11px] font-bold uppercase tracking-wider text-[#525E56] dark:text-[#9AA39C] block">
+              Available Gym Equipment
+            </label>
+            <div className="flex flex-wrap gap-1.5">
+              {GYM_EQUIPMENT_PRESETS.map((preset) => {
+                const active = splitEquipmentPresetId === preset.id;
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    onClick={() => setSplitEquipmentPresetId(preset.id)}
+                    className={[
+                      'h-9 px-3 rounded-xl text-xs font-semibold border cursor-pointer transition-colors',
+                      active
+                        ? 'bg-[#82CB15] text-[#0A0C10] border-[#82CB15]'
+                        : 'border-black/10 dark:border-white/12 text-[#525E56] dark:text-[#9AA39C] hover:border-[#82CB15]/45',
+                    ].join(' ')}
+                  >
+                    {preset.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Generated Routine Preview */}
+          <div className="space-y-2.5 max-h-[42vh] overflow-y-auto pr-1">
+            {generatedSplitPreview.map((day, idx) => (
+              <div
+                key={day.title}
+                className="rounded-2xl border border-black/10 dark:border-white/10 bg-black/[0.025] dark:bg-white/[0.03] p-3.5 space-y-2"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-xs sm:text-sm font-bold">
+                    Day {idx + 1}: {day.title}
+                  </p>
+                  <span className="text-[11px] font-mono text-[#4D7C0F] dark:text-[#82CB15] shrink-0">
+                    {day.exercises.length} exercises
+                  </span>
+                </div>
+                <div className="divide-y divide-black/6 dark:divide-white/6">
+                  {day.exercises.map((ex) => (
+                    <div
+                      key={ex.id}
+                      className="py-1.5 flex items-center justify-between gap-2 text-xs"
+                    >
+                      <span className="font-medium truncate">
+                        {ex.name}
+                        <span className="text-[11px] text-[#525E56] dark:text-[#9AA39C] ml-1.5">
+                          ({ex.equipment})
+                        </span>
+                      </span>
+                      <span className="font-mono text-[11px] text-[#525E56] dark:text-[#9AA39C] shrink-0">
+                        {ex.setsReps}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ))}
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-black/8 dark:border-white/10">
+            <p className="text-[11px] text-[#525E56] dark:text-[#9AA39C]">
+              Adds {generatedSplitPreview.length} personal routines · Trainer Plan remains separate.
+            </p>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setSplitModalOpen(false)}
+                className="h-10 px-4 rounded-xl border border-black/10 dark:border-white/12 text-xs font-semibold cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={savingSplit}
+                onClick={() => void handleConfirmGenerateSplit()}
+                data-testid="confirm-save-split-btn"
+                className="h-10 px-4 rounded-xl bg-[#82CB15] hover:bg-[#73b610] disabled:opacity-50 text-[#0A0C10] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                {savingSplit ? 'Saving Split...' : `Save ${generatedSplitPreview.length} Routines`}
+              </button>
+            </div>
+          </div>
+        </div>
+      </Dialog>
     </div>
   );
 }

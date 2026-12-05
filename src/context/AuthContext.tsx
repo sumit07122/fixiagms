@@ -158,7 +158,12 @@ function readDevPreviewConfig(): DevPreviewConfig {
     return { role: null };
   }
   const params = new URLSearchParams(window.location.search);
-  const value = params.get('preview');
+  const rawParam = params.get('preview');
+  if (rawParam === 'none' || rawParam === 'clear') {
+    sessionStorage.removeItem('fixia_dev_preview_role');
+    return { role: null };
+  }
+  const value = rawParam || sessionStorage.getItem('fixia_dev_preview_role');
   const role =
     value === 'super_admin' ||
     value === 'owner' ||
@@ -169,6 +174,10 @@ function readDevPreviewConfig(): DevPreviewConfig {
     value === 'onboarding'
       ? value
       : null;
+
+  if (rawParam && role) {
+    sessionStorage.setItem('fixia_dev_preview_role', role);
+  }
 
   const planParam = params.get('plan');
   const saasPlan: SaasPlan | undefined =
@@ -1000,7 +1009,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       (isDevPreviewSession && devPreviewParam === 'onboarding'),
   );
   const loading =
-    !authReady || (Boolean(firebaseUser) && !profileLoaded) || bootstrappingSuperAdmin;
+    (!authReady && !devPreviewParam) ||
+    (Boolean(firebaseUser) && !profileLoaded) ||
+    bootstrappingSuperAdmin;
 
   const value = useMemo<AuthContextValue>(
     () => ({

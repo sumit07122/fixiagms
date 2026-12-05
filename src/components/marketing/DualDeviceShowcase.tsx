@@ -14,7 +14,11 @@ import {
   ShoppingBag,
 } from 'lucide-react';
 import { InteractiveAnatomySvg } from '../muscles/InteractiveAnatomySvg';
-import { MUSCLE_REGION_MAP, type MuscleRegionId } from '../../data/muscleExercises';
+import {
+  MUSCLE_REGION_MAP,
+  type AnatomyView,
+  type MuscleRegionId,
+} from '../../data/muscleExercises';
 
 type OwnerTab = 'overview' | 'renewals' | 'payments';
 type MemberTab = 'pass' | 'muscles' | 'store';
@@ -50,12 +54,21 @@ const STORE_ITEMS = [
 export function DualDeviceShowcase() {
   const [ownerTab, setOwnerTab] = useState<OwnerTab>('overview');
   const [memberTab, setMemberTab] = useState<MemberTab>('pass');
+  const [miniView, setMiniView] = useState<AnatomyView>('front');
   const [miniMuscle, setMiniMuscle] = useState<MuscleRegionId>('upper_chest');
   const [approvedUtrs, setApprovedUtrs] = useState<string[]>([]);
   const [remindedNames, setRemindedNames] = useState<string[]>([]);
   const [cartIds, setCartIds] = useState<string[]>(['whey']);
 
   const selectedMuscleInfo = MUSCLE_REGION_MAP[miniMuscle];
+
+  const handleToggleMiniView = () => {
+    const next: AnatomyView = miniView === 'front' ? 'back' : 'front';
+    setMiniView(next);
+    if (!selectedMuscleInfo.views.includes(next)) {
+      setMiniMuscle(next === 'front' ? 'upper_chest' : 'lats');
+    }
+  };
 
   const toggleApprove = (utr: string) => {
     setApprovedUtrs((prev) => (prev.includes(utr) ? prev : [...prev, utr]));
@@ -71,36 +84,43 @@ export function DualDeviceShowcase() {
 
   return (
     <MotionConfig reducedMotion="user">
-      <div className="relative mx-auto max-w-6xl">
-        {/* Clean Architectural Ambient Glow */}
+      <div className="relative w-full mx-auto max-w-6xl">
+        {/* Subtle Lime-Green Ambient Glow Behind Liquid Glass Device Frames */}
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute -top-12 left-1/2 -translate-x-1/2 h-56 w-[72%] rounded-full bg-[#82CB15]/12 blur-[120px]"
+          className="fixia-hero-glow pointer-events-none absolute -inset-x-6 -inset-y-8 rounded-[42px] blur-2xl opacity-95"
         />
 
-        {/* Balanced, Zero-Overlap 12-Column Dual-Device Stage */}
-        <div className="relative grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
-          {/* LEFT 8 COLS — DESKTOP OWNER OS */}
+        {/* Responsive 12-Column Liquid Glass Stage */}
+        <div className="relative grid grid-cols-1 lg:grid-cols-12 gap-5 sm:gap-6 items-stretch">
+          {/* LEFT 8 COLS — LIQUID GLASS DESKTOP OWNER DASHBOARD */}
           <div className="lg:col-span-8 flex flex-col">
-            <div className="flex-1 rounded-[24px] p-[1px] bg-gradient-to-b from-white/18 via-white/8 to-white/[0.03] shadow-[0_32px_80px_-28px_rgba(0,0,0,0.85)]">
-              <div className="h-full rounded-[23px] bg-[#0B0F0D] overflow-hidden flex flex-col">
-                {/* Precision Top Bar */}
-                <div className="h-11 px-4 border-b border-white/[0.07] bg-[#101513]/90 flex items-center justify-between gap-3">
-                  <div className="flex items-center gap-2">
-                    <span className="h-6 w-6 rounded-lg bg-[#82CB15] text-[#080B0A] flex items-center justify-center">
+            <div className="relative flex-1 rounded-[26px] p-[1px] bg-gradient-to-b from-white/25 via-white/10 to-white/[0.04] shadow-[0_36px_90px_-28px_rgba(0,0,0,0.9)]">
+              {/* Specular Top Glass Edge Highlight */}
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-x-10 top-0 h-px bg-gradient-to-r from-transparent via-white/45 to-transparent"
+              />
+              <div className="h-full rounded-[25px] bg-[#0B100D]/88 backdrop-blur-2xl overflow-hidden flex flex-col">
+                {/* Frosted Liquid Glass Top Chrome */}
+                <div className="h-12 px-4 sm:px-5 border-b border-white/[0.08] bg-white/[0.03] backdrop-blur-xl flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <span className="h-6 w-6 rounded-lg bg-[#82CB15] text-[#080B0A] flex items-center justify-center shrink-0 shadow-sm shadow-[#82CB15]/30">
                       <Dumbbell className="h-3.5 w-3.5" aria-hidden="true" />
                     </span>
-                    <span className="text-xs font-semibold text-[#F5F7F5] whitespace-nowrap">
+                    <span className="text-xs font-semibold text-[#F5F7F5] whitespace-nowrap truncate">
                       IronForge Club
                     </span>
-                    <span className="text-white/20" aria-hidden="true">
+                    <span className="text-white/20 hidden sm:inline" aria-hidden="true">
                       /
                     </span>
-                    <span className="text-xs text-[#9AA39C] whitespace-nowrap">Owner Desk</span>
+                    <span className="text-xs text-[#9AA39C] whitespace-nowrap hidden sm:inline">
+                      Owner Dashboard
+                    </span>
                   </div>
 
-                  {/* Interactive Desktop View Switcher */}
-                  <div className="flex items-center gap-1 p-1 rounded-xl bg-white/[0.04] border border-white/[0.06]">
+                  {/* Interactive Liquid Glass Segmented Switcher */}
+                  <div className="flex items-center gap-1 p-1 rounded-xl bg-white/[0.05] border border-white/[0.08] backdrop-blur-md">
                     {(
                       [
                         { id: 'overview', label: 'Overview', icon: LayoutDashboard },
@@ -360,12 +380,16 @@ export function DualDeviceShowcase() {
             </div>
           </div>
 
-          {/* RIGHT 4 COLS — MOBILE MEMBER APP */}
+          {/* RIGHT 4 COLS — LIQUID GLASS MOBILE MEMBER APP */}
           <div className="lg:col-span-4 flex justify-center">
-            <div className="w-full max-w-[330px] lg:max-w-none rounded-[30px] p-[1px] bg-gradient-to-b from-white/22 via-white/10 to-white/[0.04] shadow-[0_32px_80px_-24px_rgba(0,0,0,0.88)]">
-              <div className="h-full rounded-[29px] bg-[#0B0F0D] overflow-hidden flex flex-col justify-between">
+            <div className="relative w-full max-w-[330px] lg:max-w-none rounded-[32px] p-[1px] bg-gradient-to-b from-white/28 via-white/12 to-white/[0.04] shadow-[0_36px_90px_-24px_rgba(0,0,0,0.92)]">
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-x-10 top-0 h-px bg-gradient-to-r from-transparent via-white/50 to-transparent"
+              />
+              <div className="h-full rounded-[31px] bg-[#0B100D]/88 backdrop-blur-2xl overflow-hidden flex flex-col justify-between">
                 {/* Mobile Top Status */}
-                <div className="px-5 pt-3.5 pb-2.5 flex items-center justify-between text-[11px] text-[#9AA39C] border-b border-white/[0.06]">
+                <div className="px-5 pt-3.5 pb-2.5 flex items-center justify-between text-[11px] text-[#9AA39C] bg-white/[0.03] border-b border-white/[0.07]">
                   <span className="font-semibold text-[#F5F7F5]">Member App</span>
                   <span className="h-3.5 w-14 rounded-full bg-black border border-white/10" />
                   <span className="font-mono text-[10px] text-[#82CB15]">Aarav S.</span>
@@ -444,13 +468,20 @@ export function DualDeviceShowcase() {
                           <p className="text-xs font-bold text-[#F5F7F5]">
                             {selectedMuscleInfo.name}
                           </p>
-                          <span className="text-[10px] text-[#9AA39C]">Tap body</span>
+                          <button
+                            type="button"
+                            onClick={handleToggleMiniView}
+                            className="text-[10px] font-semibold text-[#82CB15] hover:underline cursor-pointer"
+                          >
+                            {miniView === 'front' ? 'Turn to Back ↻' : 'Turn to Front ↻'}
+                          </button>
                         </div>
                         <div className="rounded-2xl border border-white/[0.07] bg-[#111614] px-2 py-2">
                           <InteractiveAnatomySvg
-                            view="front"
+                            view={miniView}
                             selectedMuscle={miniMuscle}
                             onSelectMuscle={setMiniMuscle}
+                            onToggleView={handleToggleMiniView}
                             compact
                           />
                         </div>

@@ -84,54 +84,67 @@ export function HomePage() {
   return (
     <MotionConfig reducedMotion="user">
       <div className="bg-[#EEF2EF] dark:bg-[#080B0A] text-[#0A0C10] dark:text-[#F5F7F5]">
-        {/* 1. HERO + DUAL-DEVICE PRODUCT SHOWCASE */}
+        {/* 1. HERO GRID + LIQUID GLASS PRODUCT SHOWCASE */}
         <section className="relative overflow-hidden bg-[#080B0A] text-[#F5F7F5] border-b border-white/[0.08]">
+          {/* Layered Ambient Studio Lighting */}
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute -top-24 left-1/2 -translate-x-1/2 h-[380px] w-[720px] rounded-full bg-[#82CB15]/11 blur-[140px]"
+            className="pointer-events-none absolute -top-28 left-1/2 -translate-x-1/2 h-[420px] w-[760px] rounded-full bg-[#82CB15]/14 blur-[140px]"
+          />
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute bottom-10 left-1/2 -translate-x-1/2 h-[320px] w-[88%] max-w-5xl rounded-full bg-[radial-gradient(ellipse_at_center,rgba(130,203,21,0.16)_0%,rgba(32,212,119,0.09)_42%,transparent_75%)] blur-[90px]"
+          />
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 bg-[linear-gradient(to_right,rgba(255,255,255,0.025)_1px,transparent_1px),linear-gradient(to_bottom,rgba(255,255,255,0.025)_1px,transparent_1px)] bg-[size:64px_64px] [mask-image:radial-gradient(ellipse_75%_60%_at_50%_20%,black_30%,transparent_100%)]"
           />
 
-          <div className="relative max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 pt-14 sm:pt-20 pb-20 sm:pb-24 space-y-14">
+          {/* Centered Grid Container */}
+          <div className="relative max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 pt-14 sm:pt-20 lg:pt-24 pb-20 sm:pb-28 grid grid-cols-1 justify-items-center gap-12 sm:gap-14 lg:gap-16">
+            {/* Centered Hero Text Block */}
             <motion.div
               initial={{ opacity: 0, y: 10 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
-              className="max-w-3xl mx-auto text-center space-y-4"
+              className="w-full max-w-3xl grid grid-cols-1 justify-items-center text-center gap-4"
             >
-              <h1 className="text-4xl sm:text-6xl lg:text-[4.25rem] font-extrabold tracking-[-0.035em] leading-[1.03] text-[#F5F7F5] [text-wrap:balance]">
+              <h1 className="text-4xl sm:text-6xl lg:text-[4.35rem] font-extrabold tracking-[-0.035em] leading-[1.03] text-[#F5F7F5] [text-wrap:balance]">
                 Your gym. One powerful system.
               </h1>
 
-              <p className="text-xl sm:text-2xl lg:text-[1.7rem] font-semibold tracking-tight bg-gradient-to-r from-[#A3F127] via-[#82CB15] to-[#20D477] bg-clip-text text-transparent">
+              <p className="text-xl sm:text-2xl lg:text-[1.75rem] font-semibold tracking-tight bg-gradient-to-r from-[#A3F127] via-[#82CB15] to-[#20D477] bg-clip-text text-transparent">
                 Less paperwork. More progress.
               </p>
 
-              <p className="text-base sm:text-lg text-[#9AA39C] max-w-xl mx-auto leading-relaxed">
+              <p className="text-base sm:text-lg text-[#9AA39C] max-w-xl leading-relaxed">
                 Manage members, memberships, payments, trainers and workouts — all in one place.
               </p>
 
-              <div className="flex flex-col sm:flex-row items-center justify-center gap-3 pt-3">
+              <div className="w-full sm:w-auto grid grid-cols-1 sm:grid-cols-2 gap-3 pt-3">
                 <button
                   type="button"
                   onClick={() => openAuthModal('signup', 'all_in_one')}
-                  className="w-full sm:w-auto h-12 px-7 rounded-xl bg-[#82CB15] hover:bg-[#91df1d] text-[#080B0A] font-bold text-sm sm:text-base inline-flex items-center justify-center gap-2 transition-colors duration-150 shadow-[0_14px_34px_-10px_rgba(130,203,21,0.5)] cursor-pointer whitespace-nowrap"
+                  className="h-12 px-7 rounded-xl bg-[#82CB15] hover:bg-[#91df1d] text-[#080B0A] font-bold text-sm sm:text-base inline-flex items-center justify-center gap-2 transition-colors duration-150 shadow-[0_16px_38px_-10px_rgba(130,203,21,0.55)] cursor-pointer whitespace-nowrap"
                 >
                   Start Free Trial
                   <ArrowRight className="h-4 w-4" aria-hidden="true" />
                 </button>
                 <a
                   href="#capabilities"
-                  className="w-full sm:w-auto h-12 px-7 rounded-xl border border-white/14 bg-white/[0.03] hover:bg-white/[0.07] text-[#F5F7F5] font-semibold text-sm sm:text-base inline-flex items-center justify-center transition-colors duration-150 whitespace-nowrap"
+                  className="h-12 px-7 rounded-xl border border-white/15 bg-white/[0.04] backdrop-blur-md hover:bg-white/[0.08] text-[#F5F7F5] font-semibold text-sm sm:text-base inline-flex items-center justify-center transition-colors duration-150 whitespace-nowrap"
                 >
                   Explore Features
                 </a>
               </div>
             </motion.div>
 
+            {/* Interactive Liquid Glass Dashboard & Mobile Preview Directly Below */}
             <motion.div
-              initial={{ opacity: 0, y: 16 }}
+              initial={{ opacity: 0, y: 18 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ duration: 0.32, delay: 0.06, ease: [0.16, 1, 0.3, 1] }}
+              className="w-full"
             >
               <DualDeviceShowcase />
             </motion.div>
@@ -317,6 +330,7 @@ export function HomePage() {
                   selectedMuscle={selectedMuscle}
                   secondaryMuscles={featured?.secondaryMuscles}
                   onSelectMuscle={setSelectedMuscle}
+                  onToggleView={() => switchView(anatomyView === 'front' ? 'back' : 'front')}
                 />
 
                 <p className="text-xs text-center text-[#9AA39C] max-w-xs">

@@ -49,11 +49,13 @@ export function SettingsPage() {
   const [operatingHours, setOperatingHours] = useState('');
   const [noticeBoard, setNoticeBoard] = useState('');
 
-  // Club Address & Google Maps Directions Pin (NOT for GPS attendance)
+  // Club GPS Pin, Geofence Radius & Google Maps Directions
   const [placeId, setPlaceId] = useState<string | null>(null);
   const [formattedAddress, setFormattedAddress] = useState<string | null>(null);
   const [lat, setLat] = useState<number | null>(null);
   const [lng, setLng] = useState<number | null>(null);
+  const [geofenceRadiusMeters, setGeofenceRadiusMeters] = useState<number>(100);
+  const [geofenceAutoPrompt, setGeofenceAutoPrompt] = useState<boolean>(true);
 
   // Tax & Invoicing
   const [taxLabel, setTaxLabel] = useState('GST');
@@ -94,6 +96,10 @@ export function SettingsPage() {
     setFormattedAddress(tenant.formattedAddress ?? null);
     setLat(typeof tenant.lat === 'number' ? tenant.lat : null);
     setLng(typeof tenant.lng === 'number' ? tenant.lng : null);
+    setGeofenceRadiusMeters(
+      typeof tenant.geofenceRadiusMeters === 'number' ? tenant.geofenceRadiusMeters : 100,
+    );
+    setGeofenceAutoPrompt(tenant.geofenceAutoPrompt !== false);
     setTaxLabel(tenant.taxLabel || 'GST');
     setTaxNumber(tenant.taxNumber || '');
     setTaxRate(typeof tenant.taxRate === 'number' ? tenant.taxRate : 0);
@@ -132,6 +138,8 @@ export function SettingsPage() {
         lat,
         lng,
         locationUpdatedAt: lat !== null && lng !== null ? new Date().toISOString() : null,
+        geofenceRadiusMeters,
+        geofenceAutoPrompt,
         taxLabel,
         taxNumber,
         taxRate,
@@ -313,21 +321,24 @@ export function SettingsPage() {
           </FormField>
         </SolidPanel>
 
-        {/* Club Location & Google Maps Directions Pin (Non-Attendance) */}
+        {/* Club GPS Pin, Geofence Check-In & Directions */}
         <SolidPanel className="p-5 space-y-4">
-          <div className="flex items-start justify-between gap-3">
+          <div className="flex flex-wrap items-start justify-between gap-3">
             <div className="flex items-center gap-2.5">
               <MapPin className="h-4 w-4 text-[#82CB15]" />
               <div>
                 <h3 className="font-display text-base font-bold">
-                  Club Address, Public Microsite & Google Maps Directions Pin
+                  Club GPS Pin, Geofence Check-In &amp; Directions
                 </h3>
                 <p className="text-xs text-[#525E56] dark:text-[#9AA39C] mt-0.5">
-                  Used strictly for club discovery and member Google Maps directions — never for background attendance tracking.
+                  Powers on-demand GPS Geofence Check-In inside the Member Pass and directions on your Public Club Microsite.
                 </p>
               </div>
             </div>
-            <StatusBadge label="Google Maps" tone="green" />
+            <StatusBadge
+              label={lat !== null && lng !== null ? `GPS Ready · ${geofenceRadiusMeters}m` : 'Pin Needed'}
+              tone={lat !== null && lng !== null ? 'green' : 'amber'}
+            />
           </div>
 
           <ClubLocationPicker
@@ -336,6 +347,7 @@ export function SettingsPage() {
               formattedAddress: formattedAddress || address,
               lat,
               lng,
+              geofenceRadiusMeters,
             }}
             onChange={(loc) => {
               setPlaceId(loc.placeId ?? null);
@@ -345,6 +357,62 @@ export function SettingsPage() {
               if (loc.formattedAddress && !address) setAddress(loc.formattedAddress);
             }}
           />
+
+          <div className="rounded-xl border border-black/8 dark:border-white/10 bg-black/[0.02] dark:bg-white/[0.03] p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <p className="text-xs font-bold">GPS Check-In Geofence Radius</p>
+                <p className="text-[11px] text-[#525E56] dark:text-[#9AA39C]">
+                  Members must be within this radius of your pinned club entrance to verify GPS check-in.
+                </p>
+              </div>
+              <span className="font-mono text-sm font-extrabold text-[#4D7C0F] dark:text-[#82CB15]">
+                {geofenceRadiusMeters} meters
+              </span>
+            </div>
+
+            <div className="flex flex-col sm:flex-row sm:items-center gap-3">
+              <input
+                type="range"
+                min={50}
+                max={500}
+                step={10}
+                value={geofenceRadiusMeters}
+                onChange={(e) => setGeofenceRadiusMeters(Number(e.target.value))}
+                aria-label="Geofence check-in radius in meters"
+                className="flex-1 accent-[#82CB15] cursor-pointer"
+              />
+              <div className="flex items-center gap-1.5 shrink-0">
+                {[75, 100, 150, 250].map((preset) => (
+                  <button
+                    key={preset}
+                    type="button"
+                    onClick={() => setGeofenceRadiusMeters(preset)}
+                    className={[
+                      'h-8 px-2.5 rounded-lg text-[11px] font-mono font-bold border cursor-pointer transition-colors',
+                      geofenceRadiusMeters === preset
+                        ? 'bg-[#82CB15] text-[#0A0C10] border-[#82CB15]'
+                        : 'border-black/10 dark:border-white/10 text-[#525E56] dark:text-[#9AA39C]',
+                    ].join(' ')}
+                  >
+                    {preset}m
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <label className="flex items-center gap-2.5 text-xs font-medium cursor-pointer pt-1">
+              <input
+                type="checkbox"
+                checked={geofenceAutoPrompt}
+                onChange={(e) => setGeofenceAutoPrompt(e.target.checked)}
+                className="h-4 w-4 accent-[#82CB15] rounded"
+              />
+              <span>
+                Enable GPS Geofence Verification on Member Pass (members verify distance before self check-in)
+              </span>
+            </label>
+          </div>
         </SolidPanel>
 
         {/* Direct UPI & Tax Invoicing */}
