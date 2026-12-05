@@ -1,0 +1,7 @@
+{
+  "firestore": {
+    "database": "ai-studio-fixiagymos-960b1ff5-4fab-4601-b6b1-35c9100046f1",
+    "rules": "firestore.rules",
+    "indexes": "firestore.indexes.json"
+  }
+}

@@ -1,0 +1,228 @@
+import { createGeminiClient, handleGenerateAiPlan } from './aiHandler';
+import {
+  handleBillingStatus,
+  handleCashfreeVerify,
+  handleCreateCashfreeOrder,
+  handleCreateUpiOrder,
+  handlePublicContactSubmit,
+  handleSuperAdminReviewUtr,
+  handleVerifyUpiUtr,
+} from './routes/billingRoutes';
+import {
+  handleBookClass,
+  handleCancelClassBooking,
+  handleJoinTrainerWithInvite,
+  handleMemberUpiCreateOrder,
+  handleMemberUpiVerifyUtr,
+  handleOwnerReviewMemberPayment,
+} from './routes/operationsRoutes';
+
+export interface VercelDispatchRequest {
+  method?: string;
+  url?: string;
+  headers?: Record<string, string | string[] | undefined>;
+  query?: Record<string, string | string[] | undefined>;
+  body?: unknown;
+  ip?: string;
+}
+
+export interface VercelDispatchResponse {
+  status: number;
+  allow?: string;
+  body: unknown;
+}
+
+interface RouteDefinition {
+  method: 'GET' | 'POST';
+  handler: (req: VercelDispatchRequest) => Promise<{ status: number; body: unknown }>;
+}
+
+const getAuthHeader = (headers?: Record<string, string | string[] | undefined>) =>
+  headers?.authorization;
+
+const getClientIp = (req: VercelDispatchRequest): string | undefined => {
+  const forwarded = req.headers?.['x-forwarded-for'];
+  if (Array.isArray(forwarded)) {
+    return forwarded[0];
+  }
+  if (typeof forwarded === 'string' && forwarded.trim()) {
+    return forwarded.split(',')[0]?.trim();
+  }
+  return req.ip;
+};
+
+const ROUTES: Record<string, RouteDefinition> = {
+  '/api/health': {
+    method: 'GET',
+    handler: async () => ({
+      status: 200,
+      body: {
+        ok: true,
+        brand: 'Fixia GMS',
+        aiConfigured: Boolean(createGeminiClient()),
+      },
+    }),
+  },
+  '/api/ai/generate-plan': {
+    method: 'POST',
+    handler: async (req) =>
+      handleGenerateAiPlan({
+        authHeader: getAuthHeader(req.headers),
+        body: req.body,
+      }),
+  },
+  '/api/billing/upi/create-order': {
+    method: 'POST',
+    handler: async (req) =>
+      handleCreateUpiOrder({
+        authHeader: getAuthHeader(req.headers),
+        body: req.body,
+      }),
+  },
+  '/api/billing/upi/verify-utr': {
+    method: 'POST',
+    handler: async (req) =>
+      handleVerifyUpiUtr({
+        authHeader: getAuthHeader(req.headers),
+        body: req.body,
+      }),
+  },
+  '/api/billing/status': {
+    method: 'GET',
+    handler: async (req) =>
+      handleBillingStatus({
+        authHeader: getAuthHeader(req.headers),
+        query: req.query ?? {},
+      }),
+  },
+  '/api/billing/cashfree/create-order': {
+    method: 'POST',
+    handler: async (req) =>
+      handleCreateCashfreeOrder({
+        authHeader: getAuthHeader(req.headers),
+        body: req.body,
+      }),
+  },
+  '/api/billing/cashfree/verify': {
+    method: 'POST',
+    handler: async (req) =>
+      handleCashfreeVerify({
+        authHeader: getAuthHeader(req.headers),
+        body: req.body,
+      }),
+  },
+  '/api/admin/billing/review-utr': {
+    method: 'POST',
+    handler: async (req) =>
+      handleSuperAdminReviewUtr({
+        authHeader: getAuthHeader(req.headers),
+        body: req.body,
+      }),
+  },
+  '/api/public/contact': {
+    method: 'POST',
+    handler: async (req) =>
+      handlePublicContactSubmit({
+        body: req.body,
+        ip: getClientIp(req),
+      }),
+  },
+  '/api/member-payments/upi/create-order': {
+    method: 'POST',
+    handler: async (req) =>
+      handleMemberUpiCreateOrder({
+        authHeader: getAuthHeader(req.headers),
+        body: req.body,
+      }),
+  },
+  '/api/member-payments/upi/verify-utr': {
+    method: 'POST',
+    handler: async (req) =>
+      handleMemberUpiVerifyUtr({
+        authHeader: getAuthHeader(req.headers),
+        body: req.body,
+      }),
+  },
+  '/api/owner/member-payments/review': {
+    method: 'POST',
+    handler: async (req) =>
+      handleOwnerReviewMemberPayment({
+        authHeader: getAuthHeader(req.headers),
+        body: req.body,
+      }),
+  },
+  '/api/classes/book': {
+    method: 'POST',
+    handler: async (req) =>
+      handleBookClass({
+        authHeader: getAuthHeader(req.headers),
+        body: req.body,
+      }),
+  },
+  '/api/classes/cancel': {
+    method: 'POST',
+    handler: async (req) =>
+      handleCancelClassBooking({
+        authHeader: getAuthHeader(req.headers),
+        body: req.body,
+      }),
+  },
+  '/api/onboarding/join-trainer': {
+    method: 'POST',
+    handler: async (req) =>
+      handleJoinTrainerWithInvite({
+        authHeader: getAuthHeader(req.headers),
+        body: req.body,
+      }),
+  },
+};
+
+export function normalizeApiPathname(url?: string, queryRoute?: string | string[]): string {
+  if (url) {
+    try {
+      const parsed = new URL(url, 'http://localhost');
+      const clean = parsed.pathname.replace(/\/+$/, '');
+      if (clean.startsWith('/api')) {
+        return clean;
+      }
+    } catch {
+      // fall through to queryRoute
+    }
+  }
+
+  if (Array.isArray(queryRoute) && queryRoute.length > 0) {
+    return `/api/${queryRoute.join('/')}`.replace(/\/+$/, '');
+  }
+  if (typeof queryRoute === 'string' && queryRoute.trim()) {
+    return `/api/${queryRoute.replace(/^\/+/, '')}`.replace(/\/+$/, '');
+  }
+  return '/api';
+}
+
+export async function dispatchVercelApiRequest(
+  req: VercelDispatchRequest,
+): Promise<VercelDispatchResponse> {
+  const pathname = normalizeApiPathname(req.url, req.query?.route);
+  const route = ROUTES[pathname];
+  if (!route) {
+    return {
+      status: 404,
+      body: { error: `API endpoint not found: ${pathname}` },
+    };
+  }
+
+  const method = (req.method || 'GET').toUpperCase();
+  if (method !== route.method) {
+    return {
+      status: 405,
+      allow: route.method,
+      body: { error: 'Method not allowed.' },
+    };
+  }
+
+  const result = await route.handler(req);
+  return {
+    status: result.status,
+    body: result.body,
+  };
+}
