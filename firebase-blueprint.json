@@ -27,7 +27,7 @@
         },
         "role": {
           "type": "string",
-          "enum": ["super_admin", "owner", "trainer", "member"],
+          "enum": ["super_admin", "owner", "manager", "receptionist", "trainer", "member"],
           "description": "Assigned role within the platform or gym tenant."
         },
         "tenantId": {
@@ -44,6 +44,11 @@
           "type": "string",
           "maxLength": 32,
           "description": "Consumed trainer invite code when joining a gym."
+        },
+        "claimCode": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "Consumed owner claim invite code when claiming a pre-provisioned gym."
         },
         "createdAt": {
           "type": "string",
@@ -148,6 +153,26 @@
           "maxLength": 600,
           "description": "Customizable WhatsApp renewal reminder template."
         },
+        "placeId": { "type": "string", "maxLength": 128 },
+        "formattedAddress": { "type": "string", "maxLength": 240 },
+        "lat": { "type": "number" },
+        "lng": { "type": "number" },
+        "locationUpdatedAt": { "type": "string", "maxLength": 40 },
+        "geofenceRadiusMeters": { "type": "number" },
+        "geofenceAutoPrompt": { "type": "boolean" },
+        "checkOutPromptTemplate": { "type": "string", "maxLength": 600 },
+        "operatingHours": { "type": "string", "maxLength": 160 },
+        "noticeBoard": { "type": "string", "maxLength": 600 },
+        "dailyCheckInLimit": { "type": "number" },
+        "classCancelCutoffMinutes": { "type": "number" },
+        "selfFreezeMaxDays": { "type": "number" },
+        "defaultPtSplitPct": { "type": "number" },
+        "hideTrainerPhone": { "type": "boolean" },
+        "stateCode": { "type": "string", "maxLength": 10 },
+        "customMonthlyRateInr": { "type": "number" },
+        "branchCountAllowed": { "type": "number" },
+        "featureFlags": { "type": "object" },
+        "cashfreeAutoPayEnabled": { "type": "boolean" },
         "createdAt": {
           "type": "string",
           "format": "date-time",
@@ -307,6 +332,9 @@
           "type": "string",
           "maxLength": 40
         },
+        "locationConsentEnabled": {
+          "type": "boolean"
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"
@@ -414,7 +442,15 @@
         },
         "method": {
           "type": "string",
-          "enum": ["qr", "staff", "QR", "Manual"]
+          "enum": ["Geofence", "Manual", "Biometric", "staff"]
+        },
+        "status": {
+          "type": "string",
+          "enum": ["checked_in", "checked_out"]
+        },
+        "dateIso": {
+          "type": "string",
+          "maxLength": 20
         },
         "checkInTime": {
           "type": "string",
@@ -424,6 +460,30 @@
           "type": "string",
           "format": "date-time"
         },
+        "checkOutTime": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "checkedOutAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "durationMinutes": {
+          "type": "number"
+        },
+        "checkInLat": { "type": "number" },
+        "checkInLng": { "type": "number" },
+        "checkInDistanceM": { "type": "number" },
+        "checkOutLat": { "type": "number" },
+        "checkOutLng": { "type": "number" },
+        "checkOutDistanceM": { "type": "number" },
+        "checkInPromptMessage": { "type": "string", "maxLength": 600 },
+        "checkOutPromptMessage": { "type": "string", "maxLength": 600 },
+        "checkOutConfirmationStatus": {
+          "type": "string",
+          "enum": ["pending", "confirmed", "still_inside"]
+        },
+        "deviceId": { "type": "string", "maxLength": 80 },
         "createdAt": {
           "type": "string",
           "format": "date-time"
@@ -653,6 +713,7 @@
         "trainerUid": { "type": "string", "maxLength": 128 },
         "memberId": { "type": "string", "maxLength": 128 },
         "sessionDate": { "type": "string", "maxLength": 20 },
+        "packId": { "type": "string", "maxLength": 128 },
         "status": { "type": "string", "enum": ["scheduled", "completed", "cancelled"] }
       },
       "required": ["tenantId", "trainerUid", "memberId", "sessionDate", "status"]
@@ -729,6 +790,109 @@
         "status": { "type": "string", "enum": ["new", "contacted", "onboarded"] }
       },
       "required": ["gymName", "ownerName", "email", "status"]
+    },
+    "OwnerClaimInvite": {
+      "title": "OwnerClaimInvite",
+      "description": "Super Admin generated claim code linking a provisioned gym to an owner account.",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string", "maxLength": 40 },
+        "tenantId": { "type": "string", "maxLength": 128 },
+        "ownerEmail": { "type": "string", "maxLength": 254 },
+        "status": { "type": "string", "enum": ["pending", "claimed", "revoked"] }
+      },
+      "required": ["code", "tenantId", "ownerEmail", "status"]
+    },
+    "Branch": {
+      "title": "Branch",
+      "description": "Multi-branch location under a gym tenant.",
+      "type": "object",
+      "properties": {
+        "tenantId": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 120 },
+        "city": { "type": "string", "maxLength": 80 }
+      },
+      "required": ["tenantId", "name", "city"]
+    },
+    "PtPack": {
+      "title": "PtPack",
+      "description": "Member personal training session pack credit ledger.",
+      "type": "object",
+      "properties": {
+        "tenantId": { "type": "string", "maxLength": 128 },
+        "memberId": { "type": "string", "maxLength": 128 },
+        "totalSessions": { "type": "number" },
+        "remainingSessions": { "type": "number" }
+      },
+      "required": ["tenantId", "memberId", "totalSessions", "remainingSessions"]
+    },
+    "BodyMetric": {
+      "title": "BodyMetric",
+      "description": "Member body composition and 1RM PR log entry.",
+      "type": "object",
+      "properties": {
+        "tenantId": { "type": "string", "maxLength": 128 },
+        "memberId": { "type": "string", "maxLength": 128 },
+        "recordedDate": { "type": "string", "maxLength": 20 }
+      },
+      "required": ["tenantId", "memberId", "recordedDate"]
+    },
+    "FreezeRequest": {
+      "title": "FreezeRequest",
+      "description": "Membership freeze hold extension audit record.",
+      "type": "object",
+      "properties": {
+        "tenantId": { "type": "string", "maxLength": 128 },
+        "memberId": { "type": "string", "maxLength": 128 },
+        "days": { "type": "number" },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] }
+      },
+      "required": ["tenantId", "memberId", "days", "status"]
+    },
+    "ClassWaitlist": {
+      "title": "ClassWaitlist",
+      "description": "FIFO waitlist entry for full group classes.",
+      "type": "object",
+      "properties": {
+        "tenantId": { "type": "string", "maxLength": 128 },
+        "classId": { "type": "string", "maxLength": 128 },
+        "memberId": { "type": "string", "maxLength": 128 },
+        "status": { "type": "string", "enum": ["waiting", "promoted", "cancelled"] }
+      },
+      "required": ["tenantId", "classId", "memberId", "status"]
+    },
+    "WorkoutTemplate": {
+      "title": "WorkoutTemplate",
+      "description": "Reusable coach workout & diet template.",
+      "type": "object",
+      "properties": {
+        "tenantId": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "maxLength": 160 }
+      },
+      "required": ["tenantId", "title"]
+    },
+    "DailyHabit": {
+      "title": "DailyHabit",
+      "description": "Member daily water, steps, sleep, and workout checklist.",
+      "type": "object",
+      "properties": {
+        "tenantId": { "type": "string", "maxLength": 128 },
+        "memberId": { "type": "string", "maxLength": 128 },
+        "dateIso": { "type": "string", "maxLength": 20 }
+      },
+      "required": ["tenantId", "memberId", "dateIso"]
+    },
+    "StaffInviteCode": {
+      "title": "StaffInviteCode",
+      "description": "Non-PII exact-key lookup record validating active staff invite codes.",
+      "type": "object",
+      "properties": {
+        "tenantId": { "type": "string", "maxLength": 128 },
+        "inviteId": { "type": "string", "maxLength": 128 },
+        "role": { "type": "string", "enum": ["trainer", "manager", "receptionist"] },
+        "isActive": { "type": "boolean" }
+      },
+      "required": ["tenantId", "inviteId", "role", "isActive"]
     }
   },
   "firestore": {
@@ -743,6 +907,14 @@
     "/tenantSlugs/{slug}": {
       "schema": { "$ref": "#/entities/TenantSlug" },
       "description": "Slug-to-tenantId lookup table for joining an existing gym."
+    },
+    "/ownerClaimInvites/{inviteId}": {
+      "schema": { "$ref": "#/entities/OwnerClaimInvite" },
+      "description": "Super Admin issued claim invites for pre-provisioned gym workspaces."
+    },
+    "/staffInviteCodes/{code}": {
+      "schema": { "$ref": "#/entities/StaffInviteCode" },
+      "description": "Non-PII exact-key lookup table for staff invite code verification and consumption."
     },
     "/tenants/{tenantId}/plans/{planId}": {
       "schema": { "$ref": "#/entities/Plan" },
@@ -762,7 +934,7 @@
     },
     "/tenants/{tenantId}/attendance/{attendanceId}": {
       "schema": { "$ref": "#/entities/Attendance" },
-      "description": "Check-in attendance logs scoped strictly to a tenant."
+      "description": "Geofence, manual, and biometric attendance logs scoped strictly to a tenant."
     },
     "/tenants/{tenantId}/leads/{leadId}": {
       "schema": { "$ref": "#/entities/Lead" },
@@ -774,7 +946,7 @@
     },
     "/tenants/{tenantId}/trainerInvites/{inviteId}": {
       "schema": { "$ref": "#/entities/TrainerInvite" },
-      "description": "Owner-generated single-use invite codes for onboarding trainers."
+      "description": "Owner-generated single-use invite codes for onboarding staff."
     },
     "/tenants/{tenantId}/ptSessions/{sessionId}": {
       "schema": { "$ref": "#/entities/PtSession" },
@@ -791,6 +963,34 @@
     "/tenants/{tenantId}/classBookings/{bookingId}": {
       "schema": { "$ref": "#/entities/ClassBooking" },
       "description": "Member class seat reservations scoped to a tenant."
+    },
+    "/tenants/{tenantId}/branches/{branchId}": {
+      "schema": { "$ref": "#/entities/Branch" },
+      "description": "Multi-branch locations under a gym tenant."
+    },
+    "/tenants/{tenantId}/ptPacks/{packId}": {
+      "schema": { "$ref": "#/entities/PtPack" },
+      "description": "PT session credit packs under a gym tenant."
+    },
+    "/tenants/{tenantId}/bodyMetrics/{metricId}": {
+      "schema": { "$ref": "#/entities/BodyMetric" },
+      "description": "Member body composition and 1RM PR logs."
+    },
+    "/tenants/{tenantId}/freezeRequests/{requestId}": {
+      "schema": { "$ref": "#/entities/FreezeRequest" },
+      "description": "Membership freeze hold requests."
+    },
+    "/tenants/{tenantId}/classWaitlists/{waitId}": {
+      "schema": { "$ref": "#/entities/ClassWaitlist" },
+      "description": "FIFO waitlist queue for full classes."
+    },
+    "/tenants/{tenantId}/workoutTemplates/{templateId}": {
+      "schema": { "$ref": "#/entities/WorkoutTemplate" },
+      "description": "Reusable coach workout templates."
+    },
+    "/tenants/{tenantId}/dailyHabits/{habitId}": {
+      "schema": { "$ref": "#/entities/DailyHabit" },
+      "description": "Member daily wellness habits checklist."
     },
     "/saasPayments/{paymentId}": {
       "schema": { "$ref": "#/entities/SaasPayment" },

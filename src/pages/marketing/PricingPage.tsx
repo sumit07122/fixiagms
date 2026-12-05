@@ -5,7 +5,7 @@ import type { MarketingOutletContext } from '../../components/marketing/Marketin
 const INCLUDED_FEATURES = [
   'Unlimited active & archived gym members',
   'Unlimited trainer accounts via private invite codes',
-  'QR gate check-in & front-desk quick check-in',
+  'Gym Pulse attendance, digital pass & front-desk quick check-in',
   'Direct Member UPI fee collection + UTR approval queue',
   '1-tap WhatsApp renewal alerts & walk-in enquiry CRM',
   'Group class scheduling & automatic capacity bookings',
@@ -148,7 +148,7 @@ export function PricingPage() {
                     </li>
                     <li className="flex items-start gap-2">
                       <CheckCircle2 className="h-4 w-4 text-[#82cb15] shrink-0 mt-0.5" />
-                      <span>Zero hardware — phone QR passes work from day 1</span>
+                      <span>Zero hardware — digital pass &amp; front desk work from day 1</span>
                     </li>
                     <li className="flex items-start gap-2">
                       <CheckCircle2 className="h-4 w-4 text-[#82cb15] shrink-0 mt-0.5" />

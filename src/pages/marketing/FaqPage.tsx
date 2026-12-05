@@ -14,7 +14,7 @@ const FAQ_ITEMS = [
   },
   {
     q: 'Do I need to buy fingerprint or biometric hardware?',
-    a: 'No expensive hardware is needed. Every member receives a personal Digital QR Pass on their phone, and your front desk can scan it with any phone or webcam—or check members in with one tap by searching their name or phone number.',
+    a: 'No expensive hardware is needed. Use fast front-desk member search, digital member pass check-ins, and class roster check-ins right out of the box—or connect existing biometric readers via our webhook bridge anytime.',
   },
   {
     q: 'Can I import my existing gym members from Excel or another software?',

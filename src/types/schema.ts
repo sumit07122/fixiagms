@@ -1,6 +1,12 @@
 import type { Timestamp } from 'firebase/firestore';
 
-export type UserRole = 'super_admin' | 'owner' | 'trainer' | 'member';
+export type UserRole =
+  | 'super_admin'
+  | 'owner'
+  | 'manager'
+  | 'receptionist'
+  | 'trainer'
+  | 'member';
 export type SaasPlan = 'all_in_one' | 'starter' | 'pro';
 export type SubscriptionStatus = 'trialing' | 'active' | 'expired';
 export type TenantStatus = 'active' | 'suspended';
@@ -10,6 +16,7 @@ export type PaymentMethod =
   | 'UPI'
   | 'Cash'
   | 'Card'
+  | 'Wallet'
   | 'upi'
   | 'card'
   | 'cash'
@@ -37,8 +44,10 @@ export type GymClassCategory =
   | 'MMA'
   | 'Cardio';
 export type GymClassStatus = 'scheduled' | 'cancelled';
-export type ClassBookingStatus = 'booked' | 'cancelled';
-export type AttendanceMethod = 'QR' | 'Manual' | 'qr' | 'staff';
+export type ClassBookingStatus = 'booked' | 'cancelled' | 'attended' | 'no_show';
+export type AttendanceMethod = 'Geofence' | 'Manual' | 'Biometric' | 'staff';
+export type AttendanceSessionStatus = 'checked_in' | 'checked_out';
+export type CheckOutConfirmationStatus = 'pending' | 'confirmed' | 'still_inside';
 export type LeadStage = 'New Inquiry' | 'Trial Scheduled' | 'Follow-Up' | 'Converted';
 export type LeadStatus =
   | LeadStage
@@ -47,7 +56,7 @@ export type LeadStatus =
   | 'trial'
   | 'converted'
   | 'lost';
-export type LeadSource = 'Walk-in' | 'Instagram' | 'Referral' | 'Google';
+export type LeadSource = 'Walk-in' | 'Instagram' | 'Referral' | 'Google' | 'Microsite';
 export type SessionStatus = 'scheduled' | 'completed' | 'cancelled';
 export type InquiryStatus = 'new' | 'contacted' | 'onboarded';
 
@@ -57,9 +66,21 @@ export interface UserProfile {
   email: string;
   role: UserRole;
   tenantId: string | null;
+  branchId?: string | null;
   memberId?: string | null;
   trainerInviteCode?: string | null;
   createdAt: Timestamp | string;
+}
+
+export interface TenantFeatureFlags {
+  geofenceAttendance?: boolean;
+  aiCoach?: boolean;
+  erpFinance?: boolean;
+  posStore?: boolean;
+  biometricBridge?: boolean;
+  publicMicrosite?: boolean;
+  cashfreeAutoPay?: boolean;
+  multiBranch?: boolean;
 }
 
 export interface Tenant {
@@ -74,6 +95,8 @@ export interface Tenant {
   onboardingFeePaid?: boolean;
   onboardingFeeInr?: number;
   monthlyRateInr?: number;
+  customMonthlyRateInr?: number | null;
+  branchCountAllowed?: number;
   trialEndsAt?: Timestamp | string | null;
   currentPeriodEnd?: Timestamp | string | null;
   lastPaymentAt?: Timestamp | string | null;
@@ -83,10 +106,60 @@ export interface Tenant {
   primaryColor: string;
   address?: string | null;
   phone?: string | null;
+  stateCode?: string | null;
   taxLabel?: string | null;
   taxNumber?: string | null;
   taxRate?: number | null;
   whatsappTemplate?: string | null;
+  // Google Maps & Geofence Attendance configuration
+  placeId?: string | null;
+  formattedAddress?: string | null;
+  lat?: number | null;
+  lng?: number | null;
+  locationUpdatedAt?: string | null;
+  geofenceRadiusMeters?: number;
+  geofenceAutoPrompt?: boolean;
+  checkOutPromptTemplate?: string | null;
+  // V2 Club Operations & Policies
+  operatingHours?: string | null;
+  noticeBoard?: string | null;
+  dailyCheckInLimit?: number;
+  classCancelCutoffMinutes?: number;
+  selfFreezeMaxDays?: number;
+  defaultPtSplitPct?: number;
+  hideTrainerPhone?: boolean;
+  cashfreeAutoPayEnabled?: boolean;
+  featureFlags?: TenantFeatureFlags;
+  createdAt: Timestamp | string;
+}
+
+export interface Branch {
+  id: string;
+  tenantId: string;
+  name: string;
+  city: string;
+  address?: string | null;
+  formattedAddress?: string | null;
+  placeId?: string | null;
+  lat?: number | null;
+  lng?: number | null;
+  geofenceRadiusMeters?: number;
+  phone?: string | null;
+  isDefault?: boolean;
+  createdAt: Timestamp | string;
+}
+
+export interface OwnerClaimInvite {
+  id: string;
+  code: string;
+  tenantId: string;
+  tenantName: string;
+  ownerEmail: string;
+  ownerName: string;
+  status: 'pending' | 'claimed' | 'revoked';
+  claimedByUid?: string | null;
+  claimedAt?: string | null;
+  createdByUid: string;
   createdAt: Timestamp | string;
 }
 
@@ -94,6 +167,7 @@ export interface TrainerInvite {
   id: string;
   tenantId: string;
   code: string;
+  role?: 'trainer' | 'manager' | 'receptionist';
   label?: string | null;
   allowedEmail?: string | null;
   isActive: boolean;
@@ -112,12 +186,15 @@ export interface Plan {
   currency: CurrencyCode;
   description: string;
   isActive: boolean;
+  isFamilyBundle?: boolean;
+  bundleSize?: number;
   createdAt: Timestamp | string;
 }
 
 export interface Member {
   id: string;
   tenantId: string;
+  branchId?: string | null;
   uid?: string | null;
   name: string;
   email: string;
@@ -130,17 +207,45 @@ export interface Member {
   qrCodeToken?: string;
   lastReminderSentAt?: string | null;
   claimedLookupKey?: string | null;
+  locationConsentEnabled?: boolean;
+  frozenUntil?: string | null;
+  freezeUntil?: string | null;
+  freezeDaysUsed?: number;
+  referralCode?: string | null;
+  referredByCode?: string | null;
+  waiverSignedAt?: string | null;
+  parqCompleted?: boolean;
+  parqCompletedAt?: string | null;
+  leaderboardOptIn?: boolean;
+  assignedTrainerUid?: string | null;
+  familyGroupId?: string | null;
   createdAt: Timestamp | string;
 }
 
 export interface Attendance {
   id: string;
   tenantId: string;
+  branchId?: string | null;
   memberId: string;
   memberName: string;
   method: AttendanceMethod;
+  status?: AttendanceSessionStatus;
+  dateIso?: string | null;
   checkInTime?: string;
   checkedInAt: Timestamp | string;
+  checkOutTime?: string | null;
+  checkedOutAt?: Timestamp | string | null;
+  durationMinutes?: number | null;
+  checkInLat?: number | null;
+  checkInLng?: number | null;
+  checkInDistanceM?: number | null;
+  checkOutLat?: number | null;
+  checkOutLng?: number | null;
+  checkOutDistanceM?: number | null;
+  checkInPromptMessage?: string | null;
+  checkOutPromptMessage?: string | null;
+  checkOutConfirmationStatus?: CheckOutConfirmationStatus | null;
+  deviceId?: string | null;
   createdAt: Timestamp | string;
 }
 
@@ -157,12 +262,14 @@ export interface Payment {
   status: PaymentStatus;
   paidAt?: string;
   invoiceNo?: string;
-  // Immutable invoice tax snapshot captured at payment creation time
   taxLabel?: string | null;
   taxNumber?: string | null;
   taxRate?: number | null;
   subtotal?: number | null;
   taxAmount?: number | null;
+  cgstAmount?: number | null;
+  sgstAmount?: number | null;
+  igstAmount?: number | null;
   gateway?: string | null;
   gatewayOrderId?: string | null;
   gatewayPaymentId?: string | null;
@@ -189,18 +296,108 @@ export interface PtSession {
   id: string;
   tenantId: string;
   trainerUid: string;
-  trainerName: string;
+  trainerName?: string | null;
   memberId: string;
   memberName: string;
-  sessionDate: string; // YYYY-MM-DD
-  startTime: string; // HH:mm
-  durationMin: number;
+  sessionDate?: string;
+  startTime?: string;
+  scheduledDate?: string;
+  scheduledTime?: string;
+  durationMin?: number;
+  durationMins?: number;
   focus: string;
   sessionFee?: number;
   trainerSplitPct?: number;
+  packId?: string | null;
   notes?: string | null;
   status: SessionStatus;
   createdAt: Timestamp | string;
+}
+
+export interface PtPack {
+  id: string;
+  tenantId: string;
+  memberId: string;
+  memberName: string;
+  trainerUid?: string | null;
+  trainerName?: string | null;
+  packName: string;
+  totalSessions: number;
+  remainingSessions: number;
+  priceInr: number;
+  expiryDate?: string | null;
+  status: 'active' | 'exhausted' | 'expired';
+  createdAt: Timestamp | string;
+}
+
+export interface BodyMetric {
+  id: string;
+  tenantId: string;
+  memberId: string;
+  memberName: string;
+  recordedByUid: string;
+  recordedAt: string;
+  weightKg?: number | null;
+  bodyFatPct?: number | null;
+  chestCm?: number | null;
+  waistCm?: number | null;
+  squat1RmKg?: number | null;
+  bench1RmKg?: number | null;
+  deadlift1RmKg?: number | null;
+  notes?: string | null;
+  createdAt: Timestamp | string;
+}
+
+export interface FreezeRequest {
+  id: string;
+  tenantId: string;
+  memberId: string;
+  memberName: string;
+  days: number;
+  startDate: string;
+  endDate: string;
+  reason?: string | null;
+  status: 'approved' | 'pending' | 'rejected';
+  createdAt: Timestamp | string;
+}
+
+export interface ClassWaitlist {
+  id: string;
+  tenantId: string;
+  classId: string;
+  classTitle: string;
+  dateIso?: string;
+  startTime?: string;
+  memberId: string;
+  memberUid?: string | null;
+  memberName: string;
+  status: 'waiting' | 'promoted' | 'cancelled';
+  createdAt: Timestamp | string;
+}
+
+export interface WorkoutTemplate {
+  id: string;
+  tenantId: string;
+  trainerUid: string;
+  title: string;
+  goal: string;
+  daysPerWeek: number;
+  summary: string;
+  planPayloadJson: string;
+  createdAt: Timestamp | string;
+}
+
+export interface DailyHabit {
+  id: string;
+  tenantId: string;
+  memberId: string;
+  dateIso: string;
+  waterLitres: number;
+  stepsCount: number;
+  sleepHours: number;
+  workoutDone: boolean;
+  challengeName?: string | null;
+  updatedAt: Timestamp | string;
 }
 
 export interface SaasPayment {
@@ -240,18 +437,20 @@ export interface PlatformBillingConfig {
   supportEmail: string;
   supportPhone?: string | null;
   registeredAddress?: string | null;
+  globalFeatureFlags?: TenantFeatureFlags;
   updatedAt?: Timestamp | string | null;
 }
 
 export interface GymClass {
   id: string;
   tenantId: string;
+  branchId?: string | null;
   title: string;
   category: GymClassCategory;
   instructorUid?: string | null;
   instructorName: string;
-  dateIso: string; // YYYY-MM-DD
-  startTime: string; // HH:mm
+  dateIso: string;
+  startTime: string;
   durationMin: number;
   capacity: number;
   bookedCount: number;
@@ -279,10 +478,20 @@ export interface WorkoutLog {
   memberId: string;
   memberUid?: string | null;
   workoutId: string;
-  dateIso: string; // YYYY-MM-DD
-  completedKeys: string[];
-  totalExercises: number;
+  dateIso: string;
+  completedKeys?: string[];
+  completedExerciseKeys?: string[];
+  totalExercises?: number;
   updatedAt: Timestamp | string;
+}
+
+export interface TenantSlug {
+  tenantId: string;
+  slug: string;
+  name: string;
+  city?: string | null;
+  status?: TenantStatus | null;
+  ownerUid: string;
   createdAt: Timestamp | string;
 }
 
@@ -290,11 +499,15 @@ export interface OnboardingInquiry {
   id: string;
   gymName: string;
   ownerName: string;
+  city: string;
+  phone: string;
   email: string;
-  phone?: string | null;
-  memberScale: string;
+  memberCountBand?: string;
+  memberScale?: string;
+  source?: string | null;
   notes?: string | null;
   status: InquiryStatus;
+  convertedTenantId?: string | null;
   createdAt: Timestamp | string;
 }
 
@@ -379,9 +592,127 @@ export interface WorkoutPlan extends GeneratedWorkoutPlan {
   createdAt: Timestamp | string;
 }
 
-/**
- * Schema bounds mirrored directly from firebase-blueprint.json & firestore.rules.
- */
+// Cloud SQL ERP Record DTOs
+export interface ExpenseRecord {
+  id: string;
+  tenantId: string;
+  branchId?: string | null;
+  category: string;
+  title: string;
+  vendor?: string | null;
+  amountInr: number;
+  expenseDate: string;
+  notes?: string | null;
+  createdAt: string;
+}
+
+export interface PtSettlementRecord {
+  id: string;
+  tenantId: string;
+  trainerUid: string;
+  trainerName: string;
+  periodMonth: string;
+  totalSessions: number;
+  grossRevenueInr: number;
+  trainerShareInr: number;
+  status: string;
+  referenceNote?: string | null;
+  settledAt?: string | null;
+}
+
+export interface InstallmentRecord {
+  id: string;
+  tenantId: string;
+  memberId: string;
+  memberName: string;
+  planName: string;
+  installmentNo: number;
+  totalInstallments: number;
+  amountInr: number;
+  dueDate: string;
+  status: string;
+  paidAt?: string | null;
+  paymentMethod?: string | null;
+}
+
+export interface PosProductRecord {
+  id: string;
+  tenantId: string;
+  branchId?: string | null;
+  sku?: string | null;
+  name: string;
+  category: string;
+  priceInr: number;
+  stockQty: number;
+  lowStockThreshold: number;
+  isActive: boolean;
+}
+
+export interface PosSaleRecord {
+  id: string;
+  tenantId: string;
+  productId: string;
+  productName: string;
+  memberId?: string | null;
+  memberName?: string | null;
+  qty: number;
+  unitPriceInr: number;
+  totalInr: number;
+  paymentMethod: string;
+  soldAt: string;
+}
+
+export interface WalletTxRecord {
+  id: string;
+  tenantId: string;
+  memberId: string;
+  memberName: string;
+  txType: 'credit' | 'debit';
+  amountInr: number;
+  reason: string;
+  createdAt: string;
+}
+
+export interface LockerRecord {
+  id: string;
+  tenantId: string;
+  branchId?: string | null;
+  lockerNumber: string;
+  memberId?: string | null;
+  memberName?: string | null;
+  monthlyFeeInr: number;
+  startDate?: string | null;
+  endDate?: string | null;
+  status: 'available' | 'occupied' | 'maintenance';
+  notes?: string | null;
+}
+
+export interface EquipmentTicketRecord {
+  id: string;
+  tenantId: string;
+  branchId?: string | null;
+  equipmentName: string;
+  assetCode?: string | null;
+  issueSummary: string;
+  priority: 'low' | 'medium' | 'high';
+  status: 'open' | 'in_progress' | 'resolved';
+  reportedByName?: string | null;
+  resolutionNotes?: string | null;
+  createdAt: string;
+}
+
+export interface AuditLogRecord {
+  id: number;
+  actorUid: string;
+  actorEmail?: string | null;
+  actorRole: string;
+  action: string;
+  targetTenantId?: string | null;
+  targetEntityId?: string | null;
+  detailsJson?: string | null;
+  createdAt: string;
+}
+
 export const SCHEMA_LIMITS = {
   idMaxLength: 128,
   idPattern: /^[a-zA-Z0-9_-]+$/,

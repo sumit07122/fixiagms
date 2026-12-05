@@ -931,6 +931,7 @@ export async function handlePublicContactSubmit(
   const inquiry: Omit<OnboardingInquiry, 'id'> = {
     gymName: data.gymName,
     ownerName,
+    city: (data.city || '').trim(),
     email: data.email,
     phone: data.phone,
     memberScale: data.memberScale || data.memberCountRange || '1-100',

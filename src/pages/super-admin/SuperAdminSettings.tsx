@@ -2,10 +2,19 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { useOutletContext } from 'react-router-dom';
 import { CheckCircle2, Loader2, QrCode, Save, ShieldCheck } from 'lucide-react';
 import type { SuperAdminOutletContext } from './SuperAdminLayout';
+import {
+  ActionButton,
+  FormField,
+  PageHeader,
+  SolidPanel,
+  StatusBadge,
+} from '../../components/ui/LiquidGlass';
+import { useToast } from '../../components/ui/ToastProvider';
 
 export function SuperAdminSettings() {
   const { platformConfig, updatingId, notice, savePlatformConfig } =
     useOutletContext<SuperAdminOutletContext>();
+  const { toast } = useToast();
 
   const [merchantName, setMerchantName] = useState(platformConfig.merchantName);
   const [upiVpa, setUpiVpa] = useState(platformConfig.upiVpa);
@@ -50,29 +59,31 @@ export function SuperAdminSettings() {
         supportPhone: supportPhone.trim() || null,
         registeredAddress: registeredAddress.trim() || null,
       });
+      toast('Saved platform UPI & gateway settings.', 'success');
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to save platform settings.');
+      const msg = err instanceof Error ? err.message : 'Unable to save platform settings.';
+      setError(msg);
+      toast(msg, 'error');
     }
   };
 
+  const inputClass =
+    'w-full h-10 rounded-xl border border-black/10 dark:border-white/10 bg-zinc-50 dark:bg-[#0A0C10] px-3.5 text-sm text-zinc-950 dark:text-[#F5F7F5] focus:outline-none focus:ring-2 focus:ring-[#82CB15]/50';
+
   return (
     <div className="space-y-6 max-w-4xl">
-      <div>
-        <p className="text-xs font-semibold uppercase tracking-wider text-[#65a30d] dark:text-[#82cb15]">
-          Platform Billing &amp; Gateway Settings
-        </p>
-        <h2 className="text-2xl font-bold tracking-tight mt-1">Fixia GMS Platform Settings</h2>
-        <p className="text-sm text-zinc-600 dark:text-zinc-400 mt-1">
-          Configure your UPI merchant collection VPA, payment gateways, and official support identity.
-        </p>
-      </div>
+      <PageHeader
+        eyebrow="Platform Billing & Gateways"
+        title="Fixia GymOS Platform Settings"
+        subtitle="Configure your platform UPI merchant VPA, payment gateways, and official support identity."
+      />
 
       {notice && (
         <div
           role="status"
-          className="rounded-xl border border-[#82cb15]/40 bg-[#82cb15]/10 px-4 py-3 text-sm flex items-center gap-2 text-zinc-900 dark:text-zinc-100"
+          className="rounded-xl border border-[#82CB15]/35 bg-[#82CB15]/10 px-4 py-3 text-sm flex items-center gap-2 text-zinc-900 dark:text-[#F5F7F5]"
         >
-          <CheckCircle2 className="h-4 w-4 text-[#82cb15] shrink-0" />
+          <CheckCircle2 className="h-4 w-4 text-[#82CB15] shrink-0" />
           <span>{notice}</span>
         </div>
       )}
@@ -80,177 +91,151 @@ export function SuperAdminSettings() {
       {error && (
         <div
           role="alert"
-          className="rounded-xl border border-red-200 dark:border-red-900 bg-red-50 dark:bg-red-950/40 px-4 py-3 text-sm text-red-700 dark:text-red-300"
+          className="rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-700 dark:text-red-300"
         >
           {error}
         </div>
       )}
 
       {/* Canonical Flat Pricing Readout */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-        <div className="rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#12151c] p-6 space-y-3">
-          <div className="flex items-center justify-between">
-            <h3 className="text-base font-semibold">Standard Fixia GMS Pricing</h3>
-            <span className="text-xs font-mono text-[#65a30d] dark:text-[#82cb15]">No GST</span>
-          </div>
-          <div className="divide-y divide-zinc-200 dark:divide-zinc-800 text-sm">
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <SolidPanel
+          title="Standard Flat SaaS Pricing"
+          action={<StatusBadge tone="lime">0% GST</StatusBadge>}
+        >
+          <div className="divide-y divide-black/[0.06] dark:divide-white/[0.06] text-sm">
             <div className="py-2.5 flex items-center justify-between">
-              <span className="text-zinc-600 dark:text-zinc-400">Free Trial Window</span>
+              <span className="text-zinc-600 dark:text-[#9AA39C]">Free Trial Window</span>
               <span className="font-mono font-semibold tabular-nums">14 Days</span>
             </div>
             <div className="py-2.5 flex items-center justify-between">
-              <span className="text-zinc-600 dark:text-zinc-400">One-Time Onboarding (incl. M1)</span>
+              <span className="text-zinc-600 dark:text-[#9AA39C]">One-Time Onboarding (incl. M1)</span>
               <span className="font-mono font-semibold tabular-nums">₹4,999</span>
             </div>
             <div className="py-2.5 flex items-center justify-between">
-              <span className="text-zinc-600 dark:text-zinc-400">Monthly Subscription</span>
-              <span className="font-mono font-semibold tabular-nums text-[#65a30d] dark:text-[#82cb15]">
+              <span className="text-zinc-600 dark:text-[#9AA39C]">Monthly Subscription</span>
+              <span className="font-mono font-semibold tabular-nums text-[#4D7C0F] dark:text-[#82CB15]">
                 ₹999 / month
               </span>
             </div>
           </div>
-        </div>
+        </SolidPanel>
 
-        <div className="rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#12151c] p-6 space-y-3">
-          <div className="flex items-center gap-2">
-            <ShieldCheck className="h-4 w-4 text-[#82cb15]" />
-            <h3 className="text-base font-semibold">Workspace Security Posture</h3>
-          </div>
-          <p className="text-sm text-zinc-600 dark:text-zinc-400 leading-relaxed">
-            Every gym&apos;s members, attendance, fee payments, classes, and workout plans are isolated
-            per club with server-verified subscription pricing and duplicate UTR protection.
+        <SolidPanel
+          title="Workspace Security Posture"
+          action={<ShieldCheck className="h-4 w-4 text-[#82CB15]" />}
+        >
+          <p className="text-sm text-zinc-600 dark:text-[#9AA39C] leading-relaxed">
+            Every gym&apos;s members, attendance, fee payments, classes, and workout plans are strictly
+            isolated per club with server-verified subscription pricing and duplicate UTR protection.
           </p>
-        </div>
+        </SolidPanel>
       </div>
 
       {/* Editable Platform UPI & Gateway Config */}
-      <form
-        onSubmit={(e) => void handleSubmit(e)}
-        className="rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#12151c] p-6 space-y-5"
+      <SolidPanel
+        title="Platform Collection & Merchant Details"
+        subtitle="Changes apply immediately to all club subscription checkout screens"
+        action={<QrCode className="h-4 w-4 text-[#82CB15]" />}
       >
-        <div className="flex items-center gap-2 pb-3 border-b border-zinc-200 dark:border-zinc-800">
-          <QrCode className="h-4 w-4 text-[#82cb15]" />
-          <h3 className="text-base font-bold">Platform Collection &amp; Merchant Details</h3>
-        </div>
+        <form onSubmit={(e) => void handleSubmit(e)} className="space-y-5">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <FormField label="Platform Receiving UPI ID (VPA)" htmlFor="sa-vpa">
+              <input
+                id="sa-vpa"
+                type="text"
+                required
+                value={upiVpa}
+                onChange={(e) => setUpiVpa(e.target.value)}
+                placeholder="fixiagms@nyes"
+                className={`${inputClass} font-mono`}
+              />
+            </FormField>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <div className="space-y-1.5">
-            <label htmlFor="sa-vpa" className="text-xs font-semibold">
-              Platform Receiving UPI ID (VPA)
-            </label>
+            <FormField label="UPI Display Payee Name" htmlFor="sa-payee">
+              <input
+                id="sa-payee"
+                type="text"
+                required
+                value={upiPayeeName}
+                onChange={(e) => setUpiPayeeName(e.target.value)}
+                placeholder="Fixia GMS"
+                className={inputClass}
+              />
+            </FormField>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <FormField label="Merchant Brand Name" htmlFor="sa-merchant">
+              <input
+                id="sa-merchant"
+                type="text"
+                required
+                value={merchantName}
+                onChange={(e) => setMerchantName(e.target.value)}
+                className={inputClass}
+              />
+            </FormField>
+            <FormField label="Support Email" htmlFor="sa-email">
+              <input
+                id="sa-email"
+                type="email"
+                required
+                value={supportEmail}
+                onChange={(e) => setSupportEmail(e.target.value)}
+                className={inputClass}
+              />
+            </FormField>
+            <FormField label="Support Phone" htmlFor="sa-phone">
+              <input
+                id="sa-phone"
+                type="tel"
+                value={supportPhone}
+                onChange={(e) => setSupportPhone(e.target.value)}
+                className={`${inputClass} font-mono`}
+              />
+            </FormField>
+          </div>
+
+          <FormField label="Registered Business Address (KYC)" htmlFor="sa-address">
             <input
-              id="sa-vpa"
+              id="sa-address"
               type="text"
-              required
-              value={upiVpa}
-              onChange={(e) => setUpiVpa(e.target.value)}
-              placeholder="fixiagms@nyes"
-              className="w-full h-11 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#0a0c10] px-3.5 text-sm font-mono"
+              value={registeredAddress}
+              onChange={(e) => setRegisteredAddress(e.target.value)}
+              className={inputClass}
             />
-          </div>
+          </FormField>
 
-          <div className="space-y-1.5">
-            <label htmlFor="sa-payee" className="text-xs font-semibold">
-              UPI Display Payee Name
+          <div className="flex flex-wrap items-center gap-6 pt-1">
+            <label className="inline-flex items-center gap-2 text-sm text-zinc-800 dark:text-zinc-200 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={enableManualUpi}
+                onChange={(e) => setEnableManualUpi(e.target.checked)}
+                className="h-4 w-4 accent-[#82CB15]"
+              />
+              Enable Direct UPI QR Checkout ({upiVpa || 'fixiagms@nyes'})
             </label>
-            <input
-              id="sa-payee"
-              type="text"
-              required
-              value={upiPayeeName}
-              onChange={(e) => setUpiPayeeName(e.target.value)}
-              placeholder="Fixia GMS"
-              className="w-full h-11 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#0a0c10] px-3.5 text-sm"
-            />
-          </div>
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-          <div className="space-y-1.5">
-            <label htmlFor="sa-merchant" className="text-xs font-semibold">
-              Merchant Brand Name
+            <label className="inline-flex items-center gap-2 text-sm text-zinc-800 dark:text-zinc-200 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={enableCashfree}
+                onChange={(e) => setEnableCashfree(e.target.checked)}
+                className="h-4 w-4 accent-[#82CB15]"
+              />
+              Enable Cashfree PG (Cards &amp; Netbanking)
             </label>
-            <input
-              id="sa-merchant"
-              type="text"
-              required
-              value={merchantName}
-              onChange={(e) => setMerchantName(e.target.value)}
-              className="w-full h-11 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#0a0c10] px-3.5 text-sm"
-            />
           </div>
-          <div className="space-y-1.5">
-            <label htmlFor="sa-email" className="text-xs font-semibold">
-              Support Email
-            </label>
-            <input
-              id="sa-email"
-              type="email"
-              required
-              value={supportEmail}
-              onChange={(e) => setSupportEmail(e.target.value)}
-              className="w-full h-11 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#0a0c10] px-3.5 text-sm"
-            />
+
+          <div className="flex justify-end pt-3 border-t border-black/[0.06] dark:border-white/[0.06]">
+            <ActionButton type="submit" disabled={saving}>
+              {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
+              Save Platform Settings
+            </ActionButton>
           </div>
-          <div className="space-y-1.5">
-            <label htmlFor="sa-phone" className="text-xs font-semibold">
-              Support Phone
-            </label>
-            <input
-              id="sa-phone"
-              type="tel"
-              value={supportPhone}
-              onChange={(e) => setSupportPhone(e.target.value)}
-              className="w-full h-11 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#0a0c10] px-3.5 text-sm font-mono"
-            />
-          </div>
-        </div>
-
-        <div className="space-y-1.5">
-          <label htmlFor="sa-address" className="text-xs font-semibold">
-            Registered Business Address (KYC)
-          </label>
-          <input
-            id="sa-address"
-            type="text"
-            value={registeredAddress}
-            onChange={(e) => setRegisteredAddress(e.target.value)}
-            className="w-full h-11 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#0a0c10] px-3.5 text-sm"
-          />
-        </div>
-
-        <div className="flex flex-wrap items-center gap-6 pt-1">
-          <label className="inline-flex items-center gap-2 text-sm cursor-pointer">
-            <input
-              type="checkbox"
-              checked={enableManualUpi}
-              onChange={(e) => setEnableManualUpi(e.target.checked)}
-              className="h-4 w-4 accent-[#82cb15]"
-            />
-            Enable Direct UPI QR Checkout (fixiagms@nyes)
-          </label>
-          <label className="inline-flex items-center gap-2 text-sm cursor-pointer">
-            <input
-              type="checkbox"
-              checked={enableCashfree}
-              onChange={(e) => setEnableCashfree(e.target.checked)}
-              className="h-4 w-4 accent-[#82cb15]"
-            />
-            Enable Cashfree PG (Cards &amp; Netbanking)
-          </label>
-        </div>
-
-        <div className="flex justify-end pt-2 border-t border-zinc-200 dark:border-zinc-800">
-          <button
-            type="submit"
-            disabled={saving}
-            className="h-11 px-5 rounded-xl bg-[#82cb15] hover:bg-[#75b812] text-[#0a0c10] text-sm font-semibold inline-flex items-center gap-2 cursor-pointer disabled:opacity-50"
-          >
-            {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
-            Save Platform Settings
-          </button>
-        </div>
-      </form>
+        </form>
+      </SolidPanel>
     </div>
   );
 }

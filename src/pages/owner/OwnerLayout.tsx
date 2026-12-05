@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Link, Outlet } from 'react-router-dom';
+import { Link, Outlet, useNavigate } from 'react-router-dom';
 import {
   ArrowRight,
   CalendarCheck2,
   CalendarClock,
   CreditCard,
+  Eye,
+  IndianRupee,
   LayoutDashboard,
   Layers,
   Settings,
@@ -12,6 +14,7 @@ import {
   UserPlus,
   Users,
   WalletCards,
+  Wrench,
 } from 'lucide-react';
 import {
   addDoc,
@@ -20,17 +23,24 @@ import {
   doc,
   onSnapshot,
   query,
+  runTransaction,
   serverTimestamp,
   setDoc,
   updateDoc,
   where,
   writeBatch,
 } from 'firebase/firestore';
-import { DesktopShell, type DesktopNavItem } from '../../layouts/DesktopShell';
+import { DesktopShell, type DesktopNavItem, type ShellQuickAction } from '../../layouts/DesktopShell';
 import { useAuth } from '../../context/AuthContext';
 import { db, handleFirestoreError, OperationType } from '../../lib/firebase';
+import {
+  buildOwnerCommandEntries,
+  buildOwnerNotifications,
+} from '../../utils/dashboardAnalytics';
 import type {
   Attendance,
+  AttendanceMethod,
+  Branch,
   ClassBooking,
   CurrencyCode,
   GymClass,
@@ -42,6 +52,7 @@ import type {
   Payment,
   Plan,
   SaasPayment,
+  Tenant,
   TrainerInvite,
 } from '../../types/schema';
 import {
@@ -51,6 +62,8 @@ import {
 } from '../../utils/tenant';
 import { buildPaymentTaxSnapshot } from '../../utils/billing';
 import type { ParsedCsvMemberRow } from '../../utils/csvImport';
+import { clampGeofenceRadius, computeSessionDurationMinutes, DEFAULT_CHECKOUT_PROMPT_TEMPLATE } from '../../utils/geofenceAttendance';
+import { shiftExpiryByFreezeDays } from '../../utils/gstReports';
 import {
   addDaysToIsoDate,
   buildMemberPhoneLookupKey,
@@ -59,7 +72,6 @@ import {
   extractTimestampDate,
   formatLocalDateIso,
   generateInvoiceNumber,
-  generateQrCodeToken,
   normalizeEmail,
 } from '../../utils/gymOperations';
 import type { ModalPaymentMethod } from '../../components/owner/RenewMembershipModal';
@@ -83,6 +95,19 @@ export interface AddMemberInput {
   sourceLeadId?: string;
 }
 
+export interface UpdateMemberInput {
+  memberId: string;
+  name: string;
+  phone: string;
+  email: string;
+  planId: string | null;
+  planName: string;
+  startDate: string;
+  expiryDate: string;
+  address?: string | null;
+  emergencyContact?: string | null;
+}
+
 export interface RenewMemberInput {
   member: Member;
   plan: Plan;
@@ -100,6 +125,23 @@ export interface UpdateTenantSettingsInput {
   whatsappTemplate: string;
   gymUpiVpa?: string;
   gymPayeeName?: string;
+  placeId?: string | null;
+  formattedAddress?: string | null;
+  lat?: number | null;
+  lng?: number | null;
+  locationUpdatedAt?: string | null;
+  geofenceRadiusMeters?: number;
+  geofenceAutoPrompt?: boolean;
+  checkOutPromptTemplate?: string | null;
+  operatingHours?: string | null;
+  noticeBoard?: string | null;
+  stateCode?: string | null;
+  dailyCheckInLimit?: number;
+  classCancelCutoffMinutes?: number;
+  selfFreezeMaxDays?: number;
+  defaultPtSplitPct?: number;
+  hideTrainerPhone?: boolean;
+  cashfreeAutoPayEnabled?: boolean;
 }
 
 export interface SaveClassInput {
@@ -134,6 +176,16 @@ export interface AddLeadInput {
   notes?: string;
 }
 
+export interface SaveBranchInput {
+  name: string;
+  city: string;
+  address?: string;
+  phone?: string;
+  lat?: number | null;
+  lng?: number | null;
+  geofenceRadiusMeters?: number;
+}
+
 export interface OwnerOutletContext {
   plans: Plan[];
   members: Member[];
@@ -144,11 +196,15 @@ export interface OwnerOutletContext {
   classBookings: ClassBooking[];
   trainerInvites: TrainerInvite[];
   saasPayments: SaasPayment[];
+  branches: Branch[];
   loading: boolean;
   savePlan: (input: SavePlanInput) => Promise<void>;
   addMember: (input: AddMemberInput) => Promise<Member>;
+  updateMember: (input: UpdateMemberInput) => Promise<void>;
+  freezeMember: (memberId: string, days: number, reason: string) => Promise<void>;
   renewMember: (input: RenewMemberInput) => Promise<Member>;
-  recordCheckIn: (member: Member, method: 'QR' | 'Manual') => Promise<Attendance>;
+  recordCheckIn: (member: Member, method: Extract<AttendanceMethod, 'Manual' | 'Geofence' | 'Biometric'>) => Promise<Attendance>;
+  checkOutAttendance: (attendanceId: string) => Promise<void>;
   updateTenantSettings: (input: UpdateTenantSettingsInput) => Promise<void>;
   recordManualPayment: (input: RecordManualPaymentInput) => Promise<Payment>;
   markReminderSent: (memberId: string) => Promise<void>;
@@ -156,8 +212,14 @@ export interface OwnerOutletContext {
   updateLeadStage: (leadId: string, status: LeadStage) => Promise<void>;
   saveClass: (input: SaveClassInput) => Promise<void>;
   cancelClass: (classId: string) => Promise<void>;
-  createTrainerInvite: (input: { label?: string; allowedEmail?: string }) => Promise<TrainerInvite>;
+  createTrainerInvite: (input: {
+    label?: string;
+    allowedEmail?: string;
+    role?: 'trainer' | 'manager' | 'receptionist';
+  }) => Promise<TrainerInvite>;
   revokeTrainerInvite: (inviteId: string) => Promise<void>;
+  addBranch: (input: SaveBranchInput) => Promise<Branch>;
+  deleteBranch: (branchId: string) => Promise<void>;
   importMembersCsv: (rows: ParsedCsvMemberRow[]) => Promise<{ importedCount: number }>;
   reviewMemberUpiPayment: (paymentId: string, decision: 'approve' | 'reject') => Promise<void>;
 }
@@ -165,10 +227,12 @@ export interface OwnerOutletContext {
 const OWNER_NAV: DesktopNavItem[] = [
   { to: '/owner/dashboard', label: 'Dashboard', icon: LayoutDashboard },
   { to: '/owner/members', label: 'Members', icon: Users },
+  { to: '/owner/attendance', label: 'Attendance', icon: CalendarCheck2 },
   { to: '/owner/classes', label: 'Classes', icon: CalendarClock },
   { to: '/owner/plans', label: 'Plans', icon: Layers },
-  { to: '/owner/attendance', label: 'Attendance', icon: CalendarCheck2 },
   { to: '/owner/payments', label: 'Payments', icon: CreditCard },
+  { to: '/owner/finance', label: 'Finance & POS', icon: IndianRupee },
+  { to: '/owner/operations', label: 'Operations', icon: Wrench },
   { to: '/owner/leads', label: 'Leads', icon: UserPlus },
   { to: '/owner/subscription', label: 'Subscription', icon: WalletCards },
   { to: '/owner/settings', label: 'Settings', icon: Settings },
@@ -195,7 +259,7 @@ function buildDevPreviewSeeds(tenantId: string, currency: CurrencyCode): {
     now.getFullYear(),
     now.getMonth(),
     now.getDate(),
-    Math.max(6, now.getHours() - 3),
+    Math.max(6, now.getHours() - 1),
     15,
     0,
   ).toISOString();
@@ -212,7 +276,6 @@ function buildDevPreviewSeeds(tenantId: string, currency: CurrencyCode): {
       status: 'active',
       startDate: addDaysToIsoDate(todayIso, -66),
       expiryDate: activeExpiry,
-      qrCodeToken: generateQrCodeToken(tenantId, 'ROHAN910'),
       lastReminderSentAt: null,
       createdAt: now.toISOString(),
     },
@@ -227,7 +290,6 @@ function buildDevPreviewSeeds(tenantId: string, currency: CurrencyCode): {
       status: 'expiring',
       startDate: addDaysToIsoDate(todayIso, -26),
       expiryDate: expiringExpiry,
-      qrCodeToken: generateQrCodeToken(tenantId, 'NEHA5678'),
       lastReminderSentAt: null,
       createdAt: now.toISOString(),
     },
@@ -242,7 +304,6 @@ function buildDevPreviewSeeds(tenantId: string, currency: CurrencyCode): {
       status: 'expired',
       startDate: addDaysToIsoDate(todayIso, -33),
       expiryDate: expiredExpiry,
-      qrCodeToken: generateQrCodeToken(tenantId, 'VIKR3322'),
       lastReminderSentAt: null,
       createdAt: now.toISOString(),
     },
@@ -302,7 +363,9 @@ function buildDevPreviewSeeds(tenantId: string, currency: CurrencyCode): {
       tenantId,
       memberId: 'mem_rohan',
       memberName: 'Rohan Sharma',
-      method: 'QR',
+      method: 'Manual',
+      status: 'checked_in',
+      dateIso: todayIso,
       checkInTime: morningCheckIn,
       checkedInAt: morningCheckIn,
       createdAt: morningCheckIn,
@@ -358,8 +421,18 @@ function buildDevPreviewSeeds(tenantId: string, currency: CurrencyCode): {
 }
 
 export function OwnerLayout() {
-  const { firebaseUser, tenant, tenantId, realRole, isDevPreviewSession, patchDevPreviewTenant } =
-    useAuth();
+  const {
+    firebaseUser,
+    tenant,
+    tenantId,
+    realRole,
+    isDevPreviewSession,
+    inspectTenantId,
+    setInspectTenantId,
+    patchDevPreviewTenant,
+  } = useAuth();
+  const navigate = useNavigate();
+
   const [plans, setPlans] = useState<Plan[]>([]);
   const [members, setMembers] = useState<Member[]>([]);
   const [payments, setPayments] = useState<Payment[]>([]);
@@ -369,9 +442,25 @@ export function OwnerLayout() {
   const [classBookings, setClassBookings] = useState<ClassBooking[]>([]);
   const [trainerInvites, setTrainerInvites] = useState<TrainerInvite[]>([]);
   const [saasPayments, setSaasPayments] = useState<SaasPayment[]>([]);
+  const [branches, setBranches] = useState<Branch[]>([]);
   const [loading, setLoading] = useState(true);
 
   const currency: CurrencyCode = tenant?.currency ?? 'INR';
+  const canReadOwnerCollections =
+    realRole === 'owner' ||
+    realRole === 'super_admin' ||
+    (Boolean(firebaseUser?.uid) && tenant?.ownerUid === firebaseUser?.uid);
+
+  const filteredNavItems = useMemo(() => {
+    if (realRole === 'receptionist') {
+      const hidden = new Set(['/owner/payments', '/owner/finance', '/owner/settings', '/owner/subscription']);
+      return OWNER_NAV.filter((item) => !hidden.has(item.to));
+    }
+    if (realRole === 'manager') {
+      return OWNER_NAV.filter((item) => item.to !== '/owner/subscription');
+    }
+    return OWNER_NAV;
+  }, [realRole]);
 
   useEffect(() => {
     if (isDevPreviewSession && tenantId) {
@@ -403,9 +492,24 @@ export function OwnerLayout() {
           id: 'inv_preview_1',
           tenantId,
           code: 'TRN-IRON24',
+          role: 'trainer',
           label: 'Evening Floor Coach',
           isActive: true,
           createdByUid: 'dev-preview-user',
+          createdAt: new Date().toISOString(),
+        },
+      ]);
+      setBranches([
+        {
+          id: 'branch_main',
+          tenantId,
+          name: 'Indiranagar Flagship',
+          city: 'Bengaluru',
+          address: '100 Feet Road, Indiranagar',
+          lat: 12.9716,
+          lng: 77.6412,
+          geofenceRadiusMeters: 100,
+          isDefault: true,
           createdAt: new Date().toISOString(),
         },
       ]);
@@ -423,6 +527,7 @@ export function OwnerLayout() {
       setClasses([]);
       setClassBookings([]);
       setTrainerInvites([]);
+      setBranches([]);
       setSaasPayments([]);
       setLoading(false);
       return;
@@ -449,13 +554,15 @@ export function OwnerLayout() {
       (err) => handleFirestoreError(err, OperationType.LIST, `tenants/${tenantId}/members`),
     );
 
-    const unsubPayments = onSnapshot(
-      collection(db, 'tenants', tenantId, 'payments'),
-      (snap) => {
-        setPayments(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<Payment, 'id'>) })));
-      },
-      (err) => handleFirestoreError(err, OperationType.LIST, `tenants/${tenantId}/payments`),
-    );
+    const unsubPayments = canReadOwnerCollections
+      ? onSnapshot(
+          collection(db, 'tenants', tenantId, 'payments'),
+          (snap) => {
+            setPayments(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<Payment, 'id'>) })));
+          },
+          (err) => handleFirestoreError(err, OperationType.LIST, `tenants/${tenantId}/payments`),
+        )
+      : () => {};
 
     const unsubAttendance = onSnapshot(
       collection(db, 'tenants', tenantId, 'attendance'),
@@ -467,13 +574,15 @@ export function OwnerLayout() {
       (err) => handleFirestoreError(err, OperationType.LIST, `tenants/${tenantId}/attendance`),
     );
 
-    const unsubLeads = onSnapshot(
-      collection(db, 'tenants', tenantId, 'leads'),
-      (snap) => {
-        setLeads(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<Lead, 'id'>) })));
-      },
-      (err) => handleFirestoreError(err, OperationType.LIST, `tenants/${tenantId}/leads`),
-    );
+    const unsubLeads = canReadOwnerCollections
+      ? onSnapshot(
+          collection(db, 'tenants', tenantId, 'leads'),
+          (snap) => {
+            setLeads(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<Lead, 'id'>) })));
+          },
+          (err) => handleFirestoreError(err, OperationType.LIST, `tenants/${tenantId}/leads`),
+        )
+      : () => {};
 
     const unsubClasses = onSnapshot(
       collection(db, 'tenants', tenantId, 'classes'),
@@ -493,30 +602,42 @@ export function OwnerLayout() {
       () => {},
     );
 
-    const unsubInvites = onSnapshot(
-      collection(db, 'tenants', tenantId, 'trainerInvites'),
+    const unsubInvites = canReadOwnerCollections
+      ? onSnapshot(
+          collection(db, 'tenants', tenantId, 'trainerInvites'),
+          (snap) => {
+            setTrainerInvites(
+              snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<TrainerInvite, 'id'>) })),
+            );
+          },
+          () => {},
+        )
+      : () => {};
+
+    const unsubBranches = onSnapshot(
+      collection(db, 'tenants', tenantId, 'branches'),
       (snap) => {
-        setTrainerInvites(
-          snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<TrainerInvite, 'id'>) })),
-        );
+        setBranches(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<Branch, 'id'>) })));
       },
       () => {},
     );
 
     const unsubSaasPayments =
-      realRole === 'owner' || realRole === 'super_admin'
+      canReadOwnerCollections && !inspectTenantId
         ? onSnapshot(
-            query(
-              collection(db, 'saasPayments'),
-              where('ownerUid', '==', firebaseUser.uid),
-              where('tenantId', '==', tenantId),
-            ),
+            realRole === 'super_admin'
+              ? query(collection(db, 'saasPayments'), where('tenantId', '==', tenantId))
+              : query(
+                  collection(db, 'saasPayments'),
+                  where('ownerUid', '==', firebaseUser.uid),
+                  where('tenantId', '==', tenantId),
+                ),
             (snap) => {
               setSaasPayments(
                 snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<SaasPayment, 'id'>) })),
               );
             },
-            (err) => handleFirestoreError(err, OperationType.LIST, 'saasPayments'),
+            () => {},
           )
         : () => {};
 
@@ -529,9 +650,10 @@ export function OwnerLayout() {
       unsubClasses();
       unsubBookings();
       unsubInvites();
+      unsubBranches();
       unsubSaasPayments();
     };
-  }, [firebaseUser, tenantId, realRole, currency, isDevPreviewSession]);
+  }, [firebaseUser, tenantId, canReadOwnerCollections, inspectTenantId, realRole, currency, isDevPreviewSession]);
 
   const savePlan = useCallback(
     async (input: SavePlanInput) => {
@@ -633,7 +755,6 @@ export function OwnerLayout() {
       const phoneLookupKey = buildMemberPhoneLookupKey(cleanPhone);
       const startDate = input.startDate || formatLocalDateIso();
       const expiryDate = addDaysToIsoDate(startDate, input.plan.durationDays);
-      const qrCodeToken = generateQrCodeToken(tenantId);
       const status = computeMemberValidity(expiryDate).category;
       const nowIso = new Date().toISOString();
       const invoiceNo = generateInvoiceNumber();
@@ -656,7 +777,6 @@ export function OwnerLayout() {
           status,
           startDate,
           expiryDate,
-          qrCodeToken,
           lastReminderSentAt: null,
           createdAt: nowIso,
         };
@@ -704,7 +824,6 @@ export function OwnerLayout() {
         status,
         startDate,
         expiryDate,
-        qrCodeToken,
         lastReminderSentAt: null,
         createdAt: serverTimestamp(),
       });
@@ -760,12 +879,143 @@ export function OwnerLayout() {
         status,
         startDate,
         expiryDate,
-        qrCodeToken,
         lastReminderSentAt: null,
         createdAt: nowIso,
       };
     },
     [tenantId, tenant, members, currency, isDevPreviewSession],
+  );
+
+  const updateMember = useCallback(
+    async (input: UpdateMemberInput) => {
+      if (!tenantId) throw new Error('Active gym workspace is missing.');
+      if (isTenantAccessBlocked(tenant).blocked) {
+        throw new Error('Workspace paused. Renew your Fixia GMS plan first.');
+      }
+
+      const cleanName = input.name.trim().slice(0, 120);
+      const cleanPhone = input.phone.trim().slice(0, 30) || null;
+      const cleanEmail = normalizeEmail(input.email).slice(0, 254);
+      const nextStatus = computeMemberValidity(input.expiryDate).category;
+
+      if (isDevPreviewSession) {
+        setMembers((prev) =>
+          prev.map((m) =>
+            m.id === input.memberId
+              ? {
+                  ...m,
+                  name: cleanName,
+                  phone: cleanPhone,
+                  email: cleanEmail,
+                  planId: input.planId,
+                  planName: input.planName,
+                  startDate: input.startDate,
+                  expiryDate: input.expiryDate,
+                  status: nextStatus,
+                  ...(input.address !== undefined ? { address: input.address } : {}),
+                  ...(input.emergencyContact !== undefined
+                    ? { emergencyContact: input.emergencyContact }
+                    : {}),
+                }
+              : m,
+          ),
+        );
+        return;
+      }
+
+      const memberRef = doc(db, 'tenants', tenantId, 'members', input.memberId);
+      await updateDoc(memberRef, {
+        name: cleanName,
+        phone: cleanPhone,
+        email: cleanEmail,
+        planId: input.planId,
+        planName: input.planName,
+        startDate: input.startDate,
+        expiryDate: input.expiryDate,
+        status: nextStatus,
+      });
+    },
+    [tenantId, tenant, isDevPreviewSession],
+  );
+
+  const freezeMember = useCallback(
+    async (memberId: string, days: number, reason: string) => {
+      if (!tenantId) throw new Error('Active gym workspace is missing.');
+      const target = members.find((m) => m.id === memberId);
+      if (!target) throw new Error('Member not found.');
+
+      const safeDays = Math.max(1, Math.min(90, Math.round(days)));
+      if (isDevPreviewSession) {
+        const nextExpiry = shiftExpiryByFreezeDays(target.expiryDate, safeDays);
+        const freezeUntil = addDaysToIsoDate(formatLocalDateIso(), safeDays);
+        setMembers((prev) =>
+          prev.map((m) =>
+            m.id === memberId
+              ? {
+                  ...m,
+                  status: 'paused',
+                  expiryDate: nextExpiry,
+                  freezeUntil,
+                  freezeDaysUsed: (m.freezeDaysUsed ?? 0) + safeDays,
+                }
+              : m,
+          ),
+        );
+        return;
+      }
+
+      if (!firebaseUser) throw new Error('Sign in required.');
+      const freezePayload = {
+        memberId,
+        days: safeDays,
+        reason: reason.trim() || 'Member vacation freeze',
+      };
+      try {
+        const token = await firebaseUser.getIdToken();
+        const res = await fetch('/api/members/freeze', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify(freezePayload),
+        });
+        if (res.ok) return;
+        const data = (await res.json().catch(() => ({}))) as { error?: string };
+        if (res.status < 500 && res.status !== 404) {
+          throw new Error(data.error || 'Could not freeze membership.');
+        }
+      } catch (err) {
+        if (err instanceof Error && !(err instanceof TypeError)) {
+          throw err;
+        }
+      }
+
+      const nextExpiry = shiftExpiryByFreezeDays(target.expiryDate, safeDays);
+      const freezeUntil = addDaysToIsoDate(formatLocalDateIso(), safeDays);
+      const batch = writeBatch(db);
+      batch.update(doc(db, 'tenants', tenantId, 'members', memberId), {
+        status: 'paused',
+        expiryDate: nextExpiry,
+        freezeUntil,
+        freezeDaysUsed: (target.freezeDaysUsed ?? 0) + safeDays,
+      });
+      const reqRef = doc(collection(db, 'tenants', tenantId, 'freezeRequests'));
+      batch.set(reqRef, {
+        tenantId,
+        memberId,
+        memberName: target.name,
+        days: safeDays,
+        reason: freezePayload.reason,
+        previousExpiryDate: target.expiryDate,
+        nextExpiryDate: nextExpiry,
+        status: 'approved',
+        requestedByUid: firebaseUser.uid,
+        createdAt: serverTimestamp(),
+      });
+      await batch.commit();
+    },
+    [tenantId, members, firebaseUser, isDevPreviewSession],
   );
 
   const renewMember = useCallback(
@@ -875,12 +1125,16 @@ export function OwnerLayout() {
   );
 
   const recordCheckIn = useCallback(
-    async (member: Member, method: 'QR' | 'Manual'): Promise<Attendance> => {
+    async (
+      member: Member,
+      method: Extract<AttendanceMethod, 'Manual' | 'Geofence' | 'Biometric'>,
+    ): Promise<Attendance> => {
       if (!tenantId) throw new Error('Active gym workspace is missing.');
       if (isTenantAccessBlocked(tenant).blocked) {
         throw new Error('Workspace paused. Renew your Fixia GMS plan or contact support@fixia.in.');
       }
       const nowIso = new Date().toISOString();
+      const todayIso = formatLocalDateIso();
 
       if (isDevPreviewSession) {
         const entry: Attendance = {
@@ -889,6 +1143,8 @@ export function OwnerLayout() {
           memberId: member.id,
           memberName: member.name,
           method,
+          status: 'checked_in',
+          dateIso: todayIso,
           checkInTime: nowIso,
           checkedInAt: nowIso,
           createdAt: nowIso,
@@ -904,6 +1160,8 @@ export function OwnerLayout() {
           memberId: member.id,
           memberName: member.name,
           method,
+          status: 'checked_in',
+          dateIso: todayIso,
           checkInTime: nowIso,
           checkedInAt: serverTimestamp(),
           createdAt: serverTimestamp(),
@@ -914,6 +1172,8 @@ export function OwnerLayout() {
           memberId: member.id,
           memberName: member.name,
           method,
+          status: 'checked_in',
+          dateIso: todayIso,
           checkInTime: nowIso,
           checkedInAt: nowIso,
           createdAt: nowIso,
@@ -923,6 +1183,46 @@ export function OwnerLayout() {
       }
     },
     [tenantId, tenant, isDevPreviewSession],
+  );
+
+  const checkOutAttendance = useCallback(
+    async (attendanceId: string) => {
+      if (!tenantId) throw new Error('Active gym workspace is missing.');
+      const entry = attendance.find((a) => a.id === attendanceId);
+      const nowIso = new Date().toISOString();
+      const checkInIso =
+        typeof entry?.checkInTime === 'string'
+          ? entry.checkInTime
+          : extractTimestampDate(entry?.checkedInAt)?.toISOString() ?? nowIso;
+      const durationMinutes = computeSessionDurationMinutes(checkInIso, nowIso);
+
+      if (isDevPreviewSession) {
+        setAttendance((prev) =>
+          prev.map((a) =>
+            a.id === attendanceId
+              ? {
+                  ...a,
+                  status: 'checked_out',
+                  checkOutTime: nowIso,
+                  checkedOutAt: nowIso,
+                  durationMinutes,
+                  checkOutConfirmationStatus: 'confirmed',
+                }
+              : a,
+          ),
+        );
+        return;
+      }
+
+      await updateDoc(doc(db, 'tenants', tenantId, 'attendance', attendanceId), {
+        status: 'checked_out',
+        checkOutTime: nowIso,
+        checkedOutAt: serverTimestamp(),
+        durationMinutes,
+        checkOutConfirmationStatus: 'confirmed',
+      });
+    },
+    [tenantId, attendance, isDevPreviewSession],
   );
 
   const updateTenantSettings = useCallback(
@@ -946,7 +1246,7 @@ export function OwnerLayout() {
         Math.min(100, Number.isFinite(input.taxRate) ? Number(input.taxRate) : 0),
       );
 
-      const payload = {
+      const payload: Record<string, unknown> = {
         name: cleanName,
         city: cleanCity,
         address: input.address.trim().slice(0, 240) || null,
@@ -961,10 +1261,70 @@ export function OwnerLayout() {
         ...(input.gymPayeeName !== undefined
           ? { gymPayeeName: input.gymPayeeName.trim().slice(0, 120) || null }
           : {}),
+        ...(input.placeId !== undefined ? { placeId: input.placeId?.slice(0, 128) || null } : {}),
+        ...(input.formattedAddress !== undefined
+          ? { formattedAddress: input.formattedAddress?.trim().slice(0, 240) || null }
+          : {}),
+        ...(input.lat !== undefined ? { lat: input.lat } : {}),
+        ...(input.lng !== undefined ? { lng: input.lng } : {}),
+        ...(input.locationUpdatedAt !== undefined
+          ? { locationUpdatedAt: input.locationUpdatedAt }
+          : {}),
+        ...(input.geofenceRadiusMeters !== undefined
+          ? { geofenceRadiusMeters: clampGeofenceRadius(input.geofenceRadiusMeters) }
+          : {}),
+        ...(input.geofenceAutoPrompt !== undefined
+          ? { geofenceAutoPrompt: Boolean(input.geofenceAutoPrompt) }
+          : {}),
+        ...(input.checkOutPromptTemplate !== undefined
+          ? {
+              checkOutPromptTemplate:
+                input.checkOutPromptTemplate?.trim().slice(0, 600) ||
+                DEFAULT_CHECKOUT_PROMPT_TEMPLATE,
+            }
+          : {}),
+        ...(input.operatingHours !== undefined
+          ? { operatingHours: input.operatingHours?.trim().slice(0, 160) || null }
+          : {}),
+        ...(input.noticeBoard !== undefined
+          ? { noticeBoard: input.noticeBoard?.trim().slice(0, 600) || null }
+          : {}),
+        ...(input.stateCode !== undefined
+          ? { stateCode: input.stateCode?.trim().slice(0, 10) || null }
+          : {}),
+        ...(input.dailyCheckInLimit !== undefined
+          ? {
+              dailyCheckInLimit: Math.max(1, Math.min(50, Math.round(input.dailyCheckInLimit))),
+            }
+          : {}),
+        ...(input.classCancelCutoffMinutes !== undefined
+          ? {
+              classCancelCutoffMinutes: Math.max(
+                0,
+                Math.min(1440, Math.round(input.classCancelCutoffMinutes)),
+              ),
+            }
+          : {}),
+        ...(input.selfFreezeMaxDays !== undefined
+          ? {
+              selfFreezeMaxDays: Math.max(0, Math.min(90, Math.round(input.selfFreezeMaxDays))),
+            }
+          : {}),
+        ...(input.defaultPtSplitPct !== undefined
+          ? {
+              defaultPtSplitPct: Math.max(0, Math.min(100, Math.round(input.defaultPtSplitPct))),
+            }
+          : {}),
+        ...(input.hideTrainerPhone !== undefined
+          ? { hideTrainerPhone: Boolean(input.hideTrainerPhone) }
+          : {}),
+        ...(input.cashfreeAutoPayEnabled !== undefined
+          ? { cashfreeAutoPayEnabled: Boolean(input.cashfreeAutoPayEnabled) }
+          : {}),
       };
 
       if (isDevPreviewSession) {
-        patchDevPreviewTenant(payload);
+        patchDevPreviewTenant(payload as Partial<Tenant>);
         return;
       }
 
@@ -1255,50 +1615,72 @@ export function OwnerLayout() {
   );
 
   const createTrainerInvite = useCallback(
-    async (input: { label?: string; allowedEmail?: string }): Promise<TrainerInvite> => {
-      if (!tenantId || !firebaseUser) {
-        throw new Error('Sign in to your gym workspace to create trainer invites.');
+    async (input: {
+      label?: string;
+      allowedEmail?: string;
+      role?: 'trainer' | 'manager' | 'receptionist';
+    }): Promise<TrainerInvite> => {
+      if (!tenantId || (!firebaseUser && !isDevPreviewSession)) {
+        throw new Error('Sign in to your gym workspace to create staff invites.');
       }
+      const role = input.role ?? 'trainer';
+      const prefix = role === 'manager' ? 'MGR' : role === 'receptionist' ? 'RCP' : 'TRN';
       const suffix = Math.random().toString(36).slice(2, 8).toUpperCase();
-      const code = `TRN-${suffix}`;
+      const code = `${prefix}-${suffix}`;
       const nowIso = new Date().toISOString();
+      const creatorUid = firebaseUser?.uid ?? 'dev-preview-user';
 
       if (isDevPreviewSession) {
         const inv: TrainerInvite = {
           id: `inv_${Date.now().toString(36)}`,
           tenantId,
           code,
+          role,
           label: input.label?.trim() || null,
           allowedEmail: input.allowedEmail?.trim().toLowerCase() || null,
           isActive: true,
-          createdByUid: firebaseUser.uid,
+          createdByUid: creatorUid,
           createdAt: nowIso,
         };
         setTrainerInvites((prev) => [inv, ...prev]);
         return inv;
       }
 
+      const cleanLabel = input.label?.trim().slice(0, 80) || null;
+      const cleanEmail = input.allowedEmail?.trim().toLowerCase().slice(0, 254) || null;
       const inviteRef = doc(collection(db, 'tenants', tenantId, 'trainerInvites'));
-      await setDoc(inviteRef, {
+      const batch = writeBatch(db);
+      batch.set(inviteRef, {
         tenantId,
         code,
-        label: input.label?.trim().slice(0, 80) || null,
-        allowedEmail: input.allowedEmail?.trim().toLowerCase().slice(0, 254) || null,
+        role,
+        label: cleanLabel,
+        allowedEmail: cleanEmail,
         isActive: true,
         usedByUid: null,
         usedAt: null,
-        createdByUid: firebaseUser.uid,
+        createdByUid: creatorUid,
         createdAt: serverTimestamp(),
       });
+      batch.set(doc(db, 'staffInviteCodes', code), {
+        tenantId,
+        inviteId: inviteRef.id,
+        role,
+        allowedEmail: cleanEmail,
+        isActive: true,
+        createdAt: serverTimestamp(),
+      });
+      await batch.commit();
 
       return {
         id: inviteRef.id,
         tenantId,
         code,
-        label: input.label?.trim() || null,
-        allowedEmail: input.allowedEmail?.trim().toLowerCase() || null,
+        role,
+        label: cleanLabel,
+        allowedEmail: cleanEmail,
         isActive: true,
-        createdByUid: firebaseUser.uid,
+        createdByUid: creatorUid,
         createdAt: nowIso,
       };
     },
@@ -1312,7 +1694,89 @@ export function OwnerLayout() {
         setTrainerInvites((prev) => prev.filter((inv) => inv.id !== inviteId));
         return;
       }
-      await deleteDoc(doc(db, 'tenants', tenantId, 'trainerInvites', inviteId));
+      const target = trainerInvites.find((inv) => inv.id === inviteId);
+      const batch = writeBatch(db);
+      batch.delete(doc(db, 'tenants', tenantId, 'trainerInvites', inviteId));
+      if (target?.code) {
+        batch.delete(doc(db, 'staffInviteCodes', target.code));
+      }
+      await batch.commit();
+    },
+    [tenantId, trainerInvites, isDevPreviewSession],
+  );
+
+  const addBranch = useCallback(
+    async (input: SaveBranchInput): Promise<Branch> => {
+      if (!tenantId) throw new Error('Active gym workspace is missing.');
+      const allowed = tenant?.branchCountAllowed ?? 1;
+      if (branches.length >= allowed) {
+        throw new Error(
+          `Your current plan allows ${allowed} branch(es). Contact support@fixia.in for Multi-Branch expansion.`,
+        );
+      }
+      const cleanName = input.name.trim().slice(0, 100);
+      const cleanCity = input.city.trim().slice(0, 80);
+      if (cleanName.length < 2 || cleanCity.length < 2) {
+        throw new Error('Branch name and city are required.');
+      }
+
+      const nowIso = new Date().toISOString();
+      if (isDevPreviewSession) {
+        const created: Branch = {
+          id: `br_${Date.now().toString(36)}`,
+          tenantId,
+          name: cleanName,
+          city: cleanCity,
+          address: input.address?.trim() || null,
+          phone: input.phone?.trim() || null,
+          lat: input.lat ?? null,
+          lng: input.lng ?? null,
+          geofenceRadiusMeters: clampGeofenceRadius(input.geofenceRadiusMeters),
+          isDefault: branches.length === 0,
+          createdAt: nowIso,
+        };
+        setBranches((prev) => [...prev, created]);
+        return created;
+      }
+
+      const branchRef = doc(collection(db, 'tenants', tenantId, 'branches'));
+      await setDoc(branchRef, {
+        tenantId,
+        name: cleanName,
+        city: cleanCity,
+        address: input.address?.trim().slice(0, 240) || null,
+        phone: input.phone?.trim().slice(0, 30) || null,
+        lat: input.lat ?? null,
+        lng: input.lng ?? null,
+        geofenceRadiusMeters: clampGeofenceRadius(input.geofenceRadiusMeters),
+        isDefault: branches.length === 0,
+        createdAt: serverTimestamp(),
+      });
+      return {
+        id: branchRef.id,
+        tenantId,
+        name: cleanName,
+        city: cleanCity,
+        address: input.address?.trim() || null,
+        phone: input.phone?.trim() || null,
+        lat: input.lat ?? null,
+        lng: input.lng ?? null,
+        geofenceRadiusMeters: clampGeofenceRadius(input.geofenceRadiusMeters),
+        isDefault: branches.length === 0,
+        createdAt: nowIso,
+      };
+    },
+    [tenantId, tenant?.branchCountAllowed, branches.length, isDevPreviewSession],
+  );
+
+  const deleteBranch = useCallback(
+    async (branchId: string) => {
+      if (!tenantId) return;
+      if (isDevPreviewSession) {
+        setBranches((prev) => prev.filter((b) => b.id !== branchId));
+        return;
+      }
+      await deleteDoc(doc(db, 'tenants', tenantId, 'branches', branchId));
     },
     [tenantId, isDevPreviewSession],
   );
@@ -1350,7 +1814,6 @@ export function OwnerLayout() {
           status: computeMemberValidity(row.expiryDate).category,
           startDate: row.startDate,
           expiryDate: row.expiryDate,
-          qrCodeToken: generateQrCodeToken(tenantId),
           lastReminderSentAt: null,
           createdAt: nowIso,
         }));
@@ -1358,7 +1821,6 @@ export function OwnerLayout() {
         return { importedCount: imported.length };
       }
 
-      // Chunk commits to 200 members (<= 400 ops) so Firestore's 500-op batch limit is never exceeded
       const CHUNK_SIZE = 200;
       for (let i = 0; i < validRows.length; i += CHUNK_SIZE) {
         const chunk = validRows.slice(i, i + CHUNK_SIZE);
@@ -1377,7 +1839,6 @@ export function OwnerLayout() {
             status,
             startDate: row.startDate,
             expiryDate: row.expiryDate,
-            qrCodeToken: generateQrCodeToken(tenantId),
             lastReminderSentAt: null,
             createdAt: serverTimestamp(),
           });
@@ -1414,24 +1875,73 @@ export function OwnerLayout() {
         return;
       }
 
-      if (!firebaseUser) {
+      if (!firebaseUser || !tenantId) {
         throw new Error('Authentication required to review member UPI payments.');
       }
-      const token = await firebaseUser.getIdToken();
-      const res = await fetch('/api/owner/member-payments/review', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify({ paymentId, decision }),
-      });
-      const data = (await res.json().catch(() => ({}))) as { error?: string };
-      if (!res.ok) {
-        throw new Error(data.error || 'Could not update payment status.');
+
+      try {
+        const token = await firebaseUser.getIdToken();
+        const res = await fetch('/api/owner/member-payments/review', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({ paymentId, decision }),
+        });
+        if (res.ok) return;
+        const data = (await res.json().catch(() => ({}))) as { error?: string };
+        if (res.status < 500 && res.status !== 404) {
+          throw new Error(data.error || 'Could not update payment status.');
+        }
+      } catch (err) {
+        if (err instanceof Error && !(err instanceof TypeError)) {
+          throw err;
+        }
       }
+
+      await runTransaction(db, async (tx) => {
+        const payRef = doc(db, 'tenants', tenantId, 'payments', paymentId);
+        const paySnap = await tx.get(payRef);
+        if (!paySnap.exists()) {
+          throw new Error('Payment record not found.');
+        }
+        const payData = paySnap.data() as Payment;
+        if (payData.status === 'paid') {
+          return;
+        }
+
+        if (decision === 'reject') {
+          tx.update(payRef, { status: 'rejected' });
+          return;
+        }
+
+        const matchedMember =
+          members.find((m) => m.id === payData.memberId || m.uid === payData.memberId) ?? null;
+        const matchedPlan = payData.planId
+          ? plans.find((p) => p.id === payData.planId) ?? null
+          : null;
+        const durationDays = matchedPlan?.durationDays ?? 30;
+        const nowIso = new Date().toISOString();
+
+        tx.update(payRef, {
+          status: 'paid',
+          paidAt: nowIso,
+        });
+
+        if (matchedMember) {
+          const nextExpiry = calculateRenewalExpiryDate(matchedMember.expiryDate, durationDays);
+          const nextStatus = computeMemberValidity(nextExpiry).category;
+          tx.update(doc(db, 'tenants', tenantId, 'members', matchedMember.id), {
+            planId: matchedPlan?.id ?? payData.planId ?? matchedMember.planId ?? null,
+            planName: matchedPlan?.name ?? payData.planName ?? matchedMember.planName ?? null,
+            expiryDate: nextExpiry,
+            status: nextStatus,
+          });
+        }
+      });
     },
-    [firebaseUser, isDevPreviewSession],
+    [firebaseUser, tenantId, members, plans, isDevPreviewSession],
   );
 
   const contextValue = useMemo<OwnerOutletContext>(
@@ -1445,11 +1955,15 @@ export function OwnerLayout() {
       classBookings,
       trainerInvites,
       saasPayments,
+      branches,
       loading,
       savePlan,
       addMember,
+      updateMember,
+      freezeMember,
       renewMember,
       recordCheckIn,
+      checkOutAttendance,
       updateTenantSettings,
       recordManualPayment,
       markReminderSent,
@@ -1459,6 +1973,8 @@ export function OwnerLayout() {
       cancelClass,
       createTrainerInvite,
       revokeTrainerInvite,
+      addBranch,
+      deleteBranch,
       importMembersCsv,
       reviewMemberUpiPayment,
     }),
@@ -1472,11 +1988,15 @@ export function OwnerLayout() {
       classBookings,
       trainerInvites,
       saasPayments,
+      branches,
       loading,
       savePlan,
       addMember,
+      updateMember,
+      freezeMember,
       renewMember,
       recordCheckIn,
+      checkOutAttendance,
       updateTenantSettings,
       recordManualPayment,
       markReminderSent,
@@ -1486,6 +2006,8 @@ export function OwnerLayout() {
       cancelClass,
       createTrainerInvite,
       revokeTrainerInvite,
+      addBranch,
+      deleteBranch,
       importMembersCsv,
       reviewMemberUpiPayment,
     ],
@@ -1500,33 +2022,144 @@ export function OwnerLayout() {
     : 14;
   const planBadge = isTrialing ? `${trialDaysLeft}d Free Trial` : 'Fixia GMS';
 
-  const trialBanner = isTrialing ? (
-    <div className="bg-[#0a0c10] text-white border-b border-[#82cb15]/30 px-4 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs sm:text-sm">
-      <div className="flex items-center gap-2">
-        <Sparkles className="h-4 w-4 text-[#82cb15] shrink-0" />
-        <span>
-          <strong>Free Trial Active ({trialDaysLeft} days left)</strong> — Activate anytime with
-          ₹4,999 one-time setup + Month 1 (then ₹999/mo, Zero GST).
-        </span>
+  const mobilePrimaryItems = useMemo<DesktopNavItem[]>(() => {
+    const preferredOrder =
+      realRole === 'receptionist'
+        ? ['/owner/dashboard', '/owner/members', '/owner/attendance', '/owner/leads']
+        : ['/owner/dashboard', '/owner/members', '/owner/attendance', '/owner/payments'];
+    const picked = preferredOrder
+      .map((path) => filteredNavItems.find((item) => item.to === path))
+      .filter((item): item is DesktopNavItem => Boolean(item));
+    return picked.length >= 4 ? picked : filteredNavItems.slice(0, 4);
+  }, [filteredNavItems, realRole]);
+
+  const commandEntries = useMemo(
+    () =>
+      buildOwnerCommandEntries({
+        members,
+        payments,
+        plans,
+        leads,
+        classes,
+        role: realRole,
+      }),
+    [members, payments, plans, leads, classes, realRole],
+  );
+
+  const notifications = useMemo(
+    () =>
+      buildOwnerNotifications({
+        members,
+        payments,
+        leads,
+        attendance,
+      }),
+    [members, payments, leads, attendance],
+  );
+
+  const quickActions = useMemo<ShellQuickAction[]>(() => {
+    const actions: ShellQuickAction[] = [
+      {
+        id: 'add-member',
+        label: 'Add New Member',
+        hint: 'Enroll member & log initial fee',
+        icon: UserPlus,
+        to: '/owner/members?action=add',
+      },
+      {
+        id: 'record-checkin',
+        label: 'Front-Desk Check-In',
+        hint: 'Record arrival or check-out',
+        icon: CalendarCheck2,
+        to: '/owner/attendance',
+      },
+    ];
+    if (realRole !== 'receptionist') {
+      actions.push({
+        id: 'collect-payment',
+        label: 'Collect Payment',
+        hint: 'Record UPI, cash, or card invoice',
+        icon: CreditCard,
+        to: '/owner/payments?action=add',
+      });
+    }
+    actions.push(
+      {
+        id: 'create-plan',
+        label: 'Manage Plans',
+        hint: 'Create or edit membership tiers',
+        icon: Layers,
+        to: '/owner/plans?action=add',
+      },
+      {
+        id: 'add-lead',
+        label: 'Add Walk-In Lead',
+        hint: 'Track trial & follow-up pipeline',
+        icon: Users,
+        to: '/owner/leads?action=add',
+      },
+    );
+    return actions;
+  }, [realRole]);
+
+  const topBanner =
+    inspectTenantId && realRole === 'super_admin' ? (
+      <div className="glass-chrome rounded-2xl border-amber-400/40 bg-amber-400/90 text-[#0A0C10] px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs font-semibold">
+        <div className="flex items-center gap-2">
+          <Eye className="h-4 w-4 shrink-0" />
+          <span>
+            Super Admin Inspection Mode — Viewing <strong>{gymName}</strong>
+          </span>
+        </div>
+        <button
+          type="button"
+          onClick={() => {
+            setInspectTenantId(null);
+            navigate('/super-admin/tenants');
+          }}
+          className="px-3 py-1 rounded-xl bg-[#0A0C10] text-white hover:bg-[#151A18] cursor-pointer"
+        >
+          Exit Inspection
+        </button>
       </div>
-      <Link
-        to="/owner/subscription"
-        className="inline-flex items-center gap-1.5 rounded-lg bg-[#82cb15] hover:bg-[#75b812] text-[#0a0c10] font-semibold px-3 py-1 text-xs whitespace-nowrap"
-      >
-        Activate Plan
-        <ArrowRight className="h-3.5 w-3.5" />
-      </Link>
-    </div>
-  ) : undefined;
+    ) : isTrialing ? (
+      <div className="glass-chrome rounded-2xl border-[#82CB15]/30 px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs sm:text-sm">
+        <div className="flex items-center gap-2 min-w-0">
+          <Sparkles className="h-4 w-4 text-[#82CB15] shrink-0" />
+          <span className="text-[#0A0C10] dark:text-[#F5F7F5]">
+            <strong>Free Trial Active ({trialDaysLeft} days left)</strong> — Activate anytime with
+            ₹4,999 one-time setup + Month 1 (then ₹999/mo, Zero GST).
+          </span>
+        </div>
+        <Link
+          to="/owner/subscription"
+          className="inline-flex items-center gap-1.5 rounded-xl bg-[#82CB15] hover:bg-[#73b610] text-[#0A0C10] font-semibold px-3 py-1.5 text-xs whitespace-nowrap shrink-0"
+        >
+          Activate Plan
+          <ArrowRight className="h-3.5 w-3.5" />
+        </Link>
+      </div>
+    ) : undefined;
 
   return (
     <DesktopShell
-      brandTitle="Fixia GMS"
-      sectionLabel="Gym Owner"
-      navItems={OWNER_NAV}
+      brandTitle="Fixia GymOS"
+      sectionLabel={
+        realRole === 'manager'
+          ? 'Club Manager'
+          : realRole === 'receptionist'
+            ? 'Front Desk'
+            : 'Gym Owner'
+      }
+      navItems={filteredNavItems}
+      mobilePrimaryItems={mobilePrimaryItems}
       headerTitle={gymName}
       headerBadge={planBadge}
-      topBanner={trialBanner}
+      topBanner={topBanner}
+      commandEntries={commandEntries}
+      notifications={notifications}
+      quickActions={quickActions}
+      fabLabel="Owner Quick Actions"
     >
       <Outlet context={contextValue} />
     </DesktopShell>

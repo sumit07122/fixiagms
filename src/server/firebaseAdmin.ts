@@ -1,5 +1,4 @@
-import fs from 'node:fs';
-import path from 'node:path';
+import firebaseAppletConfig from '../../firebase-applet-config.json' with { type: 'json' };
 import {
   applicationDefault,
   cert,
@@ -33,9 +32,7 @@ let cachedDb: Firestore | null = null;
 
 export function getFirebaseConfig(): FirebaseAppletConfig {
   if (cachedConfig) return cachedConfig;
-  const configPath = path.resolve(process.cwd(), 'firebase-applet-config.json');
-  const raw = fs.readFileSync(configPath, 'utf8');
-  const parsed = JSON.parse(raw) as Partial<FirebaseAppletConfig>;
+  const parsed = firebaseAppletConfig as Partial<FirebaseAppletConfig>;
   if (!parsed.projectId || !parsed.firestoreDatabaseId) {
     throw new Error('firebase-applet-config.json is missing projectId or firestoreDatabaseId.');
   }

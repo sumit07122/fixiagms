@@ -2,7 +2,9 @@ import crypto from 'node:crypto';
 import { Timestamp, type Firestore } from 'firebase-admin/firestore';
 import { z } from 'zod';
 import type {
+  Attendance,
   ClassBooking,
+  ClassWaitlist,
   GymClass,
   Member,
   Payment,
@@ -11,6 +13,15 @@ import type {
   TrainerInvite,
 } from '../../types/schema.js';
 import { buildPaymentTaxSnapshot } from '../../utils/billing.js';
+import {
+  buildCheckInNotificationMessage,
+  buildCheckOutConfirmationMessage,
+  computeSessionDurationMinutes,
+  evaluateGeofenceTransition,
+} from '../../utils/geofenceAttendance.js';
+import {
+  shiftExpiryByFreezeDays,
+} from '../../utils/gstReports.js';
 import {
   calculateRenewalExpiryDate,
   computeMemberValidity,
@@ -345,8 +356,11 @@ export async function handleOwnerReviewMemberPayment(
   const { actor, error } = await resolveActor(ctx.authHeader, deps);
   if (error || !actor) return error!;
 
-  if ((actor.role !== 'owner' && actor.role !== 'super_admin') || !actor.tenantId) {
-    return { status: 403, body: { error: 'Only gym owners can approve member payments.' } };
+  if (
+    (actor.role !== 'owner' && actor.role !== 'manager' && actor.role !== 'super_admin') ||
+    !actor.tenantId
+  ) {
+    return { status: 403, body: { error: 'Only gym owners or managers can approve member payments.' } };
   }
 
   const parsed = OwnerReviewMemberPaymentSchema.safeParse(ctx.body);
@@ -571,10 +585,23 @@ export async function handleCancelClassBooking(
 
   const db = deps?.db ?? getAdminDb();
   const tenantId = actor.tenantId;
+  const now = (deps?.now ?? (() => new Date()))();
+  const tsNow = Timestamp.fromDate(now);
   const bookingId = `${parsed.data.classId}_${actor.uid}`;
 
+  // Pre-query FIFO waiting waitlist candidates before transaction
+  const waitSnap = await tenantSub(db, tenantId, 'classWaitlists')
+    .where('classId', '==', parsed.data.classId)
+    .where('status', '==', 'waiting')
+    .get();
+  const sortedWaitDocs = [...waitSnap.docs].sort((a, b) => {
+    const aTime = String((a.data() as ClassWaitlist).createdAt ?? '');
+    const bTime = String((b.data() as ClassWaitlist).createdAt ?? '');
+    return aTime.localeCompare(bTime);
+  });
+
   try {
-    await db.runTransaction(async (tx) => {
+    const outcome = await db.runTransaction(async (tx) => {
       const bookingRef = tenantSub(db, tenantId, 'classBookings').doc(bookingId);
       const bookingSnap = await tx.get(bookingRef);
       if (!bookingSnap.exists) {
@@ -582,19 +609,59 @@ export async function handleCancelClassBooking(
       }
       const booking = bookingSnap.data() as ClassBooking;
       if (booking.status === 'cancelled') {
-        return;
+        return { promotedMemberName: null as string | null };
       }
 
       const classRef = tenantSub(db, tenantId, 'classes').doc(parsed.data.classId);
       const classSnap = await tx.get(classRef);
-      if (classSnap.exists) {
-        const currentBooked = Number((classSnap.data() as GymClass).bookedCount ?? 0);
+      const gymClass = classSnap.exists ? (classSnap.data() as GymClass) : null;
+
+      tx.update(bookingRef, { status: 'cancelled' });
+
+      let promotedMemberName: string | null = null;
+      for (const waitDoc of sortedWaitDocs) {
+        const waitRef = tenantSub(db, tenantId, 'classWaitlists').doc(waitDoc.id);
+        const liveWaitSnap = await tx.get(waitRef);
+        if (!liveWaitSnap.exists) continue;
+        const waitEntry = liveWaitSnap.data() as ClassWaitlist;
+        if (waitEntry.status !== 'waiting') continue;
+
+        const promotedBookingId = `${parsed.data.classId}_${waitEntry.memberUid}`;
+        const promotedRef = tenantSub(db, tenantId, 'classBookings').doc(promotedBookingId);
+        tx.set(promotedRef, {
+          tenantId,
+          classId: parsed.data.classId,
+          classTitle: gymClass?.title || booking.classTitle,
+          dateIso: gymClass?.dateIso || booking.dateIso,
+          startTime: gymClass?.startTime || booking.startTime,
+          memberId: waitEntry.memberId,
+          memberUid: waitEntry.memberUid,
+          memberName: waitEntry.memberName,
+          status: 'booked',
+          createdAt: tsNow,
+        });
+        tx.update(waitRef, { status: 'promoted', promotedAt: now.toISOString() });
+        promotedMemberName = waitEntry.memberName;
+        break;
+      }
+
+      if (!promotedMemberName && classSnap.exists) {
+        const currentBooked = Number(gymClass?.bookedCount ?? 0);
         tx.update(classRef, { bookedCount: Math.max(0, currentBooked - 1) });
       }
-      tx.update(bookingRef, { status: 'cancelled' });
+
+      return { promotedMemberName };
     });
 
-    return { status: 200, body: { ok: true, classId: parsed.data.classId, status: 'cancelled' } };
+    return {
+      status: 200,
+      body: {
+        ok: true,
+        classId: parsed.data.classId,
+        status: 'cancelled',
+        promotedMemberName: outcome.promotedMemberName,
+      },
+    };
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'Unable to cancel booking.';
     if (msg.startsWith('NOT_FOUND:')) {
@@ -602,6 +669,65 @@ export async function handleCancelClassBooking(
     }
     return { status: 400, body: { error: msg } };
   }
+}
+
+export async function handleJoinClassWaitlist(
+  ctx: RouteContext,
+  deps?: OperationsRouteDeps,
+): Promise<RouteResult> {
+  const { actor, error } = await resolveActor(ctx.authHeader, deps);
+  if (error || !actor) return error!;
+  if (actor.role !== 'member' || !actor.tenantId) {
+    return { status: 403, body: { error: 'Only gym members can join a class waitlist.' } };
+  }
+
+  const parsed = ClassIdSchema.safeParse(ctx.body);
+  if (!parsed.success) {
+    return { status: 400, body: { error: 'classId is required.' } };
+  }
+
+  const db = deps?.db ?? getAdminDb();
+  const tenantId = actor.tenantId;
+  const now = (deps?.now ?? (() => new Date()))();
+  const tenantSnap = await db.collection('tenants').doc(tenantId).get();
+  if (!tenantSnap.exists || isTenantAccessBlocked(tenantSnap.data() as Tenant, now).blocked) {
+    return { status: 403, body: { error: 'Class waitlist unavailable while subscription is paused.' } };
+  }
+
+  const member = await resolveMemberForActor(db, actor, tenantId);
+  if (!member) {
+    return { status: 404, body: { error: 'Member profile not linked to your account.' } };
+  }
+
+  const classSnap = await tenantSub(db, tenantId, 'classes').doc(parsed.data.classId).get();
+  if (!classSnap.exists) {
+    return { status: 404, body: { error: 'Class not found.' } };
+  }
+  const gymClass = classSnap.data() as GymClass;
+  if (gymClass.status === 'cancelled') {
+    return { status: 409, body: { error: 'This class has been cancelled.' } };
+  }
+
+  const waitId = `${parsed.data.classId}_${actor.uid}`;
+  const waitRef = tenantSub(db, tenantId, 'classWaitlists').doc(waitId);
+  const existing = await waitRef.get();
+  if (existing.exists && (existing.data() as ClassWaitlist).status === 'waiting') {
+    return { status: 200, body: { ok: true, alreadyWaiting: true, waitlistId: waitId } };
+  }
+
+  const waitDoc: Omit<ClassWaitlist, 'id'> = {
+    tenantId,
+    classId: parsed.data.classId,
+    classTitle: gymClass.title,
+    memberId: member.id,
+    memberUid: actor.uid,
+    memberName: member.name || actor.name || 'Member',
+    status: 'waiting',
+    createdAt: now.toISOString(),
+  };
+  await waitRef.set(waitDoc);
+
+  return { status: 201, body: { ok: true, waitlistId: waitId, waitlist: { id: waitId, ...waitDoc } } };
 }
 
 const JoinTrainerSchema = z.object({
@@ -684,6 +810,11 @@ export async function handleJoinTrainerWithInvite(
         throw new Error('FORBIDDEN:Invite code is no longer active.');
       }
 
+      const staffRole =
+        liveInvite.role === 'manager' || liveInvite.role === 'receptionist'
+          ? liveInvite.role
+          : 'trainer';
+
       tx.update(inviteRef, {
         isActive: false,
         usedByUid: tokenUser.uid,
@@ -692,20 +823,23 @@ export async function handleJoinTrainerWithInvite(
 
       tx.set(userRef, {
         uid: tokenUser.uid,
-        name: parsed.data.name || tokenUser.email.split('@')[0] || 'Coach',
+        name: parsed.data.name || tokenUser.email.split('@')[0] || 'Staff Member',
         email: tokenUser.email,
-        role: 'trainer',
+        role: staffRole,
         tenantId: invite.tenantId,
         trainerInviteCode: normalizedCode,
         createdAt: tsNow,
       });
     });
 
+    const staffRole =
+      invite.role === 'manager' || invite.role === 'receptionist' ? invite.role : 'trainer';
+
     return {
       status: 200,
       body: {
         ok: true,
-        role: 'trainer',
+        role: staffRole,
         tenantId: invite.tenantId,
         gymName: (tenantSnap.data() as Tenant).name,
       },
@@ -721,3 +855,428 @@ export async function handleJoinTrainerWithInvite(
     return { status: 400, body: { error: msg } };
   }
 }
+
+const GeofenceAttendanceSchema = z.object({
+  action: z.enum(['auto_check_in', 'auto_check_out', 'confirm_checkout', 'still_inside']),
+  lat: z.number().min(-90).max(90).optional(),
+  lng: z.number().min(-180).max(180).optional(),
+  attendanceId: z.string().trim().min(2).max(128).optional(),
+});
+
+export async function handleGeofenceAttendance(
+  ctx: RouteContext,
+  deps?: OperationsRouteDeps,
+): Promise<RouteResult> {
+  const { actor, error } = await resolveActor(ctx.authHeader, deps);
+  if (error || !actor) return error!;
+  if (actor.role !== 'member' || !actor.tenantId) {
+    return { status: 403, body: { error: 'Member gym access required for location attendance.' } };
+  }
+
+  const parsed = GeofenceAttendanceSchema.safeParse(ctx.body);
+  if (!parsed.success) {
+    return { status: 400, body: { error: 'Invalid geofence attendance action.' } };
+  }
+
+  const db = deps?.db ?? getAdminDb();
+  const tenantId = actor.tenantId;
+  const now = (deps?.now ?? (() => new Date()))();
+  const tsNow = Timestamp.fromDate(now);
+  const isoNow = now.toISOString();
+  const todayIso = formatLocalDateIso(now);
+
+  const [tenantSnap, member] = await Promise.all([
+    db.collection('tenants').doc(tenantId).get(),
+    resolveMemberForActor(db, actor, tenantId),
+  ]);
+  if (!tenantSnap.exists || isTenantAccessBlocked(tenantSnap.data() as Tenant, now).blocked) {
+    return { status: 403, body: { error: 'Gym workspace is currently paused or expired.' } };
+  }
+  if (!member) {
+    return { status: 404, body: { error: 'Member profile not linked to your account.' } };
+  }
+
+  const tenant = tenantSnap.data() as Tenant;
+  const attCol = tenantSub(db, tenantId, 'attendance');
+
+  if (parsed.data.action === 'confirm_checkout' || parsed.data.action === 'still_inside') {
+    let targetDocId = parsed.data.attendanceId;
+    if (!targetDocId) {
+      const recentSnap = await attCol.where('memberId', '==', member.id).get();
+      const sorted = [...recentSnap.docs].sort((a, b) =>
+        String((b.data() as Attendance).checkInTime || '').localeCompare(
+          String((a.data() as Attendance).checkInTime || ''),
+        ),
+      );
+      targetDocId = sorted[0]?.id;
+    }
+    if (!targetDocId) {
+      return { status: 404, body: { error: 'No recent attendance session found.' } };
+    }
+    const ref = attCol.doc(targetDocId);
+    const snap = await ref.get();
+    if (!snap.exists || (snap.data() as Attendance).memberId !== member.id) {
+      return { status: 404, body: { error: 'Attendance session not found for your account.' } };
+    }
+
+    if (parsed.data.action === 'confirm_checkout') {
+      await ref.update({
+        status: 'checked_out',
+        checkOutConfirmationStatus: 'confirmed',
+      });
+      return {
+        status: 200,
+        body: { ok: true, attendanceId: targetDocId, status: 'checked_out', confirmationStatus: 'confirmed' },
+      };
+    }
+
+    await ref.update({
+      status: 'checked_in',
+      checkOutTime: null,
+      checkedOutAt: null,
+      durationMinutes: null,
+      checkOutConfirmationStatus: 'still_inside',
+    });
+    return {
+      status: 200,
+      body: { ok: true, attendanceId: targetDocId, status: 'checked_in', confirmationStatus: 'still_inside' },
+    };
+  }
+
+  if (typeof parsed.data.lat !== 'number' || typeof parsed.data.lng !== 'number') {
+    return { status: 400, body: { error: 'Live GPS coordinates (lat, lng) are required.' } };
+  }
+
+  const validity = computeMemberValidity(member.expiryDate, member.status, now);
+  if (validity.isExpired || validity.category === 'paused' || validity.category === 'pending') {
+    return {
+      status: 403,
+      body: { error: 'An active membership plan is required for location check-in.' },
+    };
+  }
+
+  const memberAttSnap = await attCol.where('memberId', '==', member.id).get();
+  const memberRecords = memberAttSnap.docs.map((d) => ({
+    ...(d.data() as Attendance),
+    id: d.id,
+  }));
+  const activeSession =
+    memberRecords.find((r) => r.status !== 'checked_out' && (r.dateIso === todayIso || String(r.checkInTime || '').startsWith(todayIso))) ??
+    null;
+  const todaysCount = memberRecords.filter(
+    (r) => r.dateIso === todayIso || String(r.checkInTime || '').startsWith(todayIso),
+  ).length;
+
+  const gymCoords =
+    typeof tenant.lat === 'number' && typeof tenant.lng === 'number'
+      ? { lat: tenant.lat, lng: tenant.lng }
+      : null;
+
+  const evaluation = evaluateGeofenceTransition({
+    memberCoords: { lat: parsed.data.lat, lng: parsed.data.lng },
+    gymCoords,
+    radiusMeters: tenant.geofenceRadiusMeters,
+    activeSession,
+    todaysCompletedOrActiveCount: todaysCount,
+    dailyCheckInLimit: tenant.dailyCheckInLimit,
+  });
+
+  if (evaluation.action === 'no_gym_location') {
+    return {
+      status: 400,
+      body: { error: 'Gym owner has not pinned the club location yet.' },
+    };
+  }
+
+  if (parsed.data.action === 'auto_check_in') {
+    if (activeSession) {
+      return {
+        status: 200,
+        body: {
+          ok: true,
+          alreadyCheckedIn: true,
+          attendance: activeSession,
+          distanceM: evaluation.distanceM,
+        },
+      };
+    }
+    if (evaluation.action === 'limit_reached') {
+      return {
+        status: 429,
+        body: { error: `Daily check-in limit (${tenant.dailyCheckInLimit ?? 4}) reached.` },
+      };
+    }
+    if (evaluation.action !== 'check_in') {
+      return {
+        status: 403,
+        body: {
+          error: `You are ${evaluation.distanceM}m away from ${tenant.name}. Move within ${evaluation.effectiveRadiusM}m to check in automatically.`,
+          distanceM: evaluation.distanceM,
+          radiusM: evaluation.effectiveRadiusM,
+        },
+      };
+    }
+
+    const checkInPromptMessage = buildCheckInNotificationMessage({
+      memberName: member.name,
+      gymName: tenant.name,
+      distanceM: evaluation.distanceM ?? 0,
+    });
+    const attRef = attCol.doc();
+    const record: Omit<Attendance, 'id'> = {
+      tenantId,
+      memberId: member.id,
+      memberName: member.name,
+      method: 'Geofence',
+      status: 'checked_in',
+      dateIso: todayIso,
+      checkInTime: isoNow,
+      checkedInAt: tsNow as unknown as string,
+      checkInLat: parsed.data.lat,
+      checkInLng: parsed.data.lng,
+      checkInDistanceM: evaluation.distanceM ?? 0,
+      checkInPromptMessage,
+      createdAt: tsNow as unknown as string,
+    };
+    await attRef.set(record);
+
+    return {
+      status: 201,
+      body: {
+        ok: true,
+        action: 'checked_in',
+        attendance: { id: attRef.id, ...record },
+        message: checkInPromptMessage,
+        distanceM: evaluation.distanceM,
+      },
+    };
+  }
+
+  // auto_check_out
+  const targetSession =
+    (parsed.data.attendanceId
+      ? memberRecords.find((r) => r.id === parsed.data.attendanceId)
+      : null) ?? activeSession;
+
+  if (!targetSession) {
+    return { status: 404, body: { error: 'No open check-in session to check out from.' } };
+  }
+  if (evaluation.action !== 'check_out') {
+    return {
+      status: 200,
+      body: {
+        ok: false,
+        stillInside: true,
+        distanceM: evaluation.distanceM,
+        exitThresholdM: evaluation.exitThresholdM,
+      },
+    };
+  }
+
+  const checkInIso = String(targetSession.checkInTime || isoNow);
+  const durationMinutes = computeSessionDurationMinutes(checkInIso, isoNow);
+  const checkOutPromptMessage = buildCheckOutConfirmationMessage({
+    memberName: member.name,
+    gymName: tenant.name,
+    distanceM: evaluation.distanceM ?? 0,
+    durationMinutes,
+    template: tenant.checkOutPromptTemplate,
+  });
+
+  await attCol.doc(targetSession.id).update({
+    status: 'checked_out',
+    checkOutTime: isoNow,
+    checkedOutAt: tsNow,
+    durationMinutes,
+    checkOutLat: parsed.data.lat,
+    checkOutLng: parsed.data.lng,
+    checkOutDistanceM: evaluation.distanceM ?? 0,
+    checkOutPromptMessage,
+    checkOutConfirmationStatus: 'pending',
+  });
+
+  return {
+    status: 200,
+    body: {
+      ok: true,
+      action: 'checked_out',
+      attendanceId: targetSession.id,
+      durationMinutes,
+      distanceM: evaluation.distanceM,
+      promptMessage: checkOutPromptMessage,
+    },
+  };
+}
+
+const BiometricCheckInSchema = z.object({
+  tenantId: z.string().trim().min(2).max(128).optional(),
+  memberId: z.string().trim().min(2).max(128),
+  deviceId: z.string().trim().min(2).max(80).default('TURNSTILE-01'),
+});
+
+export async function handleBiometricCheckIn(
+  ctx: RouteContext & { biometricSecretHeader?: string | string[] },
+  deps?: OperationsRouteDeps,
+): Promise<RouteResult> {
+  const parsed = BiometricCheckInSchema.safeParse(ctx.body);
+  if (!parsed.success) {
+    return { status: 400, body: { error: 'memberId and deviceId are required.' } };
+  }
+
+  const expectedSecret = process.env.BIOMETRIC_BRIDGE_SECRET?.trim();
+  const providedSecret = Array.isArray(ctx.biometricSecretHeader)
+    ? ctx.biometricSecretHeader[0]
+    : ctx.biometricSecretHeader;
+
+  let tenantId = parsed.data.tenantId;
+  if (expectedSecret && providedSecret === expectedSecret) {
+    if (!tenantId) {
+      return { status: 400, body: { error: 'tenantId is required for hardware bridge calls.' } };
+    }
+  } else {
+    const { actor, error } = await resolveActor(ctx.authHeader, deps);
+    if (error || !actor) return error!;
+    if (!['super_admin', 'owner', 'manager', 'receptionist'].includes(actor.role)) {
+      return { status: 403, body: { error: 'Front desk staff or bridge secret required.' } };
+    }
+    tenantId = tenantId || actor.tenantId || undefined;
+  }
+
+  if (!tenantId) {
+    return { status: 400, body: { error: 'Target gym tenantId is required.' } };
+  }
+
+  const db = deps?.db ?? getAdminDb();
+  const now = (deps?.now ?? (() => new Date()))();
+  const tsNow = Timestamp.fromDate(now);
+  const isoNow = now.toISOString();
+  const todayIso = formatLocalDateIso(now);
+
+  const memberSnap = await tenantSub(db, tenantId, 'members').doc(parsed.data.memberId).get();
+  if (!memberSnap.exists) {
+    return { status: 404, body: { error: 'Member not found for biometric check-in.' } };
+  }
+  const member = memberSnap.data() as Member;
+  const validity = computeMemberValidity(member.expiryDate, member.status, now);
+  if (validity.isExpired || validity.category === 'paused') {
+    return { status: 403, body: { error: `Access denied: ${member.name} plan is ${validity.category}.` } };
+  }
+
+  const attRef = tenantSub(db, tenantId, 'attendance').doc();
+  const docData: Omit<Attendance, 'id'> = {
+    tenantId,
+    memberId: parsed.data.memberId,
+    memberName: member.name,
+    method: 'Biometric',
+    status: 'checked_in',
+    dateIso: todayIso,
+    checkInTime: isoNow,
+    checkedInAt: tsNow as unknown as string,
+    deviceId: parsed.data.deviceId,
+    createdAt: tsNow as unknown as string,
+  };
+  await attRef.set(docData);
+
+  return {
+    status: 201,
+    body: { ok: true, gateAction: 'OPEN', attendance: { id: attRef.id, ...docData } },
+  };
+}
+
+const FreezeMemberSchema = z.object({
+  memberId: z.string().trim().min(2).max(128).optional(),
+  days: z.number().int().min(1).max(90),
+  reason: z.string().trim().min(2).max(300),
+});
+
+export async function handleMemberFreezeRequest(
+  ctx: RouteContext,
+  deps?: OperationsRouteDeps,
+): Promise<RouteResult> {
+  const { actor, error } = await resolveActor(ctx.authHeader, deps);
+  if (error || !actor || !actor.tenantId) {
+    return error ?? { status: 403, body: { error: 'Workspace authentication required.' } };
+  }
+
+  const parsed = FreezeMemberSchema.safeParse(ctx.body);
+  if (!parsed.success) {
+    return { status: 400, body: { error: 'Valid freeze days (1-90) and reason are required.' } };
+  }
+
+  const db = deps?.db ?? getAdminDb();
+  const tenantId = actor.tenantId;
+  const now = (deps?.now ?? (() => new Date()))();
+  const tsNow = Timestamp.fromDate(now);
+  const isoNow = now.toISOString();
+
+  const tenantSnap = await db.collection('tenants').doc(tenantId).get();
+  if (!tenantSnap.exists || isTenantAccessBlocked(tenantSnap.data() as Tenant, now).blocked) {
+    return { status: 403, body: { error: 'Gym workspace is paused or expired.' } };
+  }
+  const tenant = tenantSnap.data() as Tenant;
+  const maxFreezeDays = tenant.selfFreezeMaxDays ?? 30;
+
+  let targetMemberId = parsed.data.memberId;
+  if (actor.role === 'member') {
+    const member = await resolveMemberForActor(db, actor, tenantId);
+    if (!member) {
+      return { status: 404, body: { error: 'Member profile not linked to your account.' } };
+    }
+    targetMemberId = member.id;
+    if (parsed.data.days > maxFreezeDays) {
+      return {
+        status: 400,
+        body: { error: `Self-service freeze is capped at ${maxFreezeDays} days by gym policy.` },
+      };
+    }
+  } else if (!['owner', 'manager', 'super_admin'].includes(actor.role)) {
+    return { status: 403, body: { error: 'Permission denied to freeze memberships.' } };
+  }
+
+  if (!targetMemberId) {
+    return { status: 400, body: { error: 'memberId is required.' } };
+  }
+
+  const memberRef = tenantSub(db, tenantId, 'members').doc(targetMemberId);
+  const memberSnap = await memberRef.get();
+  if (!memberSnap.exists) {
+    return { status: 404, body: { error: 'Member not found.' } };
+  }
+  const member = memberSnap.data() as Member;
+  const nextExpiry = shiftExpiryByFreezeDays(member.expiryDate, parsed.data.days, now);
+  const freezeUntil = new Date(now.getTime() + parsed.data.days * 86400000).toISOString().slice(0, 10);
+
+  const reqRef = tenantSub(db, tenantId, 'freezeRequests').doc();
+  const batch = db.batch();
+  batch.set(reqRef, {
+    tenantId,
+    memberId: targetMemberId,
+    memberName: member.name,
+    days: parsed.data.days,
+    reason: parsed.data.reason,
+    previousExpiryDate: member.expiryDate,
+    nextExpiryDate: nextExpiry,
+    status: 'approved',
+    createdAt: tsNow,
+  });
+  batch.update(memberRef, {
+    status: 'paused',
+    expiryDate: nextExpiry,
+    freezeUntil,
+    freezeDaysUsed: (member.freezeDaysUsed ?? 0) + parsed.data.days,
+  });
+  await batch.commit();
+
+  return {
+    status: 200,
+    body: {
+      ok: true,
+      memberId: targetMemberId,
+      previousExpiryDate: member.expiryDate,
+      nextExpiryDate: nextExpiry,
+      freezeUntil,
+      approvedAt: isoNow,
+    },
+  };
+}
+

@@ -1,6 +1,5 @@
 import {
   createContext,
-  useCallback,
   useContext,
   useEffect,
   useMemo,
@@ -12,45 +11,62 @@ type ThemeMode = 'light' | 'dark';
 
 interface ThemeContextValue {
   theme: ThemeMode;
-  toggleTheme: () => void;
-  setTheme: (theme: ThemeMode) => void;
+  isDark: boolean;
 }
 
-const THEME_STORAGE_KEY = 'fixia_theme_mode';
+const LEGACY_THEME_STORAGE_KEY = 'fixia_theme_mode';
 
 const ThemeContext = createContext<ThemeContextValue | null>(null);
 
-function resolveInitialTheme(): ThemeMode {
-  if (typeof window === 'undefined') {
-    return 'light';
-  }
-  const saved = window.localStorage.getItem(THEME_STORAGE_KEY);
-  if (saved === 'light' || saved === 'dark') {
-    return saved;
+function resolveSystemTheme(): ThemeMode {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+    return 'dark';
   }
   return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
 }
 
 export function ThemeProvider({ children }: { children: ReactNode }) {
-  const [theme, setThemeState] = useState<ThemeMode>(resolveInitialTheme);
+  const [theme, setTheme] = useState<ThemeMode>(resolveSystemTheme);
 
   useEffect(() => {
-    const root = document.documentElement;
-    root.classList.toggle('dark', theme === 'dark');
-    window.localStorage.setItem(THEME_STORAGE_KEY, theme);
+    if (typeof window === 'undefined') return;
+
+    // Clear legacy manual override so appearance always follows OS preference
+    try {
+      window.localStorage.removeItem(LEGACY_THEME_STORAGE_KEY);
+    } catch {
+      // Ignore storage restrictions
+    }
+
+    const mediaQuery = window.matchMedia('(prefers-color-scheme: dark)');
+    const applyFromMedia = (matches: boolean) => {
+      const next: ThemeMode = matches ? 'dark' : 'light';
+      setTheme(next);
+      document.documentElement.classList.toggle('dark', matches);
+    };
+
+    applyFromMedia(mediaQuery.matches);
+
+    const handleChange = (event: MediaQueryListEvent) => {
+      applyFromMedia(event.matches);
+    };
+
+    if (typeof mediaQuery.addEventListener === 'function') {
+      mediaQuery.addEventListener('change', handleChange);
+      return () => mediaQuery.removeEventListener('change', handleChange);
+    }
+    mediaQuery.addListener(handleChange);
+    return () => mediaQuery.removeListener(handleChange);
+  }, []);
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    document.documentElement.classList.toggle('dark', theme === 'dark');
   }, [theme]);
 
-  const setTheme = useCallback((next: ThemeMode) => {
-    setThemeState(next);
-  }, []);
-
-  const toggleTheme = useCallback(() => {
-    setThemeState((prev) => (prev === 'dark' ? 'light' : 'dark'));
-  }, []);
-
   const value = useMemo(
-    () => ({ theme, toggleTheme, setTheme }),
-    [theme, toggleTheme, setTheme],
+    () => ({ theme, isDark: theme === 'dark' }),
+    [theme],
   );
 
   return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>;

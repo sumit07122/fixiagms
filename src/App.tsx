@@ -1,9 +1,11 @@
-import { lazy, Suspense } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
-import { Loader2 } from 'lucide-react';
+import { AlertTriangle, ExternalLink, Loader2, X } from 'lucide-react';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { ThemeProvider } from './context/ThemeContext';
+import { ToastProvider } from './components/ui/ToastProvider';
+import { PWAStatusProvider } from './components/pwa/PWAStatusProvider';
 import { MarketingLayout } from './components/marketing/MarketingLayout';
 import { HomePage } from './pages/marketing/HomePage';
 import { getDefaultRouteForRole, isTenantAccessBlocked } from './utils/tenant';
@@ -25,6 +27,9 @@ const FaqPage = lazy(() =>
 );
 const ContactPage = lazy(() =>
   import('./pages/marketing/ContactPage').then((m) => ({ default: m.ContactPage })),
+);
+const PublicClubPage = lazy(() =>
+  import('./pages/marketing/PublicClubPage').then((m) => ({ default: m.PublicClubPage })),
 );
 const TermsPage = lazy(() =>
   import('./pages/marketing/LegalPages').then((m) => ({ default: m.TermsPage })),
@@ -76,6 +81,12 @@ const AttendancePage = lazy(() =>
 const PaymentsPage = lazy(() =>
   import('./pages/owner/PaymentsPage').then((m) => ({ default: m.PaymentsPage })),
 );
+const OwnerFinancePage = lazy(() =>
+  import('./pages/owner/OwnerFinancePage').then((m) => ({ default: m.OwnerFinancePage })),
+);
+const OwnerOperationsPage = lazy(() =>
+  import('./pages/owner/OwnerOperationsPage').then((m) => ({ default: m.OwnerOperationsPage })),
+);
 const LeadsPage = lazy(() =>
   import('./pages/owner/LeadsPage').then((m) => ({ default: m.LeadsPage })),
 );
@@ -126,10 +137,10 @@ const MemberProfilePage = lazy(() =>
 
 function RouteFallback() {
   return (
-    <div className="min-h-screen flex items-center justify-center bg-[#f8fafc] dark:bg-[#0a0c10] text-zinc-700 dark:text-zinc-300">
-      <div className="flex items-center gap-2.5 text-sm font-medium">
-        <Loader2 className="h-4 w-4 animate-spin text-[#82cb15]" />
-        <span>Loading Fixia GMS...</span>
+    <div className="min-h-screen flex items-center justify-center bg-[#EEF2EF] dark:bg-[#080B0A] text-[#525E56] dark:text-[#9AA39C]">
+      <div className="glass-chrome rounded-2xl px-5 py-3.5 flex items-center gap-3 text-sm font-medium">
+        <Loader2 className="h-4 w-4 animate-spin text-[#82CB15]" />
+        <span>Loading Fixia GymOS...</span>
       </div>
     </div>
   );
@@ -148,41 +159,98 @@ const PUBLIC_MARKETING_PATHS = new Set([
   '/refund-policy',
 ]);
 
+function MapsQuotaBanner() {
+  const [visible, setVisible] = useState(false);
+
+  useEffect(() => {
+    const onQuota = () => setVisible(true);
+    window.addEventListener('gmp-quota-exceeded', onQuota);
+    return () => window.removeEventListener('gmp-quota-exceeded', onQuota);
+  }, []);
+
+  if (!visible) return null;
+
+  return (
+    <div
+      role="status"
+      className="sticky top-0 z-50 w-full bg-amber-500 text-[#0A0C10] px-4 py-2.5 shadow-md border-b border-amber-600 flex items-center justify-between gap-3 text-xs sm:text-sm font-medium"
+    >
+      <div className="flex items-center gap-2 min-w-0">
+        <AlertTriangle className="h-4 w-4 shrink-0" />
+        <p className="truncate">
+          Google Maps Platform quota limit reached on this key. Manual address entry remains active.
+        </p>
+        <a
+          href="https://developers.google.com/maps/ai/ai-studio?utm_campaign=gmp_mcp_codeassist_v1_aistudio#quota_exceeded_errors"
+          target="_blank"
+          rel="noopener noreferrer"
+          className="inline-flex items-center gap-1 underline font-bold shrink-0"
+        >
+          Quota Guide <ExternalLink className="h-3 w-3" />
+        </a>
+      </div>
+      <button
+        type="button"
+        onClick={() => setVisible(false)}
+        aria-label="Dismiss Google Maps quota notice"
+        className="p-1 rounded hover:bg-amber-600/30 shrink-0 cursor-pointer"
+      >
+        <X className="h-4 w-4" />
+      </button>
+    </div>
+  );
+}
+
 function AppRoutes() {
-  const { pathname } = useLocation();
+  const { pathname, search } = useLocation();
   const {
     firebaseUser,
     tenant,
     role,
+    inspectTenantId,
     loading,
     needsOnboarding,
     needsEmailVerification,
     isDevPreviewSession,
   } = useAuth();
 
+  useEffect(() => {
+    const params = new URLSearchParams(search);
+    const claim = params.get('claim')?.trim();
+    if (claim && typeof window !== 'undefined') {
+      sessionStorage.setItem('fixia_pending_claim_code', claim.toUpperCase());
+    }
+  }, [search]);
+
   const normalizedPath = pathname.length > 1 ? pathname.replace(/\/+$/, '') : pathname;
-  const isPublicMarketingRoute = PUBLIC_MARKETING_PATHS.has(normalizedPath);
+  const isPublicMarketingRoute =
+    PUBLIC_MARKETING_PATHS.has(normalizedPath) || normalizedPath.startsWith('/club/');
 
   if (loading && (!isPublicMarketingRoute || Boolean(firebaseUser) || isDevPreviewSession)) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-zinc-50 dark:bg-zinc-950 text-zinc-700 dark:text-zinc-300">
-        <div className="flex items-center gap-2.5 text-sm font-medium">
-          <Loader2 className="h-4 w-4 animate-spin text-emerald-600 dark:text-lime-400" />
+      <div className="min-h-screen flex items-center justify-center bg-[#EEF2EF] dark:bg-[#080B0A] text-[#525E56] dark:text-[#9AA39C]">
+        <div className="glass-chrome rounded-2xl px-5 py-3.5 flex items-center gap-3 text-sm font-medium">
+          <Loader2 className="h-4 w-4 animate-spin text-[#82CB15]" />
           <span>Loading workspace...</span>
         </div>
       </div>
     );
   }
 
-  // Unauthenticated or awaiting email verification
   if ((!firebaseUser && !isDevPreviewSession) || needsEmailVerification) {
     if (needsEmailVerification) {
       return (
         <Routes>
+          <Route path="/club/:slug" element={<PublicClubPage />} />
           <Route path="*" element={<AuthPage />} />
         </Routes>
       );
     }
+
+    const claimParam = new URLSearchParams(search).get('claim');
+    const loginRedirectTarget = claimParam
+      ? `/login?claim=${encodeURIComponent(claimParam)}`
+      : '/login';
 
     return (
       <Routes>
@@ -198,40 +266,49 @@ function AppRoutes() {
           <Route path="/privacy" element={<PrivacyPage />} />
           <Route path="/refund-policy" element={<RefundPolicyPage />} />
         </Route>
+        <Route path="/club/:slug" element={<PublicClubPage />} />
         <Route path="/login" element={<AuthPage initialMode="signin" />} />
         <Route path="/signup" element={<AuthPage initialMode="signup" />} />
-        <Route path="/owner/*" element={<Navigate to="/login" replace />} />
-        <Route path="/trainer/*" element={<Navigate to="/login" replace />} />
-        <Route path="/member/*" element={<Navigate to="/login" replace />} />
-        <Route path="/super-admin/*" element={<Navigate to="/login" replace />} />
-        <Route path="/onboarding" element={<Navigate to="/login" replace />} />
+        <Route path="/owner/*" element={<Navigate to={loginRedirectTarget} replace />} />
+        <Route path="/trainer/*" element={<Navigate to={loginRedirectTarget} replace />} />
+        <Route path="/member/*" element={<Navigate to={loginRedirectTarget} replace />} />
+        <Route path="/super-admin/*" element={<Navigate to={loginRedirectTarget} replace />} />
+        <Route path="/onboarding" element={<Navigate to={loginRedirectTarget} replace />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
     );
   }
 
-  // First-time user without a Firestore users/{uid} document
   if (needsOnboarding || !role) {
     return (
       <Routes>
+        <Route path="/club/:slug" element={<PublicClubPage />} />
         <Route path="*" element={<OnboardingPage />} />
       </Routes>
     );
   }
 
-  // Enforce subscription / suspension lockout for all gym roles except Super Admin
   if (role !== 'super_admin' && isTenantAccessBlocked(tenant).blocked) {
     return (
       <Routes>
+        <Route path="/club/:slug" element={<PublicClubPage />} />
         <Route path="*" element={<SuspendedScreen />} />
       </Routes>
     );
   }
 
+  const canAccessOwnerPortal =
+    role === 'owner' ||
+    role === 'manager' ||
+    role === 'receptionist' ||
+    (role === 'super_admin' && Boolean(inspectTenantId));
+
   const defaultRoute = getDefaultRouteForRole(role);
 
   return (
     <Routes>
+      <Route path="/club/:slug" element={<PublicClubPage />} />
+
       {role === 'super_admin' && (
         <Route path="/super-admin" element={<SuperAdminLayout />}>
           <Route index element={<Navigate to="/super-admin/overview" replace />} />
@@ -242,7 +319,7 @@ function AppRoutes() {
         </Route>
       )}
 
-      {role === 'owner' && (
+      {canAccessOwnerPortal && (
         <Route path="/owner" element={<OwnerLayout />}>
           <Route index element={<Navigate to="/owner/dashboard" replace />} />
           <Route path="dashboard" element={<DashboardPage />} />
@@ -251,6 +328,8 @@ function AppRoutes() {
           <Route path="plans" element={<PlansPage />} />
           <Route path="attendance" element={<AttendancePage />} />
           <Route path="payments" element={<PaymentsPage />} />
+          <Route path="finance" element={<OwnerFinancePage />} />
+          <Route path="operations" element={<OwnerOperationsPage />} />
           <Route path="leads" element={<LeadsPage />} />
           <Route path="subscription" element={<SubscriptionPage />} />
           <Route path="settings" element={<SettingsPage />} />
@@ -287,13 +366,18 @@ export default function App() {
   return (
     <ErrorBoundary>
       <ThemeProvider>
-        <BrowserRouter>
-          <AuthProvider>
-            <Suspense fallback={<RouteFallback />}>
-              <AppRoutes />
-            </Suspense>
-          </AuthProvider>
-        </BrowserRouter>
+        <ToastProvider>
+          <PWAStatusProvider>
+            <BrowserRouter>
+              <AuthProvider>
+                <MapsQuotaBanner />
+                <Suspense fallback={<RouteFallback />}>
+                  <AppRoutes />
+                </Suspense>
+              </AuthProvider>
+            </BrowserRouter>
+          </PWAStatusProvider>
+        </ToastProvider>
       </ThemeProvider>
     </ErrorBoundary>
   );

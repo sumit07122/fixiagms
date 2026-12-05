@@ -1,5 +1,10 @@
 import { createGeminiClient, handleGenerateAiPlan } from './aiHandler.js';
 import {
+  handleExtendTenantSubscription,
+  handleGetAuditLogs,
+  handleProvisionGym,
+} from './routes/adminRoutes.js';
+import {
   handleBillingStatus,
   handleCashfreeVerify,
   handleCreateCashfreeOrder,
@@ -9,9 +14,26 @@ import {
   handleVerifyUpiUtr,
 } from './routes/billingRoutes.js';
 import {
+  handleErpExpenses,
+  handleErpInstallments,
+  handleErpOperations,
+  handleErpPos,
+  handleErpPtSettlements,
+  handleGetErpOverview,
+} from './routes/erpRoutes.js';
+import {
+  handleClaimOwnerInvite,
+  handleGetPublicClub,
+  handleSubmitClubTrialLead,
+} from './routes/onboardingRoutes.js';
+import {
+  handleBiometricCheckIn,
   handleBookClass,
   handleCancelClassBooking,
+  handleGeofenceAttendance,
+  handleJoinClassWaitlist,
   handleJoinTrainerWithInvite,
+  handleMemberFreezeRequest,
   handleMemberUpiCreateOrder,
   handleMemberUpiVerifyUtr,
   handleOwnerReviewMemberPayment,
@@ -171,6 +193,136 @@ const ROUTES: Record<string, RouteDefinition> = {
     method: 'POST',
     handler: async (req) =>
       handleJoinTrainerWithInvite({
+        authHeader: getAuthHeader(req.headers),
+        body: req.body,
+      }),
+  },
+  '/api/onboarding/claim-owner': {
+    method: 'POST',
+    handler: async (req) =>
+      handleClaimOwnerInvite({
+        authHeader: getAuthHeader(req.headers),
+        body: req.body,
+      }),
+  },
+  '/api/clubs/public': {
+    method: 'GET',
+    handler: async (req) =>
+      handleGetPublicClub({
+        query: req.query ?? {},
+      }),
+  },
+  '/api/clubs/trial-lead': {
+    method: 'POST',
+    handler: async (req) =>
+      handleSubmitClubTrialLead({
+        body: req.body,
+        ip: getClientIp(req),
+      }),
+  },
+  '/api/admin/tenants/provision': {
+    method: 'POST',
+    handler: async (req) =>
+      handleProvisionGym({
+        authHeader: getAuthHeader(req.headers),
+        body: req.body,
+      }),
+  },
+  '/api/admin/tenants/extend': {
+    method: 'POST',
+    handler: async (req) =>
+      handleExtendTenantSubscription({
+        authHeader: getAuthHeader(req.headers),
+        body: req.body,
+      }),
+  },
+  '/api/admin/audit-logs': {
+    method: 'GET',
+    handler: async (req) =>
+      handleGetAuditLogs({
+        authHeader: getAuthHeader(req.headers),
+        body: req.body,
+        query: req.query ?? {},
+      }),
+  },
+  '/api/attendance/geofence': {
+    method: 'POST',
+    handler: async (req) =>
+      handleGeofenceAttendance({
+        authHeader: getAuthHeader(req.headers),
+        body: req.body,
+      }),
+  },
+  '/api/biometric/checkin': {
+    method: 'POST',
+    handler: async (req) =>
+      handleBiometricCheckIn({
+        authHeader: getAuthHeader(req.headers),
+        body: req.body,
+        biometricSecretHeader: req.headers?.['x-biometric-secret'],
+      }),
+  },
+  '/api/classes/waitlist/join': {
+    method: 'POST',
+    handler: async (req) =>
+      handleJoinClassWaitlist({
+        authHeader: getAuthHeader(req.headers),
+        body: req.body,
+      }),
+  },
+  '/api/members/freeze': {
+    method: 'POST',
+    handler: async (req) =>
+      handleMemberFreezeRequest({
+        authHeader: getAuthHeader(req.headers),
+        body: req.body,
+      }),
+  },
+  '/api/erp/overview': {
+    method: 'GET',
+    handler: async (req) =>
+      handleGetErpOverview({
+        authHeader: getAuthHeader(req.headers),
+        body: req.body,
+        query: req.query ?? {},
+      }),
+  },
+  '/api/erp/expenses': {
+    method: 'POST',
+    handler: async (req) =>
+      handleErpExpenses({
+        authHeader: getAuthHeader(req.headers),
+        body: req.body,
+      }),
+  },
+  '/api/erp/pt-settlements': {
+    method: 'POST',
+    handler: async (req) =>
+      handleErpPtSettlements({
+        authHeader: getAuthHeader(req.headers),
+        body: req.body,
+      }),
+  },
+  '/api/erp/installments': {
+    method: 'POST',
+    handler: async (req) =>
+      handleErpInstallments({
+        authHeader: getAuthHeader(req.headers),
+        body: req.body,
+      }),
+  },
+  '/api/erp/pos': {
+    method: 'POST',
+    handler: async (req) =>
+      handleErpPos({
+        authHeader: getAuthHeader(req.headers),
+        body: req.body,
+      }),
+  },
+  '/api/erp/operations': {
+    method: 'POST',
+    handler: async (req) =>
+      handleErpOperations({
         authHeader: getAuthHeader(req.headers),
         body: req.body,
       }),

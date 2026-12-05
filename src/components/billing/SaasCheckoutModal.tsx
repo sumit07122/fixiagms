@@ -10,7 +10,10 @@ import {
   ShieldCheck,
   X,
 } from 'lucide-react';
+import { doc, getDoc, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
+import QRCode from 'qrcode';
 import { useAuth } from '../../context/AuthContext';
+import { db } from '../../lib/firebase';
 import { WhatsAppIcon } from '../WhatsAppIcon';
 import type { SaasPaymentType, Tenant } from '../../types/schema';
 import { computeSubscriptionCheckoutAmount } from '../../utils/tenant';
@@ -151,23 +154,90 @@ export function SaasCheckoutModal({
       setLoadingOrder(true);
       setError(null);
       try {
-        const token = await getToken();
-        const orderRes = await fetch('/api/billing/upi/create-order', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${token}`,
-          },
-          body: JSON.stringify({ tenantId: tenant.id }),
-        });
-        const orderData = (await orderRes.json().catch(() => ({}))) as UpiOrderState & {
-          error?: string;
-        };
-        if (!orderRes.ok) {
-          throw new Error(orderData.error || 'Could not generate UPI checkout QR right now.');
+        if (firebaseUser) {
+          const token = await getToken();
+          const orderRes = await fetch('/api/billing/upi/create-order', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${token}`,
+            },
+            body: JSON.stringify({ tenantId: tenant.id }),
+          }).catch(() => null);
+          if (orderRes?.ok) {
+            const orderData = (await orderRes.json()) as UpiOrderState;
+            if (!cancelled) {
+              setUpiOrder(orderData);
+              setSecondsLeft(600);
+            }
+            return;
+          }
+          if (orderRes && orderRes.status < 500 && orderRes.status !== 404) {
+            const errBody = (await orderRes.json().catch(() => ({}))) as { error?: string };
+            throw new Error(errBody.error || 'Could not generate UPI checkout QR right now.');
+          }
         }
+
+        // Direct client-side UPI QR + Firestore order creation fallback
+        let vpa = 'fixiagms@nyes';
+        let payeeName = 'Fixia GMS';
+        if (firebaseUser) {
+          const cfgSnap = await getDoc(doc(db, 'platformConfig', 'billing')).catch(() => null);
+          if (cfgSnap?.exists()) {
+            const cfg = cfgSnap.data() as { upiVpa?: string; payeeName?: string };
+            if (cfg.upiVpa?.trim()) vpa = cfg.upiVpa.trim();
+            if (cfg.payeeName?.trim()) payeeName = cfg.payeeName.trim();
+          }
+        }
+
+        const orderId = `FIXUPI_${tenant.id.slice(0, 8).toUpperCase()}_${Date.now().toString(36).toUpperCase()}`;
+        const query = new URLSearchParams({
+          pa: vpa,
+          pn: payeeName.slice(0, 60),
+          am: preview.amountInr.toFixed(2),
+          cu: 'INR',
+          tn: `Fixia GMS ${tenant.name}`.replace(/[^a-zA-Z0-9 ._-]/g, ' ').trim().slice(0, 50),
+          tr: orderId,
+        });
+        const qs = query.toString();
+        const upiLink = `upi://pay?${qs}`;
+        const qrDataUrl = await QRCode.toDataURL(upiLink, {
+          width: 320,
+          margin: 2,
+          errorCorrectionLevel: 'M',
+        });
+
+        if (firebaseUser) {
+          await setDoc(doc(db, 'saasPayments', orderId), {
+            tenantId: tenant.id,
+            tenantName: tenant.name,
+            ownerUid: tenant.ownerUid || firebaseUser.uid,
+            orderId,
+            amountInr: preview.amountInr,
+            paymentType: preview.paymentType,
+            gateway: 'direct_upi',
+            status: 'pending_payment',
+            upiVpa: vpa,
+            createdAt: serverTimestamp(),
+          });
+        }
+
         if (!cancelled) {
-          setUpiOrder(orderData);
+          setUpiOrder({
+            orderId,
+            amountInr: preview.amountInr,
+            paymentType: preview.paymentType,
+            vpa,
+            payeeName,
+            upiLink,
+            deepLinks: {
+              gpay: `tez://upi/pay?${qs}`,
+              phonepe: `phonepe://pay?${qs}`,
+              paytm: `paytmmp://pay?${qs}`,
+              bhim: `bhim://upi/pay?${qs}`,
+            },
+            qrDataUrl,
+          });
           setSecondsLeft(600);
         }
       } catch (err) {
@@ -185,7 +255,7 @@ export function SaasCheckoutModal({
     return () => {
       cancelled = true;
     };
-  }, [open, tab, upiOrder, tenant.id]);
+  }, [open, tab, upiOrder, tenant.id, tenant.name, tenant.ownerUid, preview.amountInr, preview.paymentType, firebaseUser]);
 
   // Countdown timer for UPI QR session
   useEffect(() => {
@@ -264,23 +334,43 @@ export function SaasCheckoutModal({
 
     setSubmittingUtr(true);
     try {
-      const token = await getToken();
-      const res = await fetch('/api/billing/upi/verify-utr', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify({ orderId: upiOrder.orderId, utr: cleaned }),
-      });
-      const data = (await res.json().catch(() => ({}))) as { error?: string; message?: string };
-      if (!res.ok) {
-        throw new Error(data.error || 'Could not submit UTR.');
+      let submittedViaApi = false;
+      if (firebaseUser) {
+        const token = await getToken();
+        const res = await fetch('/api/billing/upi/verify-utr', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({ orderId: upiOrder.orderId, utr: cleaned }),
+        }).catch(() => null);
+        if (res?.ok) {
+          const data = (await res.json().catch(() => ({}))) as { message?: string };
+          submittedViaApi = true;
+          setPendingOrderId(upiOrder.orderId);
+          setSuccessMsg(
+            data.message || 'UTR submitted! Our team verifies UPI transfers within a few minutes.',
+          );
+        } else if (res && res.status < 500 && res.status !== 404) {
+          const data = (await res.json().catch(() => ({}))) as { error?: string };
+          throw new Error(data.error || 'Could not submit UTR.');
+        }
       }
-      setPendingOrderId(upiOrder.orderId);
-      setSuccessMsg(
-        data.message || 'UTR submitted! Our team verifies UPI transfers within a few minutes.',
-      );
+
+      if (!submittedViaApi) {
+        if (firebaseUser) {
+          await updateDoc(doc(db, 'saasPayments', upiOrder.orderId), {
+            status: 'pending_verification',
+            utr: cleaned,
+            gatewayPaymentId: cleaned,
+            submittedByUid: firebaseUser.uid,
+            submittedAt: new Date().toISOString(),
+          });
+        }
+        setPendingOrderId(upiOrder.orderId);
+        setSuccessMsg('UTR submitted! Super Admin will verify your transfer shortly.');
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to submit UTR.');
     } finally {

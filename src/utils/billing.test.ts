@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  buildPaymentTaxSnapshot,
   buildWhatsAppMessage,
   buildWhatsAppUrl,
   calculateTaxBreakdown,
@@ -49,6 +50,21 @@ test('calculateTaxBreakdown computes tax-inclusive GST split accurately', () => 
   assert.equal(gst18.subtotal, 1000);
   assert.equal(gst18.taxAmount, 180);
   assert.equal(gst18.grandTotal, 1180);
+});
+
+test('buildPaymentTaxSnapshot freezes tenant GST metadata cleanly onto invoice records', () => {
+  const snap = buildPaymentTaxSnapshot(2360, {
+    taxLabel: 'GST',
+    taxNumber: '29AABCI1234F1Z5',
+    taxRate: 18,
+  });
+  assert.deepEqual(snap, {
+    taxLabel: 'GST',
+    taxNumber: '29AABCI1234F1Z5',
+    taxRate: 18,
+    subtotal: 2000,
+    taxAmount: 360,
+  });
 });
 
 test('getExpiringAndOverdueMembers filters members within +/- 7 days and sorts soonest first', () => {

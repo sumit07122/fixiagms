@@ -1,5 +1,5 @@
-import { useMemo, useState, type FormEvent } from 'react';
-import { useNavigate, useOutletContext } from 'react-router-dom';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useNavigate, useOutletContext, useSearchParams } from 'react-router-dom';
 import {
   ArrowRight,
   CheckCircle2,
@@ -10,10 +10,8 @@ import {
   Table2,
   UserCheck,
   UserPlus,
-  X,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
-import { EmptyStateCard } from '../../components/EmptyStateCard';
 import {
   AddMemberModal,
   type AddMemberInitialValues,
@@ -28,12 +26,29 @@ import {
 } from '../../utils/billing';
 import { formatLocalDateIso } from '../../utils/gymOperations';
 import { canAddActiveMember, formatCurrency } from '../../utils/tenant';
+import {
+  ActionButton,
+  Dialog,
+  EmptyState,
+  FormField,
+  GlassCard,
+  LoadingSkeleton,
+  PageHeader,
+  SolidPanel,
+  StatusBadge,
+} from '../../components/ui/LiquidGlass';
+import { DataTable, type DataTableColumn } from '../../components/ui/DataTable';
+import { useToast } from '../../components/ui/ToastProvider';
 
 type LeadViewMode = 'board' | 'table';
+const INPUT_CLASS =
+  'w-full h-10 rounded-xl bg-white dark:bg-[#0A0C10] border border-black/10 dark:border-white/10 px-3.5 text-sm text-[#0A0C10] dark:text-[#F5F7F5] focus:outline-none focus:border-[#82CB15]';
 
 export function LeadsPage() {
   const { tenant } = useAuth();
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const toast = useToast();
   const { leads, plans, members, loading, addLead, updateLeadStage, addMember } =
     useOutletContext<OwnerOutletContext>();
   const currency = tenant?.currency ?? 'INR';
@@ -55,13 +70,31 @@ export function LeadsPage() {
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
-  // Convert Lead -> Member state
   const [convertInitialValues, setConvertInitialValues] =
     useState<AddMemberInitialValues | null>(null);
-  const [convertedNotice, setConvertedNotice] = useState<string | null>(null);
 
   const activePlans = useMemo(() => plans.filter((p) => p.isActive), [plans]);
   const selectablePlans = activePlans.length > 0 ? activePlans : plans;
+
+  const openAddModal = () => {
+    setName('');
+    setPhone('');
+    setSource('Walk-in');
+    setInterestPlanId(selectablePlans[0]?.id ?? '');
+    setFollowUpDate(formatLocalDateIso());
+    setNotes('');
+    setFormError(null);
+    setAddOpen(true);
+  };
+
+  useEffect(() => {
+    if (searchParams.get('action') === 'add') {
+      openAddModal();
+      searchParams.delete('action');
+      setSearchParams(searchParams, { replace: true });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchParams]);
 
   const leadsByStage = useMemo(() => {
     const grouped: Record<LeadStage, Lead[]> = {
@@ -75,17 +108,6 @@ export function LeadsPage() {
     }
     return grouped;
   }, [leads]);
-
-  const openAddModal = () => {
-    setName('');
-    setPhone('');
-    setSource('Walk-in');
-    setInterestPlanId(selectablePlans[0]?.id ?? '');
-    setFollowUpDate(formatLocalDateIso());
-    setNotes('');
-    setFormError(null);
-    setAddOpen(true);
-  };
 
   const handleCreateLead = async (e: FormEvent) => {
     e.preventDefault();
@@ -108,6 +130,7 @@ export function LeadsPage() {
         notes: notes.trim(),
       });
       setAddOpen(false);
+      toast.success(`Added lead ${name.trim()} to pipeline.`);
     } catch (err) {
       setFormError(err instanceof Error ? err.message : 'Unable to save lead.');
     } finally {
@@ -125,114 +148,175 @@ export function LeadsPage() {
     });
   };
 
+  const tableColumns: DataTableColumn<Lead>[] = [
+    {
+      key: 'name',
+      header: 'Lead',
+      sortBy: (l) => l.name,
+      render: (l) => (
+        <div>
+          <p className="font-bold">{l.name}</p>
+          <p className="text-xs font-mono text-[#525E56] dark:text-[#9AA39C]">{l.phone || '—'}</p>
+        </div>
+      ),
+    },
+    {
+      key: 'source',
+      header: 'Source',
+      sortBy: (l) => l.source || '',
+      render: (l) => <StatusBadge label={l.source || 'Walk-in'} tone="neutral" />,
+    },
+    {
+      key: 'plan',
+      header: 'Interest Plan',
+      hideOnTablet: true,
+      render: (l) => <span className="text-xs">{l.interestPlanName || 'Undecided'}</span>,
+    },
+    {
+      key: 'followup',
+      header: 'Follow-Up',
+      sortBy: (l) => l.followUpDate || '',
+      render: (l) => (
+        <span className="font-mono text-xs text-[#525E56] dark:text-[#9AA39C]">
+          {l.followUpDate || '—'}
+        </span>
+      ),
+    },
+    {
+      key: 'stage',
+      header: 'Stage',
+      render: (l) => {
+        const stage = normalizeLeadStage(l.status);
+        return (
+          <select
+            aria-label={`Change stage for ${l.name}`}
+            value={stage}
+            onChange={(e) =>
+              void updateLeadStage(l.id, e.target.value as LeadStage).then(() =>
+                toast.info(`Moved ${l.name} to ${e.target.value}.`),
+              )
+            }
+            className="h-8 rounded-lg border border-black/10 dark:border-white/10 bg-white dark:bg-[#0A0C10] px-2 text-xs font-semibold"
+          >
+            {LEAD_STAGES.map((opt) => (
+              <option key={opt} value={opt}>
+                {opt}
+              </option>
+            ))}
+          </select>
+        );
+      },
+    },
+    {
+      key: 'actions',
+      header: 'Actions',
+      align: 'right',
+      render: (l) => {
+        const stage = normalizeLeadStage(l.status);
+        const wa = buildLeadFollowUpWhatsAppUrl(l.phone, l.name, gymName, l.interestPlanName);
+        return (
+          <div className="inline-flex items-center gap-1.5">
+            {wa && (
+              <a
+                href={wa}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="h-8 px-2.5 rounded-lg bg-[#20D477]/15 text-[#15803D] dark:text-[#20D477] text-xs font-semibold inline-flex items-center gap-1"
+              >
+                <MessageCircle className="h-3.5 w-3.5" />
+                WA
+              </a>
+            )}
+            {stage !== 'Converted' && (
+              <ActionButton
+                variant="primary"
+                size="sm"
+                icon={UserCheck}
+                onClick={() => handleStartConvert(l)}
+              >
+                Convert
+              </ActionButton>
+            )}
+          </div>
+        );
+      },
+    },
+  ];
+
   return (
     <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-        <div>
-          <p className="text-xs font-medium text-emerald-700 dark:text-lime-400">
-            {leads.length} total leads · {leadsByStage.Converted.length} converted
-          </p>
-          <h2 className="text-2xl font-bold tracking-tight mt-0.5">Leads &amp; Walk-In CRM</h2>
-          <p className="text-sm text-zinc-600 dark:text-zinc-400 mt-1">
-            Track walk-in trials, follow up on WhatsApp, and convert prospects directly into active members.
-          </p>
-        </div>
+      <PageHeader
+        eyebrow={`${leads.length} total leads · ${leadsByStage.Converted.length} converted`}
+        title="Leads & Walk-In CRM"
+        subtitle="Track walk-in trials, follow up on WhatsApp, and convert prospects directly into members."
+        actions={
+          <>
+            <GlassCard className="p-1 inline-flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => setViewMode('board')}
+                className={[
+                  'px-3 py-1.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors',
+                  viewMode === 'board'
+                    ? 'bg-[#82CB15] text-[#0A0C10]'
+                    : 'text-[#525E56] dark:text-[#9AA39C]',
+                ].join(' ')}
+              >
+                <Columns3 className="h-3.5 w-3.5" />
+                Board
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode('table')}
+                className={[
+                  'px-3 py-1.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors',
+                  viewMode === 'table'
+                    ? 'bg-[#82CB15] text-[#0A0C10]'
+                    : 'text-[#525E56] dark:text-[#9AA39C]',
+                ].join(' ')}
+              >
+                <Table2 className="h-3.5 w-3.5" />
+                Table
+              </button>
+            </GlassCard>
 
-        <div className="flex flex-wrap items-center gap-2.5 self-start sm:self-auto">
-          <div
-            role="group"
-            aria-label="Leads view layout"
-            className="flex items-center gap-1 p-1 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900"
-          >
-            <button
-              type="button"
-              onClick={() => setViewMode('board')}
-              className={[
-                'px-3 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap',
-                viewMode === 'board'
-                  ? 'bg-emerald-600 text-white dark:bg-lime-400 dark:text-zinc-950'
-                  : 'text-zinc-600 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800',
-              ].join(' ')}
-            >
-              <Columns3 className="h-3.5 w-3.5" aria-hidden="true" />
-              Pipeline Board
-            </button>
-            <button
-              type="button"
-              onClick={() => setViewMode('table')}
-              className={[
-                'px-3 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap',
-                viewMode === 'table'
-                  ? 'bg-emerald-600 text-white dark:bg-lime-400 dark:text-zinc-950'
-                  : 'text-zinc-600 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800',
-              ].join(' ')}
-            >
-              <Table2 className="h-3.5 w-3.5" aria-hidden="true" />
-              Table View
-            </button>
-          </div>
-
-          <button
-            type="button"
-            onClick={openAddModal}
-            className="h-10 px-4 rounded-lg bg-emerald-600 hover:bg-emerald-700 dark:bg-emerald-500 dark:hover:bg-emerald-400 text-white dark:text-zinc-950 text-sm font-semibold inline-flex items-center gap-2 transition-colors cursor-pointer whitespace-nowrap shrink-0"
-          >
-            <UserPlus className="h-4 w-4" aria-hidden="true" />
-            Add Lead
-          </button>
-        </div>
-      </div>
-
-      {convertedNotice && (
-        <div className="rounded-xl border border-emerald-200 dark:border-emerald-900/60 bg-emerald-50 dark:bg-emerald-950/30 px-4 py-3 text-xs text-emerald-800 dark:text-lime-300 flex items-center justify-between gap-3">
-          <span className="inline-flex items-center gap-2">
-            <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
-            {convertedNotice}
-          </span>
-          <button
-            type="button"
-            onClick={() => navigate('/owner/members')}
-            className="font-semibold underline cursor-pointer whitespace-nowrap"
-          >
-            View Member Directory
-          </button>
-        </div>
-      )}
+            <ActionButton variant="primary" size="sm" icon={UserPlus} onClick={openAddModal}>
+              Add Lead
+            </ActionButton>
+          </>
+        }
+      />
 
       {loading ? (
-        <div className="rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-8 text-center text-sm text-zinc-500">
-          Loading CRM pipeline...
-        </div>
+        <LoadingSkeleton rows={5} />
       ) : leads.length === 0 ? (
-        <EmptyStateCard
+        <EmptyState
           icon={UserPlus}
           title="No inquiries logged yet"
-          description="Add walk-in visitors, Instagram DMs, or referrals and convert them directly into active gym members."
-          actionLabel="Add Lead"
-          onAction={openAddModal}
+          description="Add walk-in visitors, Instagram DMs, or referrals and convert them directly into members."
+          action={
+            <ActionButton variant="primary" size="sm" icon={UserPlus} onClick={openAddModal}>
+              Add First Lead
+            </ActionButton>
+          }
         />
       ) : viewMode === 'board' ? (
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4 items-start">
           {LEAD_STAGES.map((stage) => {
             const stageLeads = leadsByStage[stage];
             return (
-              <section
+              <SolidPanel
                 key={stage}
-                data-testid={`lead-column-${stage}`}
-                className="rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 overflow-hidden"
+                className="overflow-hidden"
               >
-                <div className="px-4 py-3.5 border-b border-zinc-200 dark:border-zinc-800 flex items-center justify-between gap-2">
-                  <h3 className="text-xs font-bold uppercase tracking-wider text-zinc-700 dark:text-zinc-200">
-                    {stage}
-                  </h3>
-                  <span className="font-mono text-xs font-semibold tabular-nums text-zinc-500 dark:text-zinc-400">
-                    {stageLeads.length}
-                  </span>
+                <div className="px-4 py-3.5 border-b border-black/8 dark:border-white/8 flex items-center justify-between gap-2">
+                  <h3 className="text-xs font-bold uppercase tracking-wider">{stage}</h3>
+                  <StatusBadge label={String(stageLeads.length)} tone={stage === 'Converted' ? 'green' : 'neutral'} />
                 </div>
 
-                <div className="p-3 space-y-3">
+                <div className="p-3 space-y-2.5">
                   {stageLeads.length === 0 ? (
-                    <p className="py-6 text-center text-xs text-zinc-400">
+                    <p className="py-6 text-center text-xs text-[#525E56] dark:text-[#9AA39C]">
                       No leads in {stage}
                     </p>
                   ) : (
@@ -253,47 +337,41 @@ export function LeadsPage() {
                       return (
                         <article
                           key={lead.id}
-                          className="rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50/70 dark:bg-zinc-950/60 p-3.5 space-y-2.5"
+                          className="rounded-xl border border-black/8 dark:border-white/8 bg-black/[0.02] dark:bg-white/[0.03] p-3.5 space-y-2.5"
                         >
                           <div className="flex items-start justify-between gap-2">
                             <div className="min-w-0">
-                              <p className="text-sm font-semibold truncate">{lead.name}</p>
-                              <p className="text-xs text-zinc-500 dark:text-zinc-400 font-mono tabular-nums mt-0.5">
+                              <p className="text-sm font-bold truncate">{lead.name}</p>
+                              <p className="text-xs text-[#525E56] dark:text-[#9AA39C] font-mono mt-0.5">
                                 {lead.phone || 'No phone'}
                               </p>
                             </div>
-                            <span className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400 shrink-0">
-                              {lead.source || 'Walk-in'}
-                            </span>
+                            <StatusBadge label={lead.source || 'Walk-in'} tone="neutral" />
                           </div>
 
-                          <div className="text-xs text-zinc-600 dark:text-zinc-400 space-y-1">
+                          <div className="text-xs text-[#525E56] dark:text-[#9AA39C] space-y-1">
                             {lead.interestPlanName && (
-                              <p className="font-medium text-zinc-800 dark:text-zinc-200">
+                              <p className="font-semibold text-[#0A0C10] dark:text-[#F5F7F5]">
                                 Plan: {lead.interestPlanName}
                               </p>
                             )}
                             {lead.followUpDate && (
-                              <p className="font-mono text-[11px] tabular-nums">
-                                Follow-up: {lead.followUpDate}
-                              </p>
+                              <p className="font-mono text-[11px]">Follow-up: {lead.followUpDate}</p>
                             )}
                             {lead.notes && (
-                              <p className="text-[11px] text-zinc-500 dark:text-zinc-400 line-clamp-2">
-                                {lead.notes}
-                              </p>
+                              <p className="text-[11px] line-clamp-2">{lead.notes}</p>
                             )}
                           </div>
 
-                          <div className="pt-2 border-t border-zinc-200 dark:border-zinc-800 flex flex-wrap items-center gap-1.5">
+                          <div className="pt-2 border-t border-black/6 dark:border-white/6 flex flex-wrap items-center gap-1.5">
                             {waUrl && (
                               <a
                                 href={waUrl}
                                 target="_blank"
                                 rel="noopener noreferrer"
-                                className="h-8 px-2.5 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap"
+                                className="h-8 px-2.5 rounded-lg bg-[#20D477]/15 text-[#15803D] dark:text-[#20D477] text-[11px] font-semibold inline-flex items-center gap-1"
                               >
-                                <MessageCircle className="h-3 w-3" aria-hidden="true" />
+                                <MessageCircle className="h-3 w-3" />
                                 WhatsApp
                               </a>
                             )}
@@ -301,11 +379,15 @@ export function LeadsPage() {
                             {!isConverted && nextStage && nextStage !== 'Converted' && (
                               <button
                                 type="button"
-                                onClick={() => void updateLeadStage(lead.id, nextStage)}
-                                className="h-8 px-2.5 rounded-md border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 hover:border-emerald-500 dark:hover:border-lime-400 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                                onClick={() =>
+                                  void updateLeadStage(lead.id, nextStage).then(() =>
+                                    toast.info(`Moved ${lead.name} to ${nextStage}.`),
+                                  )
+                                }
+                                className="h-8 px-2.5 rounded-lg border border-black/10 dark:border-white/10 text-[11px] font-semibold inline-flex items-center gap-1 hover:border-[#82CB15]/50 cursor-pointer"
                               >
-                                Move to {nextStage}
-                                <ArrowRight className="h-3 w-3" aria-hidden="true" />
+                                {nextStage}
+                                <ArrowRight className="h-3 w-3" />
                               </button>
                             )}
 
@@ -313,14 +395,14 @@ export function LeadsPage() {
                               <button
                                 type="button"
                                 onClick={() => handleStartConvert(lead)}
-                                className="h-8 px-2.5 rounded-md border border-emerald-600/40 dark:border-lime-400/40 text-emerald-700 dark:text-lime-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/30 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                                className="h-8 px-2.5 rounded-lg bg-[#82CB15] text-[#0A0C10] text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
                               >
-                                <UserCheck className="h-3 w-3" aria-hidden="true" />
-                                Convert to Member
+                                <UserCheck className="h-3 w-3" />
+                                Convert
                               </button>
                             ) : (
-                              <span className="text-[11px] font-semibold text-emerald-700 dark:text-lime-400 inline-flex items-center gap-1">
-                                <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
+                              <span className="text-[11px] font-semibold text-[#4D7C0F] dark:text-[#82CB15] inline-flex items-center gap-1">
+                                <CheckCircle2 className="h-3 w-3" />
                                 Converted
                               </span>
                             )}
@@ -330,261 +412,164 @@ export function LeadsPage() {
                     })
                   )}
                 </div>
-              </section>
+              </SolidPanel>
             );
           })}
         </div>
       ) : (
-        <div className="rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 overflow-hidden">
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse">
-              <thead>
-                <tr className="border-b border-zinc-200 dark:border-zinc-800 text-xs font-semibold text-zinc-500 dark:text-zinc-400">
-                  <th className="py-3.5 px-5">Lead</th>
-                  <th className="py-3.5 px-4">Source</th>
-                  <th className="py-3.5 px-4">Interest Plan</th>
-                  <th className="py-3.5 px-4">Follow-Up</th>
-                  <th className="py-3.5 px-4">Stage</th>
-                  <th className="py-3.5 px-5 text-right">Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-zinc-200 dark:divide-zinc-800 text-sm">
-                {leads.map((lead) => {
-                  const stage = normalizeLeadStage(lead.status);
-                  const waUrl = buildLeadFollowUpWhatsAppUrl(
-                    lead.phone,
-                    lead.name,
-                    gymName,
-                    lead.interestPlanName,
-                  );
-                  return (
-                    <tr
-                      key={lead.id}
-                      className="hover:bg-zinc-50 dark:hover:bg-zinc-800/40 transition-colors"
-                    >
-                      <td className="py-3.5 px-5">
-                        <p className="font-semibold">{lead.name}</p>
-                        <p className="text-xs text-zinc-500 dark:text-zinc-400 font-mono tabular-nums mt-0.5">
-                          {lead.phone || '—'}
-                        </p>
-                      </td>
-                      <td className="py-3.5 px-4 text-xs text-zinc-600 dark:text-zinc-400">
-                        {lead.source || 'Walk-in'}
-                      </td>
-                      <td className="py-3.5 px-4 text-xs">
-                        {lead.interestPlanName || '—'}
-                      </td>
-                      <td className="py-3.5 px-4 font-mono text-xs tabular-nums text-zinc-500 dark:text-zinc-400">
-                        {lead.followUpDate || '—'}
-                      </td>
-                      <td className="py-3.5 px-4">
-                        <select
-                          aria-label={`Change stage for ${lead.name}`}
-                          value={stage}
-                          onChange={(e) =>
-                            void updateLeadStage(lead.id, e.target.value as LeadStage)
-                          }
-                          className="h-9 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-950 px-2.5 text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-emerald-500"
-                        >
-                          {LEAD_STAGES.map((option) => (
-                            <option key={option} value={option}>
-                              {option}
-                            </option>
-                          ))}
-                        </select>
-                      </td>
-                      <td className="py-3.5 px-5 text-right">
-                        <div className="inline-flex items-center justify-end gap-2">
-                          {waUrl && (
-                            <a
-                              href={waUrl}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="h-9 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap"
-                            >
-                              <MessageCircle className="h-3.5 w-3.5" aria-hidden="true" />
-                              WhatsApp Follow-Up
-                            </a>
-                          )}
-                          {stage !== 'Converted' && (
-                            <button
-                              type="button"
-                              onClick={() => handleStartConvert(lead)}
-                              className="h-9 px-3 rounded-lg border border-zinc-200 dark:border-zinc-800 hover:border-emerald-500 dark:hover:border-lime-400 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
-                            >
-                              <UserCheck className="h-3.5 w-3.5" aria-hidden="true" />
-                              Convert to Member
-                            </button>
-                          )}
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        </div>
+        <DataTable
+          rows={leads}
+          columns={tableColumns}
+          pageSize={12}
+          emptyState={
+            <EmptyState
+              icon={UserPlus}
+              title="No leads yet"
+              description="Add walk-in inquiries to start tracking conversions."
+            />
+          }
+          renderMobileCard={(lead) => {
+            const stage = normalizeLeadStage(lead.status);
+            return (
+              <SolidPanel className="p-4 space-y-2.5">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="text-sm font-bold truncate">{lead.name}</p>
+                    <p className="text-xs font-mono text-[#525E56] dark:text-[#9AA39C]">
+                      {lead.phone || 'No phone'}
+                    </p>
+                  </div>
+                  <StatusBadge label={stage} tone={stage === 'Converted' ? 'green' : 'lime'} />
+                </div>
+                {stage !== 'Converted' && (
+                  <ActionButton
+                    variant="primary"
+                    size="sm"
+                    icon={UserCheck}
+                    className="w-full"
+                    onClick={() => handleStartConvert(lead)}
+                  >
+                    Convert to Member
+                  </ActionButton>
+                )}
+              </SolidPanel>
+            );
+          }}
+        />
       )}
 
-      {/* Add Lead Modal */}
-      {addOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-zinc-950/60 backdrop-blur-xs"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="add-lead-title"
-        >
-          <div className="w-full max-w-lg rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 shadow-2xl overflow-hidden max-h-[92vh] flex flex-col">
-            <div className="px-6 py-4 border-b border-zinc-200 dark:border-zinc-800 flex items-center justify-between gap-3 shrink-0">
-              <h3 id="add-lead-title" className="text-base font-bold">
-                Add New Lead
-              </h3>
-              <button
-                type="button"
-                onClick={() => setAddOpen(false)}
-                aria-label="Close add lead modal"
-                className="h-9 w-9 rounded-lg inline-flex items-center justify-center text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800 cursor-pointer"
-              >
-                <X className="h-4 w-4" />
-              </button>
+      <Dialog
+        open={addOpen}
+        onClose={() => setAddOpen(false)}
+        title="Add New Lead"
+        subtitle="Capture walk-in, Instagram, or referral prospects"
+      >
+        <form onSubmit={(e) => void handleCreateLead(e)} className="space-y-4">
+          {formError && (
+            <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-3.5 py-2.5 text-xs text-rose-600 dark:text-rose-300">
+              {formError}
             </div>
+          )}
 
-            <form onSubmit={handleCreateLead} className="p-6 space-y-4 overflow-y-auto">
-              {formError && (
-                <div className="rounded-lg border border-red-200 dark:border-red-900/60 bg-red-50 dark:bg-red-950/40 px-3.5 py-2.5 text-xs text-red-700 dark:text-red-300">
-                  {formError}
-                </div>
-              )}
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div className="space-y-1.5">
-                  <label htmlFor="lead-name" className="block text-xs font-semibold">
-                    Full Name
-                  </label>
-                  <input
-                    id="lead-name"
-                    type="text"
-                    value={name}
-                    onChange={(e) => setName(e.target.value)}
-                    placeholder="e.g. Siddharth Nair"
-                    maxLength={120}
-                    required
-                    className="w-full h-11 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-950 px-3.5 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
-                  />
-                </div>
-
-                <div className="space-y-1.5">
-                  <label htmlFor="lead-phone" className="block text-xs font-semibold">
-                    Phone Number
-                  </label>
-                  <input
-                    id="lead-phone"
-                    type="tel"
-                    value={phone}
-                    onChange={(e) => setPhone(e.target.value)}
-                    placeholder="9845011223"
-                    maxLength={30}
-                    required
-                    className="w-full h-11 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-950 px-3.5 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div className="space-y-1.5">
-                  <label htmlFor="lead-source" className="block text-xs font-semibold">
-                    Lead Source
-                  </label>
-                  <select
-                    id="lead-source"
-                    value={source}
-                    onChange={(e) => setSource(e.target.value as LeadSource)}
-                    className="w-full h-11 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-950 px-3 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
-                  >
-                    {LEAD_SOURCES.map((src) => (
-                      <option key={src} value={src}>
-                        {src}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div className="space-y-1.5">
-                  <label htmlFor="lead-plan" className="block text-xs font-semibold">
-                    Interest Plan
-                  </label>
-                  <select
-                    id="lead-plan"
-                    value={interestPlanId}
-                    onChange={(e) => setInterestPlanId(e.target.value)}
-                    className="w-full h-11 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-950 px-3 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
-                  >
-                    <option value="">Undecided</option>
-                    {selectablePlans.map((plan) => (
-                      <option key={plan.id} value={plan.id}>
-                        {plan.name} · {formatCurrency(plan.price, plan.currency || currency)}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-
-              <div className="space-y-1.5">
-                <label htmlFor="lead-followup" className="block text-xs font-semibold">
-                  Follow-Up Date
-                </label>
-                <input
-                  id="lead-followup"
-                  type="date"
-                  value={followUpDate}
-                  onChange={(e) => setFollowUpDate(e.target.value)}
-                  className="w-full h-11 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-950 px-3.5 text-sm font-mono tabular-nums focus:outline-none focus:ring-2 focus:ring-emerald-500"
-                />
-              </div>
-
-              <div className="space-y-1.5">
-                <label htmlFor="lead-notes" className="block text-xs font-semibold">
-                  Notes
-                </label>
-                <textarea
-                  id="lead-notes"
-                  rows={2}
-                  value={notes}
-                  onChange={(e) => setNotes(e.target.value)}
-                  placeholder="Preferred workout slot, fitness goals, or callback instructions..."
-                  maxLength={500}
-                  className="w-full rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-950 p-3 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500 resize-y"
-                />
-              </div>
-
-              <div className="flex items-center justify-end gap-2.5 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setAddOpen(false)}
-                  className="h-10 px-4 rounded-lg border border-zinc-200 dark:border-zinc-800 text-xs font-semibold hover:bg-zinc-50 dark:hover:bg-zinc-800 cursor-pointer whitespace-nowrap"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={submitting}
-                  className="h-10 px-4 rounded-lg bg-emerald-600 hover:bg-emerald-700 dark:bg-emerald-500 dark:hover:bg-emerald-400 text-white dark:text-zinc-950 text-xs font-semibold inline-flex items-center gap-2 disabled:opacity-50 cursor-pointer whitespace-nowrap"
-                >
-                  {submitting ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  ) : (
-                    <Plus className="h-3.5 w-3.5" />
-                  )}
-                  Save Lead
-                </button>
-              </div>
-            </form>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+            <FormField label="Full Name" htmlFor="lead-name">
+              <input
+                id="lead-name"
+                type="text"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="e.g. Siddharth Nair"
+                maxLength={120}
+                required
+                className={INPUT_CLASS}
+              />
+            </FormField>
+            <FormField label="Phone Number" htmlFor="lead-phone">
+              <input
+                id="lead-phone"
+                type="tel"
+                value={phone}
+                onChange={(e) => setPhone(e.target.value)}
+                placeholder="9845011223"
+                maxLength={30}
+                required
+                className={`${INPUT_CLASS} font-mono`}
+              />
+            </FormField>
           </div>
-        </div>
-      )}
 
-      {/* Convert Lead -> Member Modal */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+            <FormField label="Lead Source" htmlFor="lead-source">
+              <select
+                id="lead-source"
+                value={source}
+                onChange={(e) => setSource(e.target.value as LeadSource)}
+                className={INPUT_CLASS}
+              >
+                {LEAD_SOURCES.map((src) => (
+                  <option key={src} value={src}>
+                    {src}
+                  </option>
+                ))}
+              </select>
+            </FormField>
+
+            <FormField label="Interest Plan" htmlFor="lead-plan">
+              <select
+                id="lead-plan"
+                value={interestPlanId}
+                onChange={(e) => setInterestPlanId(e.target.value)}
+                className={INPUT_CLASS}
+              >
+                <option value="">Undecided</option>
+                {selectablePlans.map((plan) => (
+                  <option key={plan.id} value={plan.id}>
+                    {plan.name} · {formatCurrency(plan.price, plan.currency || currency)}
+                  </option>
+                ))}
+              </select>
+            </FormField>
+          </div>
+
+          <FormField label="Follow-Up Date" htmlFor="lead-followup">
+            <input
+              id="lead-followup"
+              type="date"
+              value={followUpDate}
+              onChange={(e) => setFollowUpDate(e.target.value)}
+              className={`${INPUT_CLASS} font-mono`}
+            />
+          </FormField>
+
+          <FormField label="Notes" htmlFor="lead-notes">
+            <textarea
+              id="lead-notes"
+              rows={2}
+              value={notes}
+              onChange={(e) => setNotes(e.target.value)}
+              placeholder="Preferred workout slot, fitness goals, callback instructions..."
+              maxLength={500}
+              className="w-full rounded-xl bg-white dark:bg-[#0A0C10] border border-black/10 dark:border-white/10 p-3 text-sm focus:outline-none focus:border-[#82CB15]"
+            />
+          </FormField>
+
+          <div className="flex justify-end gap-2 pt-2 border-t border-black/8 dark:border-white/10">
+            <ActionButton variant="secondary" size="sm" onClick={() => setAddOpen(false)}>
+              Cancel
+            </ActionButton>
+            <ActionButton
+              type="submit"
+              variant="primary"
+              size="sm"
+              icon={submitting ? Loader2 : Plus}
+              disabled={submitting}
+            >
+              Save Lead
+            </ActionButton>
+          </div>
+        </form>
+      </Dialog>
+
       <AddMemberModal
         open={Boolean(convertInitialValues)}
         plans={plans}
@@ -596,9 +581,8 @@ export function LeadsPage() {
         onClose={() => setConvertInitialValues(null)}
         onSubmit={addMember}
         onSuccess={(member) => {
-          setConvertedNotice(
-            `${member.name} has been enrolled and moved to Converted.`,
-          );
+          toast.success(`${member.name} enrolled! Redirecting to directory...`);
+          navigate(`/owner/members?member=${encodeURIComponent(member.id)}`);
         }}
       />
     </div>

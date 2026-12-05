@@ -1,15 +1,30 @@
-import { useState, type FormEvent } from 'react';
-import { useOutletContext } from 'react-router-dom';
-import { CheckCircle2, Layers, Loader2, Pencil, Plus, X } from 'lucide-react';
+import { useEffect, useState, type FormEvent } from 'react';
+import { useOutletContext, useSearchParams } from 'react-router-dom';
+import { Clock, Layers, Loader2, Pencil, Plus, Users } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
-import { EmptyStateCard } from '../../components/EmptyStateCard';
 import type { OwnerOutletContext } from './OwnerLayout';
 import type { Plan } from '../../types/schema';
 import { formatCurrency } from '../../utils/tenant';
+import {
+  ActionButton,
+  Dialog,
+  EmptyState,
+  FormField,
+  GlassCard,
+  LoadingSkeleton,
+  PageHeader,
+  StatusBadge,
+} from '../../components/ui/LiquidGlass';
+import { useToast } from '../../components/ui/ToastProvider';
+
+const INPUT_CLASS =
+  'w-full h-10 rounded-xl bg-white dark:bg-[#0A0C10] border border-black/10 dark:border-white/10 px-3.5 text-sm text-[#0A0C10] dark:text-[#F5F7F5] focus:outline-none focus:border-[#82CB15] transition-colors';
 
 export function PlansPage() {
   const { tenant } = useAuth();
-  const { plans, loading, savePlan } = useOutletContext<OwnerOutletContext>();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const toast = useToast();
+  const { plans, members, loading, savePlan } = useOutletContext<OwnerOutletContext>();
   const currency = tenant?.currency ?? 'INR';
 
   const [modalOpen, setModalOpen] = useState(false);
@@ -32,6 +47,15 @@ export function PlansPage() {
     setError(null);
     setModalOpen(true);
   };
+
+  useEffect(() => {
+    if (searchParams.get('action') === 'add') {
+      openCreateModal();
+      searchParams.delete('action');
+      setSearchParams(searchParams, { replace: true });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchParams]);
 
   const openEditModal = (plan: Plan) => {
     setEditingPlan(plan);
@@ -74,6 +98,7 @@ export function PlansPage() {
         isActive,
       });
       setModalOpen(false);
+      toast.success(editingPlan ? `Updated ${name.trim()}.` : `Created plan ${name.trim()}.`);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not save plan.');
     } finally {
@@ -86,251 +111,198 @@ export function PlansPage() {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-        <div>
-          <p className="text-xs font-medium text-zinc-500 dark:text-zinc-400">
-            {activeCount} active · {archivedCount} archived
-          </p>
-          <h2 className="text-2xl font-bold tracking-tight mt-0.5">Membership Plans</h2>
-          <p className="text-sm text-zinc-600 dark:text-zinc-400 mt-1">
-            Configure billing durations, pricing, and active tiers for your gym.
-          </p>
-        </div>
-
-        <button
-          type="button"
-          onClick={openCreateModal}
-          className="h-10 px-4 rounded-lg bg-emerald-600 hover:bg-emerald-700 dark:bg-emerald-500 dark:hover:bg-emerald-400 text-white dark:text-zinc-950 text-sm font-semibold inline-flex items-center gap-2 self-start sm:self-auto transition-colors cursor-pointer whitespace-nowrap shrink-0"
-        >
-          <Plus className="h-4 w-4" aria-hidden="true" />
-          Add Plan
-        </button>
-      </div>
+      <PageHeader
+        eyebrow={`${activeCount} active · ${archivedCount} archived`}
+        title="Membership Plans"
+        subtitle="Configure durations, pricing, and public club tiers for enrollments and renewals."
+        actions={
+          <ActionButton variant="primary" size="sm" icon={Plus} onClick={openCreateModal}>
+            Add Plan
+          </ActionButton>
+        }
+      />
 
       {loading ? (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-          {[1, 2, 3].map((slot) => (
-            <div
-              key={slot}
-              className="h-44 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 animate-pulse"
-            />
-          ))}
-        </div>
+        <LoadingSkeleton rows={4} />
       ) : plans.length > 0 ? (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-          {plans.map((plan) => (
-            <article
-              key={plan.id}
-              className="rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-6 flex flex-col justify-between gap-5"
-            >
-              <div className="space-y-2">
-                <div className="flex items-start justify-between gap-3">
-                  <div className="min-w-0">
-                    <h3 className="text-base font-bold truncate">{plan.name}</h3>
-                    <div className="mt-1 flex items-center gap-2 text-xs">
-                      <span
-                        className={
-                          plan.isActive
-                            ? 'inline-flex items-center gap-1 font-semibold text-emerald-700 dark:text-lime-400'
-                            : 'font-medium text-zinc-500 dark:text-zinc-400'
-                        }
-                      >
-                        {plan.isActive && (
-                          <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
-                        )}
-                        {plan.isActive ? 'Active' : 'Archived'}
-                      </span>
-                      <span aria-hidden="true" className="text-zinc-300 dark:text-zinc-700">
-                        ·
-                      </span>
-                      <span className="font-mono tabular-nums text-zinc-500 dark:text-zinc-400">
-                        {plan.durationDays} days
-                      </span>
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5">
+          {plans.map((plan) => {
+            const memberCount = members.filter((m) => m.planId === plan.id).length;
+            return (
+              <GlassCard
+                key={plan.id}
+                interactive
+                className="p-5 flex flex-col justify-between gap-5"
+              >
+                <div className="space-y-3">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <h3 className="font-display text-base font-bold truncate">{plan.name}</h3>
+                      <div className="mt-1.5 flex flex-wrap items-center gap-2">
+                        <StatusBadge
+                          label={plan.isActive ? 'Active' : 'Archived'}
+                          tone={plan.isActive ? 'green' : 'neutral'}
+                          dot
+                        />
+                        <span className="inline-flex items-center gap-1 text-xs font-mono tabular-nums text-[#525E56] dark:text-[#9AA39C]">
+                          <Clock className="h-3 w-3" /> {plan.durationDays}d
+                        </span>
+                      </div>
                     </div>
+                    <button
+                      type="button"
+                      onClick={() => openEditModal(plan)}
+                      aria-label={`Edit ${plan.name}`}
+                      className="h-9 w-9 rounded-xl bg-black/5 dark:bg-white/8 hover:text-[#82CB15] inline-flex items-center justify-center shrink-0 cursor-pointer transition-colors"
+                    >
+                      <Pencil className="h-4 w-4" />
+                    </button>
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={() => openEditModal(plan)}
-                    aria-label={`Edit ${plan.name}`}
-                    className="h-9 w-9 rounded-lg border border-zinc-200 dark:border-zinc-800 inline-flex items-center justify-center text-zinc-600 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-zinc-50 hover:bg-zinc-50 dark:hover:bg-zinc-800 transition-colors shrink-0 cursor-pointer"
-                  >
-                    <Pencil className="h-4 w-4" />
-                  </button>
+                  <p className="text-xs sm:text-sm text-[#525E56] dark:text-[#9AA39C] leading-relaxed min-h-[2.5rem]">
+                    {plan.description || 'Standard gym floor membership tier.'}
+                  </p>
                 </div>
 
-                <p className="text-sm text-zinc-600 dark:text-zinc-400 leading-relaxed min-h-[2.5rem]">
-                  {plan.description || 'Standard gym floor membership tier.'}
-                </p>
-              </div>
-
-              <div className="pt-4 border-t border-zinc-200 dark:border-zinc-800 flex items-baseline justify-between">
-                <span className="text-2xl font-bold font-mono tabular-nums">
-                  {formatCurrency(plan.price, plan.currency || currency)}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => openEditModal(plan)}
-                  className="text-xs font-semibold text-zinc-600 dark:text-zinc-300 hover:text-emerald-700 dark:hover:text-lime-400 cursor-pointer whitespace-nowrap"
-                >
-                  Edit details
-                </button>
-              </div>
-            </article>
-          ))}
+                <div className="pt-4 border-t border-black/8 dark:border-white/8 flex items-end justify-between gap-2">
+                  <div>
+                    <span className="font-display text-2xl font-bold font-mono tabular-nums text-[#4D7C0F] dark:text-[#82CB15]">
+                      {formatCurrency(plan.price, plan.currency || currency)}
+                    </span>
+                    <p className="text-[11px] text-[#525E56] dark:text-[#9AA39C] inline-flex items-center gap-1 ml-2">
+                      <Users className="h-3 w-3" /> {memberCount}
+                    </p>
+                  </div>
+                  <ActionButton
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => openEditModal(plan)}
+                  >
+                    Edit
+                  </ActionButton>
+                </div>
+              </GlassCard>
+            );
+          })}
         </div>
       ) : (
-        <EmptyStateCard
+        <EmptyState
           icon={Layers}
           title="No membership plans yet"
           description="Create your first monthly, quarterly, or annual plan to start enrolling members."
-          actionLabel="Add Plan"
-          onAction={openCreateModal}
+          action={
+            <ActionButton variant="primary" size="sm" icon={Plus} onClick={openCreateModal}>
+              Create First Plan
+            </ActionButton>
+          }
         />
       )}
 
-      {modalOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-zinc-950/60 backdrop-blur-xs"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="plan-modal-title"
-        >
-          <div className="w-full max-w-md rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 shadow-2xl overflow-hidden">
-            <div className="px-6 py-4 border-b border-zinc-200 dark:border-zinc-800 flex items-center justify-between gap-3">
-              <h3 id="plan-modal-title" className="text-base font-bold">
-                {editingPlan ? 'Edit Membership Plan' : 'Add Membership Plan'}
-              </h3>
-              <button
-                type="button"
-                onClick={() => setModalOpen(false)}
-                aria-label="Close plan modal"
-                className="h-9 w-9 rounded-lg inline-flex items-center justify-center text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800 cursor-pointer"
-              >
-                <X className="h-4 w-4" />
-              </button>
+      <Dialog
+        open={modalOpen}
+        onClose={() => setModalOpen(false)}
+        title={editingPlan ? 'Edit Membership Plan' : 'Add Membership Plan'}
+        subtitle="Changes apply immediately to new enrollments and public microsite pricing"
+        maxWidth="max-w-md"
+      >
+        <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
+          {error && (
+            <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-3.5 py-2.5 text-xs text-rose-600 dark:text-rose-300">
+              {error}
             </div>
+          )}
 
-            <form onSubmit={handleSubmit} className="p-6 space-y-4">
-              {error && (
-                <div className="rounded-lg border border-red-200 dark:border-red-900/60 bg-red-50 dark:bg-red-950/40 px-3.5 py-2.5 text-xs text-red-700 dark:text-red-300">
-                  {error}
-                </div>
-              )}
+          <FormField label="Plan Name" htmlFor="plan-name">
+            <input
+              id="plan-name"
+              type="text"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="e.g. Annual Elite"
+              maxLength={100}
+              required
+              className={INPUT_CLASS}
+            />
+          </FormField>
 
-              <div className="space-y-1.5">
-                <label htmlFor="plan-name" className="block text-xs font-semibold">
-                  Plan Name
-                </label>
-                <input
-                  id="plan-name"
-                  type="text"
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  placeholder="e.g. Annual Elite"
-                  maxLength={100}
-                  required
-                  className="w-full h-11 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-950 px-3.5 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
-                />
-              </div>
+          <div className="grid grid-cols-2 gap-3">
+            <FormField label="Duration (Days)" htmlFor="plan-duration">
+              <input
+                id="plan-duration"
+                type="number"
+                min={1}
+                max={3650}
+                value={durationDays}
+                onChange={(e) => setDurationDays(e.target.value)}
+                required
+                className={`${INPUT_CLASS} font-mono`}
+              />
+            </FormField>
 
-              <div className="grid grid-cols-2 gap-4">
-                <div className="space-y-1.5">
-                  <label htmlFor="plan-duration" className="block text-xs font-semibold">
-                    Duration (Days)
-                  </label>
-                  <input
-                    id="plan-duration"
-                    type="number"
-                    min={1}
-                    max={3650}
-                    value={durationDays}
-                    onChange={(e) => setDurationDays(e.target.value)}
-                    required
-                    className="w-full h-11 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-950 px-3.5 text-sm font-mono tabular-nums focus:outline-none focus:ring-2 focus:ring-emerald-500"
-                  />
-                </div>
-
-                <div className="space-y-1.5">
-                  <label htmlFor="plan-price" className="block text-xs font-semibold">
-                    Price ({currency})
-                  </label>
-                  <input
-                    id="plan-price"
-                    type="number"
-                    min={0}
-                    step="1"
-                    value={price}
-                    onChange={(e) => setPrice(e.target.value)}
-                    required
-                    className="w-full h-11 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-950 px-3.5 text-sm font-mono tabular-nums focus:outline-none focus:ring-2 focus:ring-emerald-500"
-                  />
-                </div>
-              </div>
-
-              <div className="space-y-1.5">
-                <label htmlFor="plan-description" className="block text-xs font-semibold">
-                  Description
-                </label>
-                <textarea
-                  id="plan-description"
-                  rows={3}
-                  maxLength={300}
-                  value={description}
-                  onChange={(e) => setDescription(e.target.value)}
-                  placeholder="Gym access, coaching perks, locker inclusion..."
-                  className="w-full rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-950 px-3.5 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
-                />
-              </div>
-
-              <div className="flex items-center justify-between rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950/60 px-4 py-3">
-                <div>
-                  <p className="text-sm font-semibold">Active Plan</p>
-                  <p className="text-xs text-zinc-500 dark:text-zinc-400">
-                    Visible for new member enrollment and renewals
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={isActive}
-                  aria-label="Toggle plan active status"
-                  onClick={() => setIsActive((prev) => !prev)}
-                  className={[
-                    'relative inline-flex h-6 w-11 shrink-0 rounded-full border-2 border-transparent transition-colors cursor-pointer',
-                    isActive ? 'bg-emerald-600 dark:bg-lime-400' : 'bg-zinc-300 dark:bg-zinc-700',
-                  ].join(' ')}
-                >
-                  <span
-                    className={[
-                      'pointer-events-none inline-block h-5 w-5 rounded-full bg-white dark:bg-zinc-950 shadow-sm transition-transform',
-                      isActive ? 'translate-x-5' : 'translate-x-0',
-                    ].join(' ')}
-                  />
-                </button>
-              </div>
-
-              <div className="flex items-center justify-end gap-2.5 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setModalOpen(false)}
-                  className="h-10 px-4 rounded-lg border border-zinc-200 dark:border-zinc-800 text-xs font-semibold hover:bg-zinc-50 dark:hover:bg-zinc-800 cursor-pointer whitespace-nowrap"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={submitting}
-                  className="h-10 px-4 rounded-lg bg-emerald-600 hover:bg-emerald-700 dark:bg-emerald-500 dark:hover:bg-emerald-400 text-white dark:text-zinc-950 text-xs font-semibold inline-flex items-center gap-2 disabled:opacity-50 cursor-pointer whitespace-nowrap"
-                >
-                  {submitting && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                  {editingPlan ? 'Save Changes' : 'Create Plan'}
-                </button>
-              </div>
-            </form>
+            <FormField label={`Price (${currency})`} htmlFor="plan-price">
+              <input
+                id="plan-price"
+                type="number"
+                min={0}
+                step="1"
+                value={price}
+                onChange={(e) => setPrice(e.target.value)}
+                required
+                className={`${INPUT_CLASS} font-mono`}
+              />
+            </FormField>
           </div>
-        </div>
-      )}
+
+          <FormField label="Description" htmlFor="plan-description">
+            <textarea
+              id="plan-description"
+              rows={3}
+              maxLength={300}
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+              placeholder="Gym access, coaching perks, locker inclusion..."
+              className="w-full rounded-xl bg-white dark:bg-[#0A0C10] border border-black/10 dark:border-white/10 p-3 text-sm focus:outline-none focus:border-[#82CB15]"
+            />
+          </FormField>
+
+          <div className="flex items-center justify-between solid-surface rounded-xl px-4 py-3">
+            <div>
+              <p className="text-xs font-bold">Active Plan</p>
+              <p className="text-[11px] text-[#525E56] dark:text-[#9AA39C]">
+                Visible for new enrollments &amp; member renewals
+              </p>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={isActive}
+              aria-label="Toggle plan active status"
+              onClick={() => setIsActive((prev) => !prev)}
+              className={[
+                'h-6 w-11 rounded-full transition-colors p-0.5 shrink-0 flex items-center cursor-pointer',
+                isActive ? 'bg-[#82CB15] justify-end' : 'bg-black/20 dark:bg-white/20 justify-start',
+              ].join(' ')}
+            >
+              <span className="h-5 w-5 rounded-full bg-white shadow-xs" />
+            </button>
+          </div>
+
+          <div className="flex items-center justify-end gap-2 pt-2 border-t border-black/8 dark:border-white/10">
+            <ActionButton variant="secondary" size="sm" onClick={() => setModalOpen(false)}>
+              Cancel
+            </ActionButton>
+            <ActionButton
+              type="submit"
+              variant="primary"
+              size="sm"
+              icon={submitting ? Loader2 : Plus}
+              disabled={submitting}
+            >
+              {editingPlan ? 'Save Changes' : 'Create Plan'}
+            </ActionButton>
+          </div>
+        </form>
+      </Dialog>
     </div>
   );
 }

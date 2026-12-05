@@ -7,7 +7,7 @@ import {
   Dumbbell,
   FileSpreadsheet,
   MessageCircle,
-  QrCode,
+  MapPin,
   Receipt,
   Sparkles,
   UserPlus,
@@ -17,15 +17,15 @@ import type { MarketingOutletContext } from '../../components/marketing/Marketin
 
 const FEATURE_GROUPS = [
   {
-    icon: QrCode,
-    category: 'Front Desk & Access',
-    title: 'Zero-Hardware QR Attendance',
+    icon: MapPin,
+    category: 'Gym Pulse & Access',
+    title: 'Front-Desk, Digital Pass & Biometric Check-Ins',
     description:
-      'Every member holds a digital QR pass on their phone. Scan at reception or search by phone/name in 2 seconds — expired memberships are flagged immediately.',
+      'Record member entries in one tap at reception, via the member digital pass, class rosters, or optional biometric bridge — with real-time Gym Pulse peak-hour analytics and zero background GPS tracking.',
     bullets: [
-      'Instant active / expiring / expired alerts',
-      'One-tap manual check-in fallback',
-      'Daily footfall & peak-hour tracking',
+      'Instant reception search check-in & check-out tracking',
+      'Live Gym Pulse peak-hour charts & floor occupancy',
+      'Optional biometric reader webhook bridge ready',
     ],
   },
   {
@@ -154,8 +154,8 @@ export function FeaturesPage() {
             <div>
               <h2 className="text-xl sm:text-2xl font-bold">Ready to see it with your own gym data?</h2>
               <p className="text-sm text-zinc-400 mt-1">
-                Start your 14-day free trial in 60 seconds — import members, test QR check-in, and
-                collect UPI renewals risk-free.
+                Start your 14-day free trial in 60 seconds — pin your club location, import members,
+                and collect UPI renewals risk-free.
               </p>
             </div>
           </div>

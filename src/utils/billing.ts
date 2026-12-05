@@ -88,6 +88,8 @@ export function buildWhatsAppMessage(
     .replaceAll('{expiry}', vars.expiry || 'soon');
 }
 
+export const renderWhatsAppMessage = buildWhatsAppMessage;
+
 export function buildWhatsAppUrl(
   phone: string | null | undefined,
   message: string,

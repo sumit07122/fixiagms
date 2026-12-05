@@ -30,12 +30,12 @@ export default defineConfig({
       },
       manifest: {
         id: '/',
-        name: 'Fixia GMS — Gym Management System',
-        short_name: 'Fixia GMS',
+        name: 'Fixia GymOS — Gym Management System',
+        short_name: 'Fixia GymOS',
         description:
-          'Gym management operating system for owners, trainers, and members with QR check-ins, class bookings, UPI payments, and AI coaching.',
-        theme_color: '#0a0c10',
-        background_color: '#0a0c10',
+          'Modern gym management operating system for owners, trainers, and members with Digital Pass check-ins, class bookings, Direct UPI payments, and AI coaching.',
+        theme_color: '#080B0A',
+        background_color: '#080B0A',
         display: 'standalone',
         scope: '/',
         start_url: '/',

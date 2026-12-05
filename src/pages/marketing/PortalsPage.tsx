@@ -17,7 +17,7 @@ const WORKSPACES = [
       'Designed for desktop or tablet at reception plus your personal mobile browser when you are away from the club.',
     highlights: [
       'Real-time monthly fee collection & overdue alert list',
-      'Instant QR check-in desk with audio/visual confirmation',
+      'Gym Pulse live attendance, Renewal Radar & Member 360 profiles',
       'Direct UPI payment verification queue & PDF receipts',
       'One-click Excel/CSV member import & leads pipeline',
       'Private trainer invite codes & group class scheduling',
@@ -43,7 +43,7 @@ const WORKSPACES = [
     description:
       'Members join in 15 seconds with your Gym Code and immediately get everything they need without downloading a heavy app.',
     highlights: [
-      'Personal Digital QR Gate Pass for fast reception entry',
+      'Privacy-first digital member pass, check-in history & club directions map',
       'Pay or renew memberships directly via gym UPI QR',
       'Book & manage evening Strength, HIIT, or Yoga classes',
       'Track daily workout sets, reps, and meal plan checklists',

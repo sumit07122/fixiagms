@@ -1,12 +1,12 @@
 import { useState } from 'react';
 import {
+  Activity,
   ArrowRight,
   Building2,
   CalendarCheck,
   CheckCircle2,
   CreditCard,
   Dumbbell,
-  QrCode,
   Receipt,
   ShieldCheck,
   TrendingUp,
@@ -15,7 +15,7 @@ import {
 } from 'lucide-react';
 import { motion, MotionConfig } from 'motion/react';
 import { Link, useOutletContext } from 'react-router-dom';
-import heroShowcaseImg from '../../assets/images/hero_fixia_gms_showcase.webp';
+import heroShowcaseImg from '../../assets/images/fixia_marketing_glass_hero_1796480926318.jpg';
 import heroDarkStudioBg from '../../assets/images/hero_dark_studio_bg.webp';
 import { WhatsAppIcon } from '../../components/WhatsAppIcon';
 import { FeeLeakageCalculator } from '../../components/marketing/FeeLeakageCalculator';
@@ -38,7 +38,7 @@ const LAUNCH_STEPS = [
     step: '03',
     title: 'Automate check-ins & UPI renewals',
     description:
-      'Members scan their phone QR pass at reception, pay fees straight to your UPI bank account, and receive instant digital receipts.',
+      'Members tap their Digital Pass or check in at the front desk, pay fees straight to your UPI bank account, and stay active with Renewal Radar.',
   },
 ] as const;
 
@@ -65,13 +65,13 @@ const SHOWCASE_TABS: Array<{
   },
   {
     id: 'access',
-    label: 'QR Pass & Classes',
-    title: 'Zero-hardware reception check-in & seat-capped group classes',
+    label: 'Digital Pass & Classes',
+    title: 'Privacy-first front-desk & Digital Pass check-ins with seat-capped classes',
     subtitle:
-      'Skip ₹15,000 fingerprint machines. Members carry an instant QR pass on their phone, expired passes trigger front-desk alerts automatically, and batch classes never overbook.',
+      'Skip expensive proprietary hardware. Members check in with 1-tap Digital Pass or instant front-desk phone lookup while Gym Pulse tracks peak floor hours and class capacities.',
     points: [
-      'Works with any phone or reception laptop camera',
-      'Manual 1-tap phone lookup check-in always ready',
+      'Instant 1-tap member pass & front-desk phone lookup',
+      'Optional biometric turnstile webhook bridge included',
       'Live capacity caps on Yoga, HIIT & Strength batches',
     ],
   },
@@ -116,52 +116,52 @@ export function HomePage() {
   const currentTab = SHOWCASE_TABS.find((t) => t.id === activeTab) ?? SHOWCASE_TABS[0];
 
   return (
-    <div className="bg-[#f8fafc] dark:bg-[#0a0c10]">
+    <div className="bg-[#EEF2EF] dark:bg-[#080B0A]">
       {/* Hero Section */}
       <MotionConfig reducedMotion="user">
-        <section className="relative overflow-hidden bg-[#0a0c10] text-white border-b border-zinc-800/80">
+        <section className="relative overflow-hidden bg-[#080B0A] text-[#F5F7F5] border-b border-white/[0.08]">
           <img
             src={heroDarkStudioBg}
             alt=""
             aria-hidden="true"
-            className="absolute inset-0 w-full h-full object-cover object-center opacity-75 pointer-events-none select-none"
+            className="absolute inset-0 w-full h-full object-cover object-center opacity-70 pointer-events-none select-none"
           />
           <div
             aria-hidden="true"
-            className="absolute inset-0 bg-gradient-to-r from-[#0a0c10]/94 via-[#0a0c10]/70 to-[#0a0c10]/35 pointer-events-none"
+            className="absolute inset-0 bg-gradient-to-r from-[#080B0A]/95 via-[#080B0A]/75 to-[#080B0A]/40 pointer-events-none"
           />
           <div
             aria-hidden="true"
-            className="absolute inset-0 bg-gradient-to-t from-[#0a0c10] via-transparent to-[#0a0c10]/60 pointer-events-none"
+            className="absolute inset-0 bg-gradient-to-t from-[#080B0A] via-transparent to-[#080B0A]/65 pointer-events-none"
           />
-          <div aria-hidden="true" className="fixia-grid-bg absolute inset-0 pointer-events-none opacity-55" />
+          <div aria-hidden="true" className="fixia-grid-bg absolute inset-0 pointer-events-none opacity-50" />
           <div aria-hidden="true" className="fixia-hero-glow absolute inset-0 pointer-events-none" />
 
           <div className="relative max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-12 pb-12 sm:pt-16 sm:pb-16 space-y-12">
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-center">
               {/* Hero Left Copy */}
               <motion.div
-                initial={{ opacity: 0, y: 16 }}
+                initial={{ opacity: 0, y: 14 }}
                 animate={{ opacity: 1, y: 0 }}
-                transition={{ duration: 0.45, ease: 'easeOut' }}
+                transition={{ duration: 0.25, ease: [0.22, 1, 0.36, 1] }}
                 className="lg:col-span-6 space-y-6 text-center lg:text-left"
               >
-                <div className="inline-flex items-center gap-2.5 rounded-full border border-[#82cb15]/35 bg-white/[0.06] backdrop-blur-md px-4 py-1.5 text-xs font-semibold text-[#9ef01a] shadow-sm">
-                  <span className="h-2 w-2 rounded-full bg-[#82cb15] animate-pulse" aria-hidden="true" />
+                <div className="inline-flex items-center gap-2.5 rounded-full border border-[#82CB15]/35 bg-[#151A18]/80 backdrop-blur-md px-4 py-1.5 text-xs font-semibold text-[#9EF01A] shadow-sm">
+                  <span className="h-2 w-2 rounded-full bg-[#82CB15] animate-pulse" aria-hidden="true" />
                   <span>Gym Operating System for India · 14-Day Free Trial</span>
                 </div>
 
-                <h1 className="text-4xl sm:text-5xl lg:text-[3.45rem] font-extrabold tracking-tight leading-[1.06] text-white">
+                <h1 className="text-4xl sm:text-5xl lg:text-[3.45rem] font-extrabold tracking-tight leading-[1.06] text-[#F5F7F5]">
                   Stop fee leakage.{' '}
-                  <span className="bg-gradient-to-r from-[#9ef01a] via-[#82cb15] to-[#25d366] bg-clip-text text-transparent">
-                    Run your entire gym in one sleek app.
+                  <span className="bg-gradient-to-r from-[#9EF01A] via-[#82CB15] to-[#20D477] bg-clip-text text-transparent">
+                    Run your entire gym in one sleek OS.
                   </span>
                 </h1>
 
-                <p className="text-base sm:text-lg text-zinc-300 max-w-xl mx-auto lg:mx-0 leading-relaxed">
-                  Ditch paper registers and messy spreadsheets. Automate QR reception check-ins,
-                  collect direct bank UPI renewals at 0% cut, send 1-tap WhatsApp expiry alerts, and
-                  track group classes &amp; trainer PT splits.
+                <p className="text-base sm:text-lg text-[#9AA39C] max-w-xl mx-auto lg:mx-0 leading-relaxed">
+                  Ditch paper registers and messy spreadsheets. Run privacy-first Digital Pass &amp;
+                  front-desk check-ins, monitor Gym Pulse &amp; Renewal Radar, collect direct bank
+                  UPI renewals at 0% cut, and track group classes &amp; trainer PT splits.
                 </p>
 
                 <div className="flex flex-col sm:flex-row items-center justify-center lg:justify-start gap-3 pt-1">
@@ -231,7 +231,7 @@ export function HomePage() {
                   <div className="p-2 sm:p-3">
                     <img
                       src={heroShowcaseImg}
-                      alt="Fixia GMS gym management dashboard and mobile member QR pass showcase"
+                      alt="Fixia GymOS Liquid Glass owner dashboard, Renewal Radar, and mobile digital pass showcase"
                       fetchPriority="high"
                       decoding="async"
                       className="w-full h-auto rounded-xl object-cover"
@@ -239,26 +239,26 @@ export function HomePage() {
                   </div>
 
                   {/* Floating Stat Pill Top Left */}
-                  <div className="hidden sm:flex items-center gap-3 rounded-xl border border-white/15 bg-[#0a0c10]/92 backdrop-blur-md px-3.5 py-2.5 shadow-2xl absolute -top-5 -left-4">
-                    <span className="h-9 w-9 rounded-lg bg-[#82cb15]/15 text-[#82cb15] flex items-center justify-center shrink-0">
+                  <div className="hidden sm:flex items-center gap-3 rounded-xl border border-white/15 bg-[#080B0A]/90 backdrop-blur-md px-3.5 py-2.5 shadow-2xl absolute -top-11 left-3">
+                    <span className="h-9 w-9 rounded-lg bg-[#82CB15]/15 text-[#82CB15] flex items-center justify-center shrink-0">
                       <TrendingUp className="h-4 w-4" />
                     </span>
                     <div>
-                      <p className="text-[11px] text-zinc-400">Monthly Fee Collection</p>
-                      <p className="text-sm font-bold font-mono tabular-nums text-white">
+                      <p className="text-[11px] text-[#9AA39C]">Monthly Fee Collection</p>
+                      <p className="text-sm font-bold font-mono tabular-nums text-[#F5F7F5]">
                         ₹1,84,500 collected
                       </p>
                     </div>
                   </div>
 
-                  {/* Floating Stat Pill Bottom Left (keeps bottom-right iPhone QR pass clear) */}
-                  <div className="hidden sm:flex items-center gap-2.5 rounded-xl border border-[#25d366]/40 bg-[#0a0c10]/92 backdrop-blur-md px-3.5 py-2.5 shadow-2xl absolute -bottom-4 -left-3">
-                    <span className="h-8 w-8 rounded-lg bg-[#25d366]/15 text-[#25d366] flex items-center justify-center shrink-0">
+                  {/* Floating Stat Pill Bottom Left */}
+                  <div className="hidden sm:flex items-center gap-2.5 rounded-xl border border-[#20D477]/40 bg-[#080B0A]/90 backdrop-blur-md px-3.5 py-2.5 shadow-2xl absolute -bottom-4 -left-3">
+                    <span className="h-8 w-8 rounded-lg bg-[#20D477]/15 text-[#20D477] flex items-center justify-center shrink-0">
                       <WhatsAppIcon className="h-4 w-4" />
                     </span>
                     <div>
-                      <p className="text-[11px] text-zinc-400">WhatsApp Retention</p>
-                      <p className="text-xs font-semibold text-white">
+                      <p className="text-[11px] text-[#9AA39C]">Renewal Radar</p>
+                      <p className="text-xs font-semibold text-[#F5F7F5]">
                         12 expiring members alerted
                       </p>
                     </div>
@@ -269,13 +269,13 @@ export function HomePage() {
 
             {/* Bottom Hero Quick-Highlight Strip */}
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2">
-              <div className="rounded-xl border border-white/10 bg-white/[0.04] backdrop-blur-md px-4 py-3 flex items-center gap-3">
-                <span className="h-9 w-9 rounded-lg bg-[#82cb15]/15 text-[#82cb15] flex items-center justify-center shrink-0">
-                  <QrCode className="h-4 w-4" aria-hidden="true" />
+              <div className="rounded-xl border border-white/10 bg-[#151A18]/70 backdrop-blur-md px-4 py-3 flex items-center gap-3">
+                <span className="h-9 w-9 rounded-lg bg-[#82CB15]/15 text-[#82CB15] flex items-center justify-center shrink-0">
+                  <Activity className="h-4 w-4" aria-hidden="true" />
                 </span>
                 <div>
-                  <p className="text-xs font-bold text-white">QR Pass Reception</p>
-                  <p className="text-[11px] text-zinc-400">Skip ₹15,000 fingerprint hardware</p>
+                  <p className="text-xs font-bold text-[#F5F7F5]">Gym Pulse &amp; Digital Pass</p>
+                  <p className="text-[11px] text-[#9AA39C]">Privacy-first check-ins &amp; peak analytics</p>
                 </div>
               </div>
               <div className="rounded-xl border border-white/10 bg-white/[0.04] backdrop-blur-md px-4 py-3 flex items-center gap-3">
@@ -436,12 +436,12 @@ export function HomePage() {
 
                 {activeTab === 'access' && (
                   <>
-                    <div className="flex items-center justify-between text-xs text-zinc-400">
+                    <div className="flex items-center justify-between text-xs text-[#9AA39C]">
                       <span className="inline-flex items-center gap-1.5">
-                        <QrCode className="h-4 w-4 text-[#82cb15]" />
-                        Front-Desk QR Gate
+                        <Activity className="h-4 w-4 text-[#82CB15]" />
+                        Front-Desk &amp; Digital Pass Check-In
                       </span>
-                      <span className="font-mono text-[#82cb15]">Live Attendance</span>
+                      <span className="font-mono text-[#82CB15]">Gym Pulse</span>
                     </div>
                     <div className="rounded-xl border border-[#82cb15]/40 bg-[#82cb15]/10 p-4 flex items-center justify-between">
                       <div>

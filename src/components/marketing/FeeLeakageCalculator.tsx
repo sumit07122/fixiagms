@@ -8,7 +8,7 @@ interface FeeLeakageCalculatorProps {
 const COMPARISON_ROWS = [
   {
     feature: 'Attendance Hardware',
-    fixia: '₹0 — Mobile QR Pass & Webcam',
+    fixia: '₹0 — Digital Pass & Front Desk',
     oldWay: '₹15,000+ fingerprint machine + AMC',
   },
   {
@@ -142,7 +142,7 @@ export function FeeLeakageCalculator({ onStartTrial }: FeeLeakageCalculatorProps
                   ₹{leakedPerMonth.toLocaleString('en-IN')}
                 </p>
                 <p className="text-xs text-zinc-400 mt-1">
-                  recovered / month with QR Pass &amp; 1-tap WhatsApp renewals
+                  recovered / month with Renewal Radar &amp; 1-tap WhatsApp follow-ups
                 </p>
               </div>
 

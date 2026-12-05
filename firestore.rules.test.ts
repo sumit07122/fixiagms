@@ -32,6 +32,15 @@ test('every collection in firebase-blueprint.json has an explicit match block in
     'match /workoutLogs/{logId}',
     'match /classes/{classId}',
     'match /classBookings/{bookingId}',
+    'match /branches/{branchId}',
+    'match /ptPacks/{packId}',
+    'match /bodyMetrics/{metricId}',
+    'match /freezeRequests/{requestId}',
+    'match /classWaitlists/{waitId}',
+    'match /workoutTemplates/{templateId}',
+    'match /dailyHabits/{habitId}',
+    'match /ownerClaimInvites/{inviteId}',
+    'match /staffInviteCodes/{code}',
     'match /tenantSlugs/{slug}',
     'match /saasPayments/{paymentId}',
     'match /platformConfig/{docId}',
@@ -114,3 +123,14 @@ test('open trainer self-join is blocked and trial onboarding bounds are enforced
   assert.match(rulesContent, /'rejected'/);
 });
 
+test('geofence location attendance replaces QR check-in and supports staff RBAC roles', () => {
+  assert.match(rulesContent, /'Geofence', 'Manual', 'Biometric'/);
+  assert.doesNotMatch(rulesContent, /method in \['qr'/);
+  assert.match(rulesContent, /'manager', 'receptionist'/);
+  assert.match(rulesContent, /'checkOutConfirmationStatus'/);
+});
+
+test('subcollection allow list rules do not gate on existing().tenantId == tenantId before super_admin/owner checks', () => {
+  assert.doesNotMatch(rulesContent, /allow list:\s*if\s*isSignedIn\(\)\s*&&\s*existing\(\)\.tenantId == tenantId/);
+  assert.match(rulesContent, /allow list:\s*if\s*isSignedIn\(\)\s*&&\s*isValidId\(tenantId\)/);
+});

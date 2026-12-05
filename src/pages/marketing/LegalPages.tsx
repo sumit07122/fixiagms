@@ -90,6 +90,32 @@ export function TermsPage() {
         </a>{' '}
         for billing or compliance support.
       </p>
+      <h2 className="text-lg font-bold text-zinc-950 dark:text-white pt-2">
+        4. Google Maps Platform &amp; Location Features
+      </h2>
+      <p>
+        Fixia GymOS integrates Google Maps Platform for gym address search, club discovery maps,
+        and member club directions. By using map features inside Fixia GymOS, you
+        agree to be bound by the{' '}
+        <a
+          href="https://maps.google.com/help/terms_maps/?utm_campaign=gmp_mcp_codeassist_v1_aistudio"
+          target="_blank"
+          rel="noopener noreferrer"
+          className="text-[#65a30d] dark:text-[#82cb15] underline"
+        >
+          Google Maps/Google Earth Additional Terms of Service
+        </a>{' '}
+        and the{' '}
+        <a
+          href="https://policies.google.com/privacy"
+          target="_blank"
+          rel="noopener noreferrer"
+          className="text-[#65a30d] dark:text-[#82cb15] underline"
+        >
+          Google Privacy Policy
+        </a>
+        .
+      </p>
     </LegalShell>
   );
 }
@@ -115,15 +141,48 @@ export function PrivacyPage() {
       </h2>
       <ul className="list-disc pl-5 space-y-1.5">
         <li>Gym owner, trainer, and member names, email addresses, and phone numbers.</li>
-        <li>Membership plans, payment receipts, UTR references, and attendance check-in times.</li>
-        <li>Fitness goals and assigned workout/nutrition plans created by gym coaches.</li>
+        <li>Membership plans, payment receipts, UTR references, and attendance check-in/check-out times.</li>
+        <li>
+          Club address and map coordinates configured by gym owners solely for public club discovery
+          and directions maps (we do not perform background GPS location tracking for attendance).
+        </li>
+        <li>
+          Cloud SQL ERP accounting records (club expense ledgers, POS counter sales, EMI schedules,
+          locker allocations, and equipment tickets) scoped strictly to each gym tenant.
+        </li>
+        <li>Fitness goals, body metrics, and assigned workout/nutrition plans created by gym coaches.</li>
       </ul>
       <h2 className="text-lg font-bold text-zinc-950 dark:text-white pt-2">
-        3. Data Deletion &amp; Export
+        3. Google Maps Platform Notice
       </h2>
       <p>
-        Gym owners can export member lists and payment statements anytime. To request permanent
-        workspace removal, write to{' '}
+        Club address autocomplete and directions maps are powered by Google Maps Platform. Use of
+        embedded Google Maps features is subject to the{' '}
+        <a
+          href="https://policies.google.com/privacy"
+          target="_blank"
+          rel="noopener noreferrer"
+          className="text-[#65a30d] dark:text-[#82cb15] underline"
+        >
+          Google Privacy Policy
+        </a>{' '}
+        and{' '}
+        <a
+          href="https://maps.google.com/help/terms_maps/?utm_campaign=gmp_mcp_codeassist_v1_aistudio"
+          target="_blank"
+          rel="noopener noreferrer"
+          className="text-[#65a30d] dark:text-[#82cb15] underline"
+        >
+          Google Maps End User Terms
+        </a>
+        .
+      </p>
+      <h2 className="text-lg font-bold text-zinc-950 dark:text-white pt-2">
+        4. Data Deletion &amp; Export
+      </h2>
+      <p>
+        Gym owners can export member lists, GSTR-1 tax sheets, and payment statements anytime. To
+        request permanent workspace removal, write to{' '}
         <a href="mailto:support@fixia.in" className="text-[#65a30d] dark:text-[#82cb15] underline">
           support@fixia.in
         </a>

@@ -87,7 +87,7 @@ test('findRecentCheckIn prevents duplicate check-ins within 2-hour window', () =
       tenantId: 'gym1',
       memberId: 'm1',
       memberName: 'Rohan',
-      method: 'QR',
+      method: 'Geofence',
       checkInTime: recentIso,
       checkedInAt: recentIso,
       createdAt: recentIso,
@@ -108,7 +108,7 @@ test('findRecentCheckIn prevents duplicate check-ins within 2-hour window', () =
   assert.equal(findRecentCheckIn(logs, 'm2', now), null);
 });
 
-test('filterMembersList and findMemberByScanInput support search, dynamic filters, and QR tokens', () => {
+test('filterMembersList and findMemberByScanInput support search, dynamic filters, and member tokens', () => {
   const now = new Date(2026, 11, 1, 10, 0, 0);
   const members: Member[] = [
     {
@@ -178,7 +178,7 @@ test('getTodaysAttendance and computeCurrentMonthRevenue filter to current day a
         tenantId: 't1',
         memberId: 'm1',
         memberName: 'A',
-        method: 'QR',
+        method: 'Geofence',
         checkInTime: todayEarly,
         checkedInAt: todayEarly,
         createdAt: todayEarly,
@@ -198,7 +198,7 @@ test('getTodaysAttendance and computeCurrentMonthRevenue filter to current day a
         tenantId: 't1',
         memberId: 'm3',
         memberName: 'C',
-        method: 'QR',
+        method: 'Geofence',
         checkInTime: yesterday,
         checkedInAt: yesterday,
         createdAt: yesterday,

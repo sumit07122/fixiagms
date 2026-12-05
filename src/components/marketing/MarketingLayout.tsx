@@ -2,7 +2,6 @@ import { useEffect, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation } from 'react-router-dom';
 import { Dumbbell, Menu, Phone, X } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
-import { ThemeToggle } from '../ThemeToggle';
 import { AuthCard } from '../auth/AuthCard';
 import { WhatsAppIcon } from '../WhatsAppIcon';
 
@@ -20,46 +19,46 @@ const NAV_LINKS = [
 
 const ROUTE_SEO: Record<string, { title: string; description: string }> = {
   '/': {
-    title: 'Fixia GMS — Gym Management Software for Fitness Clubs',
+    title: 'Fixia GymOS — Modern Gym Management Operating System',
     description:
-      'Manage gym memberships, QR reception check-ins, direct UPI renewals, WhatsApp alerts, group classes & trainer sessions for ₹4,999 setup + ₹999/mo.',
+      'Manage gym memberships, Gym Pulse attendance analytics, Renewal Radar, direct UPI renewals, group classes & trainer sessions for ₹4,999 setup + ₹999/mo.',
   },
   '/features': {
-    title: 'Features — QR Check-In, Direct UPI & WhatsApp Alerts | Fixia GMS',
+    title: 'Features — Gym Pulse, Renewal Radar, Direct UPI & Member 360 | Fixia GymOS',
     description:
-      'Explore zero-hardware QR check-ins, direct UPI fee collection, WhatsApp renewal alerts, seat-capped group classes, and trainer workout plans.',
+      'Explore front-desk & digital pass check-ins, Renewal Radar, Member 360 profiles, direct UPI fee collection, seat-capped group classes, and trainer workout plans.',
   },
   '/for-gyms': {
-    title: 'Owner, Trainer & Member Apps | Fixia GMS',
+    title: 'Owner, Trainer & Member Apps | Fixia GymOS',
     description:
-      'Dedicated portals for gym owners, personal trainers, and members — built to work seamlessly on desktop and mobile phones.',
+      'Dedicated Liquid Glass portals for gym owners, personal trainers, and members — built for desktop, tablet, and installable mobile PWA.',
   },
   '/pricing': {
-    title: 'Pricing — ₹4,999 Setup + ₹999/mo Zero GST | Fixia GMS',
+    title: 'Pricing — ₹4,999 Setup + ₹999/mo Zero GST | Fixia GymOS',
     description:
       'Transparent flat pricing with a 14-day free trial. ₹4,999 one-time onboarding fee (includes setup & Month 1), then ₹999/mo with Zero GST.',
   },
   '/faq': {
-    title: 'Frequently Asked Questions | Fixia GMS',
+    title: 'Frequently Asked Questions | Fixia GymOS',
     description:
-      'Answers on Fixia GMS pricing, direct UPI bank payouts, CSV member import, trainer PT splits, and data security.',
+      'Answers on Fixia GymOS pricing, direct UPI bank payouts, CSV member import, trainer PT splits, and data security.',
   },
   '/contact': {
-    title: 'Contact & Live Gym Demo | Fixia GMS',
+    title: 'Contact & Live Gym Demo | Fixia GymOS',
     description:
       'Request a live demo or onboarding help for your gym. Email support@fixia.in or reach out directly via our team form.',
   },
   '/terms': {
-    title: 'Terms of Service | Fixia GMS',
-    description: 'Terms of Service for Fixia GMS Gym Management System.',
+    title: 'Terms of Service | Fixia GymOS',
+    description: 'Terms of Service for Fixia GymOS Gym Management System.',
   },
   '/privacy': {
-    title: 'Privacy Policy | Fixia GMS',
-    description: 'Privacy Policy and data protection practices for Fixia GMS.',
+    title: 'Privacy Policy | Fixia GymOS',
+    description: 'Privacy Policy and data protection practices for Fixia GymOS.',
   },
   '/refund-policy': {
-    title: 'Refund & Cancellation Policy | Fixia GMS',
-    description: 'Subscription cancellation and refund terms for Fixia GMS.',
+    title: 'Refund & Cancellation Policy | Fixia GymOS',
+    description: 'Subscription cancellation and refund terms for Fixia GymOS.',
   },
 };
 
@@ -117,31 +116,31 @@ export function MarketingLayout() {
   };
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#f8fafc] dark:bg-[#0a0c10] text-zinc-950 dark:text-zinc-50">
+    <div className="min-h-screen flex flex-col bg-[#EEF2EF] dark:bg-[#080B0A] text-[#0A0C10] dark:text-[#F5F7F5]">
       <a
         href="#main-content"
-        className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:px-4 focus:py-2 focus:rounded-lg focus:bg-[#82cb15] focus:text-[#0a0c10] focus:font-semibold focus:shadow-lg"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:px-4 focus:py-2 focus:rounded-xl focus:bg-[#82CB15] focus:text-[#0A0C10] focus:font-semibold focus:shadow-lg"
       >
         Skip to main content
       </a>
-      {/* Top Navbar */}
-      <header className="sticky top-0 z-40 h-16 border-b border-zinc-200/80 dark:border-zinc-800/80 bg-white/90 dark:bg-[#0a0c10]/90 backdrop-blur-md">
-        <div className="max-w-7xl mx-auto h-full px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-6">
+      {/* Floating Liquid Glass Navbar */}
+      <header className="sticky top-0 z-40 pt-safe px-3 sm:px-5 pt-2.5 pb-1">
+        <div className="max-w-7xl mx-auto glass-chrome rounded-2xl h-15 px-3.5 sm:px-5 flex items-center justify-between gap-4">
           <Link to="/" className="flex items-center gap-2.5 shrink-0 focus:outline-none">
-            <span className="h-9 w-9 rounded-lg bg-[#0a0c10] dark:bg-[#82cb15] text-[#82cb15] dark:text-[#0a0c10] flex items-center justify-center shrink-0">
-              <Dumbbell className="h-5 w-5" aria-hidden="true" />
+            <span className="h-9 w-9 rounded-xl bg-[#0A0C10] dark:bg-[#82CB15] text-[#82CB15] dark:text-[#0A0C10] flex items-center justify-center shrink-0 shadow-sm shadow-[#82CB15]/25">
+              <Dumbbell className="h-4 w-4" aria-hidden="true" />
             </span>
             <div className="leading-none">
               <span className="font-display font-bold text-base tracking-tight whitespace-nowrap block">
-                Fixia GMS
+                Fixia GymOS
               </span>
-              <span className="text-[10px] font-medium text-zinc-500 dark:text-zinc-400 tracking-wide">
-                Gym Management System
+              <span className="text-[10px] font-medium text-[#525E56] dark:text-[#9AA39C] tracking-wide">
+                Fitness Operating System
               </span>
             </div>
           </Link>
 
-          <nav aria-label="Primary navigation" className="hidden md:flex items-center gap-7">
+          <nav aria-label="Primary navigation" className="hidden md:flex items-center gap-6">
             {NAV_LINKS.map((item) => (
               <NavLink
                 key={item.to}
@@ -150,8 +149,8 @@ export function MarketingLayout() {
                   [
                     'text-sm font-medium transition-colors whitespace-nowrap shrink-0',
                     isActive
-                      ? 'text-[#65a30d] dark:text-[#82cb15] font-semibold'
-                      : 'text-zinc-600 dark:text-zinc-300 hover:text-zinc-950 dark:hover:text-white',
+                      ? 'text-[#4D7C0F] dark:text-[#82CB15] font-semibold'
+                      : 'text-[#525E56] dark:text-[#9AA39C] hover:text-[#0A0C10] dark:hover:text-[#F5F7F5]',
                   ].join(' ')
                 }
               >
@@ -160,19 +159,18 @@ export function MarketingLayout() {
             ))}
           </nav>
 
-          <div className="flex items-center gap-2.5 shrink-0">
-            <ThemeToggle />
+          <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
               onClick={() => openAuthModal('signin')}
-              className="hidden sm:inline-flex items-center justify-center h-9 px-3.5 rounded-lg border border-zinc-200 dark:border-zinc-800 text-sm font-medium text-zinc-800 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-900 transition-colors cursor-pointer whitespace-nowrap"
+              className="hidden sm:inline-flex items-center justify-center h-9 px-3.5 rounded-xl bg-black/[0.04] dark:bg-white/[0.06] border border-black/10 dark:border-white/10 text-sm font-semibold text-[#0A0C10] dark:text-[#F5F7F5] hover:border-[#82CB15]/45 transition-colors cursor-pointer whitespace-nowrap"
             >
               Sign In
             </button>
             <button
               type="button"
               onClick={() => openAuthModal('signup', 'all_in_one')}
-              className="hidden sm:inline-flex items-center justify-center h-9 px-4 rounded-lg bg-[#82cb15] hover:bg-[#75b812] text-[#0a0c10] text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap shadow-xs"
+              className="hidden sm:inline-flex items-center justify-center h-9 px-4 rounded-xl bg-[#82CB15] hover:bg-[#73b610] text-[#0A0C10] text-sm font-bold transition-colors cursor-pointer whitespace-nowrap shadow-sm shadow-[#82CB15]/25"
             >
               Start Free Trial
             </button>
@@ -182,16 +180,16 @@ export function MarketingLayout() {
               onClick={() => setMobileMenuOpen((prev) => !prev)}
               aria-label={mobileMenuOpen ? 'Close navigation menu' : 'Open navigation menu'}
               aria-expanded={mobileMenuOpen}
-              className="md:hidden h-9 w-9 rounded-lg border border-zinc-200 dark:border-zinc-800 flex items-center justify-center text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-900 cursor-pointer"
+              className="md:hidden h-9 w-9 rounded-xl bg-black/5 dark:bg-white/8 flex items-center justify-center text-[#0A0C10] dark:text-[#F5F7F5] cursor-pointer"
             >
               {mobileMenuOpen ? <X className="h-4 w-4" /> : <Menu className="h-4 w-4" />}
             </button>
           </div>
         </div>
 
-        {/* Mobile Menu Drawer */}
+        {/* Mobile Liquid Glass Menu Drawer */}
         {mobileMenuOpen && (
-          <div className="md:hidden border-b border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#0a0c10] px-4 py-4 space-y-2 shadow-xl">
+          <div className="md:hidden max-w-7xl mx-auto mt-2 glass-chrome-strong rounded-2xl px-4 py-4 space-y-2">
             {NAV_LINKS.map((item) => (
               <NavLink
                 key={item.to}
@@ -199,28 +197,28 @@ export function MarketingLayout() {
                 onClick={() => setMobileMenuOpen(false)}
                 className={({ isActive }) =>
                   [
-                    'block px-3 py-2.5 rounded-lg text-sm font-medium transition-colors',
+                    'block px-3.5 py-2.5 rounded-xl text-sm font-semibold transition-colors',
                     isActive
-                      ? 'bg-[#82cb15]/15 text-[#4d7c0f] dark:text-[#82cb15] font-semibold'
-                      : 'text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-900',
+                      ? 'bg-[#82CB15] text-[#0A0C10]'
+                      : 'text-[#0A0C10] dark:text-[#F5F7F5] hover:bg-black/5 dark:hover:bg-white/8',
                   ].join(' ')
                 }
               >
                 {item.label}
               </NavLink>
             ))}
-            <div className="pt-2 grid grid-cols-2 gap-2 border-t border-zinc-200 dark:border-zinc-800">
+            <div className="pt-2.5 grid grid-cols-2 gap-2 border-t border-black/8 dark:border-white/10">
               <button
                 type="button"
                 onClick={() => openAuthModal('signin')}
-                className="h-10 rounded-lg border border-zinc-200 dark:border-zinc-800 text-sm font-medium text-zinc-900 dark:text-zinc-100 cursor-pointer"
+                className="h-10 rounded-xl bg-black/5 dark:bg-white/8 text-sm font-semibold text-[#0A0C10] dark:text-[#F5F7F5] cursor-pointer"
               >
                 Sign In
               </button>
               <button
                 type="button"
                 onClick={() => openAuthModal('signup', 'all_in_one')}
-                className="h-10 rounded-lg bg-[#82cb15] text-[#0a0c10] text-sm font-semibold cursor-pointer"
+                className="h-10 rounded-xl bg-[#82CB15] text-[#0A0C10] text-sm font-bold cursor-pointer"
               >
                 Start Free Trial
               </button>

@@ -1,7 +1,9 @@
 import { useState, type FormEvent } from 'react';
 import {
+  ArrowLeft,
   ArrowRight,
   CheckCircle2,
+  KeyRound,
   Loader2,
   Mail,
   RefreshCw,
@@ -16,6 +18,9 @@ function formatAuthError(error: unknown): string {
   }
   if (raw.includes('auth/invalid-credential') || raw.includes('auth/wrong-password')) {
     return 'Invalid email or password. Please check your credentials and try again.';
+  }
+  if (raw.includes('auth/user-not-found')) {
+    return 'No account found with this email address.';
   }
   if (raw.includes('auth/email-already-in-use')) {
     return 'An account with this email already exists. Switch to Sign In instead.';
@@ -46,12 +51,13 @@ export function AuthCard({
     signInWithGoogle,
     signInWithEmail,
     signUpWithEmail,
+    sendPasswordReset,
     resendVerificationEmail,
     refreshVerificationStatus,
     logout,
   } = useAuth();
 
-  const [mode, setMode] = useState<'signin' | 'signup'>(initialMode);
+  const [mode, setMode] = useState<'signin' | 'signup' | 'reset'>(initialMode);
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -77,6 +83,25 @@ export function AuthCard({
     e.preventDefault();
     setError(null);
     setInfoMessage(null);
+
+    if (mode === 'reset') {
+      if (!email.trim()) {
+        setError('Please enter your email address to receive a password reset link.');
+        return;
+      }
+      setSubmitting(true);
+      try {
+        await sendPasswordReset(email);
+        setInfoMessage(
+          `Password reset link sent to ${email.trim()}. Check your inbox (and spam folder) to set a new password.`,
+        );
+      } catch (err) {
+        setError(formatAuthError(err));
+      } finally {
+        setSubmitting(false);
+      }
+      return;
+    }
 
     if (!email.trim() || !password) {
       setError('Please enter both your email address and password.');
@@ -122,7 +147,9 @@ export function AuthCard({
     try {
       const verified = await refreshVerificationStatus();
       if (!verified) {
-        setInfoMessage('Email is still unverified. Click the link in your inbox, then check again.');
+        setInfoMessage(
+          'Email is still unverified. Click the link in your inbox, then check again.',
+        );
       }
     } catch (err) {
       setError(formatAuthError(err));
@@ -199,6 +226,92 @@ export function AuthCard({
     );
   }
 
+  if (mode === 'reset') {
+    return (
+      <div className="space-y-5">
+        <div className="h-11 w-11 rounded-xl bg-emerald-500/10 text-emerald-600 dark:text-lime-400 flex items-center justify-center">
+          <KeyRound className="h-5 w-5" aria-hidden="true" />
+        </div>
+        <div className="space-y-1">
+          <h2 id={headingId} className="text-2xl font-bold tracking-tight">
+            Reset your password
+          </h2>
+          <p className="text-sm text-zinc-600 dark:text-zinc-400">
+            Enter your account email and we will send you a secure Firebase password reset link.
+          </p>
+        </div>
+
+        {error && (
+          <div
+            role="alert"
+            className="rounded-lg border border-red-200 dark:border-red-900/60 bg-red-50 dark:bg-red-950/40 px-3.5 py-2.5 text-sm text-red-700 dark:text-red-300"
+          >
+            {error}
+          </div>
+        )}
+
+        {infoMessage && (
+          <div
+            role="status"
+            className="rounded-lg border border-emerald-200 dark:border-emerald-900/60 bg-emerald-50 dark:bg-emerald-950/40 px-3.5 py-2.5 text-sm text-emerald-800 dark:text-emerald-300"
+          >
+            {infoMessage}
+          </div>
+        )}
+
+        <form onSubmit={(e) => void handleEmailSubmit(e)} className="space-y-4">
+          <div className="space-y-1.5">
+            <label
+              htmlFor="reset-email"
+              className="block text-sm font-medium text-zinc-700 dark:text-zinc-300"
+            >
+              Email Address
+            </label>
+            <input
+              id="reset-email"
+              type="email"
+              required
+              autoComplete="email"
+              maxLength={254}
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              placeholder="owner@ironforge.in"
+              className="w-full h-11 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-950 px-3.5 text-sm text-zinc-950 dark:text-zinc-50 placeholder:text-zinc-400 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+            />
+          </div>
+
+          <button
+            type="submit"
+            disabled={submitting}
+            className="w-full h-11 inline-flex items-center justify-center gap-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 dark:bg-emerald-500 dark:hover:bg-emerald-400 text-white dark:text-zinc-950 text-sm font-semibold transition-colors cursor-pointer disabled:opacity-60"
+          >
+            {submitting ? (
+              <Loader2 className="h-4 w-4 animate-spin" />
+            ) : (
+              <>
+                <span>Send Reset Link</span>
+                <ArrowRight className="h-4 w-4" aria-hidden="true" />
+              </>
+            )}
+          </button>
+        </form>
+
+        <button
+          type="button"
+          onClick={() => {
+            setMode('signin');
+            setError(null);
+            setInfoMessage(null);
+          }}
+          className="inline-flex items-center gap-1.5 text-xs font-semibold text-zinc-600 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-zinc-100 cursor-pointer"
+        >
+          <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+          Back to Sign In
+        </button>
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-5">
       <div className="space-y-1 pr-6">
@@ -221,6 +334,7 @@ export function AuthCard({
           onClick={() => {
             setMode('signin');
             setError(null);
+            setInfoMessage(null);
           }}
           className={[
             'py-2 text-sm font-medium rounded-md transition-colors cursor-pointer',
@@ -236,6 +350,7 @@ export function AuthCard({
           onClick={() => {
             setMode('signup');
             setError(null);
+            setInfoMessage(null);
           }}
           className={[
             'py-2 text-sm font-medium rounded-md transition-colors cursor-pointer',
@@ -349,12 +464,27 @@ export function AuthCard({
         </div>
 
         <div className="space-y-1.5">
-          <label
-            htmlFor="auth-password"
-            className="block text-sm font-medium text-zinc-700 dark:text-zinc-300"
-          >
-            Password
-          </label>
+          <div className="flex items-center justify-between gap-2">
+            <label
+              htmlFor="auth-password"
+              className="block text-sm font-medium text-zinc-700 dark:text-zinc-300"
+            >
+              Password
+            </label>
+            {mode === 'signin' && (
+              <button
+                type="button"
+                onClick={() => {
+                  setMode('reset');
+                  setError(null);
+                  setInfoMessage(null);
+                }}
+                className="text-xs font-semibold text-emerald-700 dark:text-lime-400 hover:underline cursor-pointer"
+              >
+                Forgot password?
+              </button>
+            )}
+          </div>
           <input
             id="auth-password"
             type="password"

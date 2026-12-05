@@ -1,361 +1,911 @@
 import { useMemo, useState } from 'react';
-import { Link, useOutletContext } from 'react-router-dom';
+import { Link, useNavigate, useOutletContext } from 'react-router-dom';
 import {
-  AlertCircle,
-  ArrowUpRight,
+  Activity,
+  AlertTriangle,
+  ArrowRight,
   CalendarCheck2,
-  Check,
-  CheckCircle2,
-  Copy,
+  Clock,
+  CreditCard,
   IndianRupee,
+  Layers,
   MessageCircle,
+  RefreshCw,
+  SlidersHorizontal,
+  UserPlus,
   Users,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
+import type { Member, Payment } from '../../types/schema';
 import type { OwnerOutletContext } from './OwnerLayout';
-import { calculateOwnerKpis, formatCurrency } from '../../utils/tenant';
-import { formatTimeShort, getTodaysAttendance } from '../../utils/gymOperations';
 import {
-  buildWhatsAppMessage,
-  buildWhatsAppUrl,
-  getExpiringAndOverdueMembers,
-  isRemindedToday,
-} from '../../utils/billing';
+  ActionButton,
+  Dialog,
+  EmptyState,
+  FilterBar,
+  GlassCard,
+  LoadingSkeleton,
+  MetricCard,
+  PageHeader,
+  QuickActionGrid,
+  SolidPanel,
+  StatusBadge,
+  type QuickActionItem,
+} from '../../components/ui/LiquidGlass';
+import {
+  AnimatedAreaChart,
+  AnimatedBarChart,
+  AnimatedDonutChart,
+  ChartPanel,
+  MiniSparkline,
+} from '../../components/ui/AnimatedCharts';
+import { useToast } from '../../components/ui/ToastProvider';
+import { Member360Drawer } from '../../components/owner/Member360Drawer';
+import { RenewMembershipModal } from '../../components/owner/RenewMembershipModal';
+import { EditMemberModal } from '../../components/owner/EditMemberModal';
+import { PrintableInvoiceModal } from '../../components/owner/PrintableInvoiceModal';
+import {
+  buildGymPulse,
+  buildMemberStatusMix,
+  buildPaymentMethodMix,
+  buildRenewalRadar,
+  buildRevenueTrendSeries,
+} from '../../utils/dashboardAnalytics';
+import { computeChurnRiskMembers, formatAttendanceMethodLabel } from '../../utils/gstReports';
+import {
+  computeMemberValidity,
+  extractTimestampDate,
+  getAttendanceDate,
+} from '../../utils/gymOperations';
+import { formatCurrency } from '../../utils/tenant';
+import { buildWhatsAppUrl, renderWhatsAppMessage } from '../../utils/billing';
+
+type WidgetKey =
+  | 'gym_pulse'
+  | 'renewal_radar'
+  | 'revenue_trend'
+  | 'payment_mix'
+  | 'quick_actions'
+  | 'plans_snapshot';
+
+const DEFAULT_WIDGETS: Record<WidgetKey, boolean> = {
+  quick_actions: true,
+  gym_pulse: true,
+  renewal_radar: true,
+  revenue_trend: true,
+  payment_mix: true,
+  plans_snapshot: true,
+};
+
+const WIDGET_LABELS: Array<{ key: WidgetKey; label: string; desc: string }> = [
+  { key: 'quick_actions', label: 'Smart Quick Actions', desc: 'One-tap enrollment, check-in & payment collection' },
+  { key: 'gym_pulse', label: 'Gym Pulse', desc: 'Today’s check-ins, live occupancy & peak-hour chart' },
+  { key: 'renewal_radar', label: 'Renewal Radar', desc: 'Expiring Today, ≤3d, ≤7d & Overdue follow-ups' },
+  { key: 'revenue_trend', label: 'Revenue Analytics', desc: '7D / 30D / 90D live collections trend' },
+  { key: 'payment_mix', label: 'Payment & Member Mix', desc: 'UPI/Cash/Card share and membership health' },
+  { key: 'plans_snapshot', label: 'Active Plans & Pipeline', desc: 'Top plans and lead conversion snapshot' },
+];
+
+type RadarTab = 'today' | 'within_3_days' | 'within_7_days' | 'overdue';
 
 export function DashboardPage() {
-  const { tenant } = useAuth();
-  const { plans, members, payments, attendance, loading, markReminderSent } =
-    useOutletContext<OwnerOutletContext>();
-  const [copied, setCopied] = useState(false);
+  const { firebaseUser, tenant, realRole } = useAuth();
+  const navigate = useNavigate();
+  const toast = useToast();
+  const {
+    plans,
+    members,
+    payments,
+    attendance,
+    leads,
+    loading,
+    updateMember,
+    freezeMember,
+    renewMember,
+    recordCheckIn,
+    markReminderSent,
+  } = useOutletContext<OwnerOutletContext>();
 
   const currency = tenant?.currency ?? 'INR';
-  const gymName = tenant?.name || 'our gym';
-  const kpis = calculateOwnerKpis({ members, payments, attendance });
-  const recentCheckIns = getTodaysAttendance(attendance).slice(0, 5);
-  const activePlans = plans.filter((p) => p.isActive);
+  const isReceptionist = realRole === 'receptionist';
+  const storageKey = `fixia_owner_widgets_${firebaseUser?.uid || 'preview'}`;
 
-  const renewalAlerts = useMemo(
-    () => getExpiringAndOverdueMembers(members),
-    [members],
+  const [widgets, setWidgets] = useState<Record<WidgetKey, boolean>>(() => {
+    try {
+      const raw = localStorage.getItem(storageKey);
+      if (raw) {
+        return { ...DEFAULT_WIDGETS, ...(JSON.parse(raw) as Partial<Record<WidgetKey, boolean>>) };
+      }
+    } catch {
+      // ignore storage failure
+    }
+    return DEFAULT_WIDGETS;
+  });
+
+  const [customizeOpen, setCustomizeOpen] = useState(false);
+  const [revenueRange, setRevenueRange] = useState<7 | 30 | 90>(30);
+  const [radarTab, setRadarTab] = useState<RadarTab>('within_7_days');
+  const [selectedMemberId, setSelectedMemberId] = useState<string | null>(null);
+  const [renewTarget, setRenewTarget] = useState<Member | null>(null);
+  const [editTarget, setEditTarget] = useState<Member | null>(null);
+  const [freezeTarget, setFreezeTarget] = useState<Member | null>(null);
+  const [freezeDays, setFreezeDays] = useState(7);
+  const [freezeReason, setFreezeReason] = useState('Vacation / travel hold');
+  const [freezing, setFreezing] = useState(false);
+  const [receiptPayment, setReceiptPayment] = useState<Payment | null>(null);
+
+  const toggleWidget = (key: WidgetKey) => {
+    setWidgets((prev) => {
+      const next = { ...prev, [key]: !prev[key] };
+      try {
+        localStorage.setItem(storageKey, JSON.stringify(next));
+      } catch {
+        // ignore storage error
+      }
+      return next;
+    });
+  };
+
+  const selectedMember = useMemo(
+    () => (selectedMemberId ? members.find((m) => m.id === selectedMemberId) ?? null : null),
+    [members, selectedMemberId],
   );
 
-  const handleCopyCode = async () => {
-    if (!tenant?.slug) return;
+  const gymPulse = useMemo(() => buildGymPulse(attendance), [attendance]);
+  const renewalRadar = useMemo(() => buildRenewalRadar(members), [members]);
+  const churnRisks = useMemo(() => computeChurnRiskMembers(members, attendance), [members, attendance]);
+  const revenueTrend = useMemo(
+    () => buildRevenueTrendSeries(payments, revenueRange),
+    [payments, revenueRange],
+  );
+  const paymentMix = useMemo(() => buildPaymentMethodMix(payments), [payments]);
+  const memberMix = useMemo(() => buildMemberStatusMix(members), [members]);
+
+  const kpis = useMemo(() => {
+    const now = new Date();
+    let activeCount = 0;
+    let expiringCount = 0;
+    for (const m of members) {
+      const v = computeMemberValidity(m.expiryDate, m.status, now);
+      if (v.category === 'active' || v.category === 'expiring') activeCount += 1;
+      if (v.category === 'expiring') expiringCount += 1;
+    }
+
+    const thisMonthStart = new Date(now.getFullYear(), now.getMonth(), 1).getTime();
+    const monthlyRevenue = payments
+      .filter((p) => {
+        if (p.status !== 'paid') return false;
+        const dt = extractTimestampDate(p.paidAt ?? p.createdAt);
+        return dt ? dt.getTime() >= thisMonthStart : false;
+      })
+      .reduce((sum, p) => sum + (Number(p.amount) || 0), 0);
+
+    const pendingUpiCount = payments.filter((p) => p.status === 'pending_verification').length;
+    const totalPaidVolume = payments
+      .filter((p) => p.status === 'paid')
+      .reduce((sum, p) => sum + (Number(p.amount) || 0), 0);
+
+    return {
+      activeCount,
+      expiringCount,
+      monthlyRevenue,
+      pendingUpiCount,
+      totalPaidVolume,
+    };
+  }, [members, payments]);
+
+  const quickActions = useMemo<QuickActionItem[]>(() => {
+    const list: QuickActionItem[] = [
+      {
+        id: 'add-member',
+        label: 'Add Member',
+        hint: 'Enroll & log fee',
+        icon: UserPlus,
+        accent: true,
+        onClick: () => navigate('/owner/members?action=add'),
+      },
+      {
+        id: 'front-desk-checkin',
+        label: 'Front-Desk Check-In',
+        hint: `${gymPulse.todayCheckIns} visits today`,
+        icon: CalendarCheck2,
+        onClick: () => navigate('/owner/attendance'),
+      },
+    ];
+    if (!isReceptionist) {
+      list.push({
+        id: 'collect-payment',
+        label: 'Collect Payment',
+        hint: kpis.pendingUpiCount > 0 ? `${kpis.pendingUpiCount} UPI pending` : 'Cash, UPI or Card',
+        icon: CreditCard,
+        onClick: () => navigate('/owner/payments?action=add'),
+      });
+    }
+    list.push(
+      {
+        id: 'create-plan',
+        label: 'Membership Plans',
+        hint: `${plans.filter((p) => p.isActive).length} active tiers`,
+        icon: Layers,
+        onClick: () => navigate('/owner/plans?action=add'),
+      },
+      {
+        id: 'leads-crm',
+        label: 'Add Walk-In Lead',
+        hint: `${leads.filter((l) => l.status !== 'Converted').length} open leads`,
+        icon: Users,
+        onClick: () => navigate('/owner/leads?action=add'),
+      },
+    );
+    return list;
+  }, [navigate, gymPulse.todayCheckIns, isReceptionist, kpis.pendingUpiCount, plans, leads]);
+
+  const radarItems = useMemo(() => {
+    if (radarTab === 'today') return renewalRadar.expiringToday;
+    if (radarTab === 'within_3_days') return renewalRadar.within3Days;
+    if (radarTab === 'within_7_days') return renewalRadar.within7Days;
+    return renewalRadar.overdue;
+  }, [radarTab, renewalRadar]);
+
+  const handleFreezeConfirm = async () => {
+    if (!freezeTarget) return;
+    setFreezing(true);
     try {
-      await navigator.clipboard.writeText(tenant.slug);
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 2000);
-    } catch {
-      setCopied(false);
+      await freezeMember(freezeTarget.id, freezeDays, freezeReason);
+      toast.success(`Paused ${freezeTarget.name} for ${freezeDays} days.`);
+      setFreezeTarget(null);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Unable to freeze membership.');
+    } finally {
+      setFreezing(false);
     }
   };
 
+  if (loading) {
+    return (
+      <div className="space-y-5">
+        <PageHeader title="Command Center" subtitle="Loading live gym operations..." />
+        <LoadingSkeleton rows={5} />
+      </div>
+    );
+  }
+
+  const checkInSpark = gymPulse.sevenDayCheckIns.map((d) => d.value);
+  const revSpark = buildRevenueTrendSeries(payments, 7).map((d) => d.value);
+
   return (
-    <div className="space-y-8">
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-        <div>
-          <p className="text-xs font-medium text-emerald-700 dark:text-lime-400">
-            {tenant?.city ? `${tenant.city} · ${currency}` : 'Gym Operations'}
-          </p>
-          <h2 className="text-2xl font-bold tracking-tight mt-1">Owner Dashboard</h2>
-          <p className="text-sm text-zinc-600 dark:text-zinc-400 mt-1">
-            Live operational snapshot of memberships, monthly collections, daily check-ins, and upcoming renewals.
-          </p>
-        </div>
-
-        {tenant?.slug && (
-          <button
-            type="button"
-            onClick={() => void handleCopyCode()}
-            className="inline-flex items-center gap-2.5 h-10 px-3.5 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 hover:bg-zinc-50 dark:hover:bg-zinc-800 text-xs font-medium transition-colors self-start sm:self-auto cursor-pointer whitespace-nowrap"
-          >
-            <span className="text-zinc-500 dark:text-zinc-400">Gym Code:</span>
-            <span className="font-mono font-semibold text-zinc-950 dark:text-zinc-50">
-              {tenant.slug}
-            </span>
-            {copied ? (
-              <Check className="h-3.5 w-3.5 text-emerald-600 dark:text-lime-400" />
-            ) : (
-              <Copy className="h-3.5 w-3.5 text-zinc-400" />
-            )}
-          </button>
-        )}
-      </div>
-
-      {/* 4 Live KPI Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-5">
-        <div className="rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-5">
-          <div className="flex items-center justify-between text-zinc-500 dark:text-zinc-400">
-            <span className="text-sm font-medium">Active Members</span>
-            <Users className="h-4 w-4 text-emerald-600 dark:text-lime-400" aria-hidden="true" />
-          </div>
-          <p
-            data-testid="kpi-active-members"
-            className="mt-4 text-3xl font-bold font-mono tabular-nums"
-          >
-            {loading ? '—' : kpis.activeMembers}
-          </p>
-          <p className="mt-1.5 text-xs text-zinc-500 dark:text-zinc-400">
-            Valid memberships today
-          </p>
-        </div>
-
-        <div className="rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-5">
-          <div className="flex items-center justify-between text-zinc-500 dark:text-zinc-400">
-            <span className="text-sm font-medium">Monthly Revenue</span>
-            <IndianRupee className="h-4 w-4" aria-hidden="true" />
-          </div>
-          <p
-            data-testid="kpi-monthly-revenue"
-            className="mt-4 text-3xl font-bold font-mono tabular-nums"
-          >
-            {loading ? '—' : formatCurrency(kpis.monthlyRevenue, currency)}
-          </p>
-          <p className="mt-1.5 text-xs text-zinc-500 dark:text-zinc-400">
-            Settled fees this month
-          </p>
-        </div>
-
-        <div className="rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-5">
-          <div className="flex items-center justify-between text-zinc-500 dark:text-zinc-400">
-            <span className="text-sm font-medium">Today&apos;s Check-Ins</span>
-            <CalendarCheck2 className="h-4 w-4" aria-hidden="true" />
-          </div>
-          <p
-            data-testid="kpi-todays-checkins"
-            className="mt-4 text-3xl font-bold font-mono tabular-nums"
-          >
-            {loading ? '—' : kpis.todaysCheckIns}
-          </p>
-          <p className="mt-1.5 text-xs text-zinc-500 dark:text-zinc-400">
-            QR &amp; manual front-desk entries
-          </p>
-        </div>
-
-        <div className="rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-5">
-          <div className="flex items-center justify-between text-zinc-500 dark:text-zinc-400">
-            <span className="text-sm font-medium">Expiring in 7 Days</span>
-            <AlertCircle className="h-4 w-4 text-amber-600 dark:text-amber-400" aria-hidden="true" />
-          </div>
-          <p
-            data-testid="kpi-expiring-soon"
-            className="mt-4 text-3xl font-bold font-mono tabular-nums text-amber-600 dark:text-amber-400"
-          >
-            {loading ? '—' : kpis.expiringSoon}
-          </p>
-          <p className="mt-1.5 text-xs text-zinc-500 dark:text-zinc-400">
-            Renewals due within 7 days
-          </p>
-        </div>
-      </div>
-
-      {/* Expiring Soon & Overdue Renewals — 1-Click WhatsApp Reminders */}
-      <section
-        data-testid="renewal-reminders-card"
-        className="rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 overflow-hidden"
-      >
-        <div className="px-6 py-4 border-b border-zinc-200 dark:border-zinc-800 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-          <div>
-            <h3 className="text-sm font-semibold">
-              Expiring Soon &amp; Overdue Renewals
-            </h3>
-            <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
-              Members expiring within 7 days or overdue in the last 7 days — send 1-click WhatsApp reminders.
-            </p>
-          </div>
-          <Link
-            to="/owner/members"
-            className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 dark:text-lime-400 hover:underline whitespace-nowrap"
-          >
-            Open Members Directory
-            <ArrowUpRight className="h-3.5 w-3.5" />
-          </Link>
-        </div>
-
-        {renewalAlerts.length === 0 ? (
-          <div className="p-6 text-sm text-zinc-500 dark:text-zinc-400">
-            All active memberships have more than 7 days remaining.
-          </div>
-        ) : (
-          <div className="divide-y divide-zinc-200 dark:divide-zinc-800">
-            {renewalAlerts.map(({ member, daysDelta, isOverdue }) => {
-              const reminded = isRemindedToday(member.lastReminderSentAt);
-              const message = buildWhatsAppMessage(tenant?.whatsappTemplate, {
-                name: member.name,
-                gym: gymName,
-                plan: member.planName || 'Membership',
-                expiry: member.expiryDate,
-              });
-              const waUrl = buildWhatsAppUrl(member.phone, message);
-
-              return (
-                <div
-                  key={member.id}
-                  data-testid={`renewal-row-${member.id}`}
-                  className="px-6 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-                >
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-2.5">
-                      <p className="text-sm font-semibold truncate">{member.name}</p>
-                      <span
-                        className={[
-                          'text-xs font-semibold whitespace-nowrap',
-                          isOverdue
-                            ? 'text-red-600 dark:text-red-400'
-                            : 'text-amber-600 dark:text-amber-400',
-                        ].join(' ')}
-                      >
-                        {isOverdue
-                          ? `Expired ${Math.abs(daysDelta)}d ago`
-                          : daysDelta === 0
-                            ? 'Expires today'
-                            : `Expires in ${daysDelta}d`}
-                      </span>
-                    </div>
-                    <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
-                      {member.planName || 'Membership'} · Due{' '}
-                      <span className="font-mono tabular-nums">{member.expiryDate}</span>
-                      {member.phone ? ` · ${member.phone}` : ''}
-                    </p>
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-3 shrink-0">
-                    {reminded && (
-                      <span
-                        data-testid={`reminded-today-${member.id}`}
-                        className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 dark:text-lime-400 whitespace-nowrap"
-                      >
-                        <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
-                        Reminded today
-                      </span>
-                    )}
-
-                    {waUrl ? (
-                      <a
-                        href={waUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        onClick={() => void markReminderSent(member.id)}
-                        className="h-9 px-3.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
-                      >
-                        <MessageCircle className="h-3.5 w-3.5" aria-hidden="true" />
-                        Send WhatsApp
-                      </a>
-                    ) : (
-                      <Link
-                        to="/owner/members"
-                        className="text-xs text-zinc-500 dark:text-zinc-400 hover:underline whitespace-nowrap"
-                      >
-                        Add phone in Members
-                      </Link>
-                    )}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        )}
-      </section>
-
-      {/* Live Plans & Recent Check-Ins */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        <section className="lg:col-span-7 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 overflow-hidden">
-          <div className="px-6 py-4 border-b border-zinc-200 dark:border-zinc-800 flex items-center justify-between">
-            <h3 className="text-sm font-semibold">Active Membership Plans</h3>
-            <Link
-              to="/owner/plans"
-              className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 dark:text-lime-400 hover:underline whitespace-nowrap"
+    <div className="space-y-6">
+      <PageHeader
+        eyebrow="FIXIA GymOS Command Center"
+        title={tenant?.name || 'Gym Operations Dashboard'}
+        subtitle="Live membership pulse, renewal radar, revenue velocity, and front-desk controls."
+        actions={
+          <>
+            <ActionButton
+              variant="glass"
+              size="sm"
+              icon={SlidersHorizontal}
+              onClick={() => setCustomizeOpen(true)}
             >
-              Manage Plans
-              <ArrowUpRight className="h-3.5 w-3.5" />
-            </Link>
-          </div>
-          {activePlans.length === 0 ? (
-            <div className="p-6 text-sm text-zinc-500 dark:text-zinc-400">
-              No active plans configured yet. Visit Plans to add membership tiers.
-            </div>
-          ) : (
-            <div className="divide-y divide-zinc-200 dark:divide-zinc-800">
-              {activePlans.map((plan) => (
-                <div
-                  key={plan.id}
-                  className="px-6 py-4 flex items-center justify-between gap-4"
-                >
-                  <div className="min-w-0">
-                    <p className="text-sm font-semibold truncate">{plan.name}</p>
-                    <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5 truncate">
-                      {plan.durationDays} days · {plan.description || 'Standard gym membership'}
-                    </p>
-                  </div>
-                  <span className="font-mono text-sm font-bold tabular-nums shrink-0">
-                    {formatCurrency(plan.price, plan.currency || currency)}
-                  </span>
-                </div>
-              ))}
-            </div>
-          )}
-        </section>
+              Customize Widgets
+            </ActionButton>
+            <ActionButton
+              variant="primary"
+              size="sm"
+              icon={UserPlus}
+              onClick={() => navigate('/owner/members?action=add')}
+            >
+              Add Member
+            </ActionButton>
+          </>
+        }
+      />
 
-        <section className="lg:col-span-5 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 overflow-hidden flex flex-col justify-between">
-          <div>
-            <div className="px-6 py-4 border-b border-zinc-200 dark:border-zinc-800 flex items-center justify-between">
-              <h3 className="text-sm font-semibold">Today&apos;s Check-Ins</h3>
-              <Link
-                to="/owner/attendance"
-                className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 dark:text-lime-400 hover:underline whitespace-nowrap"
-              >
-                Open Scanner
-                <ArrowUpRight className="h-3.5 w-3.5" />
-              </Link>
+      {/* KPI Metric Strip */}
+      <div className="grid grid-cols-2 xl:grid-cols-4 gap-3 sm:gap-4">
+        <MetricCard
+          label="Active Members"
+          value={kpis.activeCount}
+          hint={`${members.length} total registered`}
+          delta={churnRisks.length > 0 ? `${churnRisks.length} at-risk` : 'Healthy'}
+          deltaTone={churnRisks.length > 0 ? 'amber' : 'green'}
+          icon={Users}
+          accent
+          onClick={() => navigate('/owner/members')}
+        />
+        {!isReceptionist ? (
+          <MetricCard
+            label="Revenue This Month"
+            value={formatCurrency(kpis.monthlyRevenue, currency)}
+            hint={
+              kpis.pendingUpiCount > 0
+                ? `${kpis.pendingUpiCount} UPI awaiting verification`
+                : 'Paid collections'
+            }
+            delta={kpis.pendingUpiCount > 0 ? 'Review UPI' : 'Live'}
+            deltaTone={kpis.pendingUpiCount > 0 ? 'amber' : 'lime'}
+            icon={IndianRupee}
+            sparkline={<MiniSparkline values={revSpark} color="#82CB15" />}
+            onClick={() => navigate('/owner/payments')}
+          />
+        ) : (
+          <MetricCard
+            label="Open Walk-In Leads"
+            value={leads.filter((l) => l.status !== 'Converted').length}
+            hint={`${leads.filter((l) => l.status === 'Trial Scheduled').length} trials scheduled`}
+            icon={UserPlus}
+            onClick={() => navigate('/owner/leads')}
+          />
+        )}
+        <MetricCard
+          label="Today’s Check-Ins"
+          value={gymPulse.todayCheckIns}
+          hint={
+            gymPulse.hasReliableOccupancy
+              ? `${gymPulse.reliableOccupancyCount} active on floor`
+              : gymPulse.peakHourLabel
+                ? `Peak hour ${gymPulse.peakHourLabel}`
+                : 'Front-desk & digital pass'
+          }
+          icon={CalendarCheck2}
+          sparkline={<MiniSparkline values={checkInSpark} color="#20D477" />}
+          onClick={() => navigate('/owner/attendance')}
+        />
+        <MetricCard
+          label="Renewal Radar"
+          value={renewalRadar.totalUrgent}
+          hint={`${renewalRadar.expiringToday.length} today · ${renewalRadar.overdue.length} overdue`}
+          delta={renewalRadar.overdue.length > 0 ? `${renewalRadar.overdue.length} overdue` : 'On track'}
+          deltaTone={renewalRadar.overdue.length > 0 ? 'rose' : 'green'}
+          icon={AlertTriangle}
+          onClick={() => navigate('/owner/members?filter=expiring')}
+        />
+      </div>
+
+      {/* Pending UPI Verification Callout (Only if real pending UTRs exist) */}
+      {!isReceptionist && kpis.pendingUpiCount > 0 && (
+        <GlassCard className="p-4 border-[#82CB15]/40 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="h-10 w-10 rounded-xl bg-[#82CB15]/15 text-[#4D7C0F] dark:text-[#82CB15] flex items-center justify-center shrink-0">
+              <CreditCard className="h-5 w-5" />
             </div>
-            {recentCheckIns.length === 0 ? (
-              <div className="p-6 text-sm text-zinc-500 dark:text-zinc-400">
-                No member check-ins logged yet today.
-              </div>
-            ) : (
-              <div className="divide-y divide-zinc-200 dark:divide-zinc-800">
-                {recentCheckIns.map((entry) => (
-                  <div
-                    key={entry.id}
-                    className="px-6 py-3 flex items-center justify-between gap-3 text-sm"
+            <div className="min-w-0">
+              <p className="text-sm font-bold text-[#0A0C10] dark:text-[#F5F7F5]">
+                {kpis.pendingUpiCount} Member UPI Payment{kpis.pendingUpiCount === 1 ? '' : 's'} Pending Approval
+              </p>
+              <p className="text-xs text-[#525E56] dark:text-[#9AA39C]">
+                Verify submitted 12-digit UTR references to extend memberships immediately.
+              </p>
+            </div>
+          </div>
+          <ActionButton
+            variant="primary"
+            size="sm"
+            onClick={() => navigate('/owner/payments')}
+          >
+            Review Queue
+          </ActionButton>
+        </GlassCard>
+      )}
+
+      {/* Smart Quick Actions */}
+      {widgets.quick_actions && (
+        <section aria-label="Smart Quick Actions">
+          <QuickActionGrid items={quickActions} />
+        </section>
+      )}
+
+      {/* Flagship Row: Gym Pulse + Renewal Radar */}
+      {(widgets.gym_pulse || widgets.renewal_radar) && (
+        <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 sm:gap-5">
+          {widgets.gym_pulse && (
+            <div className={widgets.renewal_radar ? 'xl:col-span-6' : 'xl:col-span-12'}>
+              <ChartPanel
+                title="Gym Pulse"
+                subtitle="Live check-in volume, floor activity & hourly traffic"
+                toolbar={
+                  <Link
+                    to="/owner/attendance"
+                    className="text-xs font-semibold text-[#4D7C0F] dark:text-[#82CB15] inline-flex items-center gap-1 hover:underline"
                   >
-                    <div className="min-w-0">
-                      <p className="font-semibold truncate">{entry.memberName}</p>
-                      <p className="text-xs text-zinc-500 dark:text-zinc-400">
-                        {entry.method === 'qr'
-                          ? 'QR'
-                          : entry.method === 'staff'
-                            ? 'Manual'
-                            : entry.method}
+                    Open Desk <ArrowRight className="h-3.5 w-3.5" />
+                  </Link>
+                }
+              >
+                <div className="space-y-4">
+                  <div className="grid grid-cols-3 gap-2.5">
+                    <div className="solid-surface rounded-xl p-3">
+                      <p className="text-[11px] text-[#525E56] dark:text-[#9AA39C]">Today</p>
+                      <p className="font-display text-xl font-bold tabular-nums mt-0.5">
+                        {gymPulse.todayCheckIns}
                       </p>
                     </div>
-                    <span className="font-mono text-xs tabular-nums text-zinc-500 dark:text-zinc-400 shrink-0">
-                      {formatTimeShort(entry.checkInTime ?? entry.checkedInAt)}
-                    </span>
+                    <div className="solid-surface rounded-xl p-3">
+                      <p className="text-[11px] text-[#525E56] dark:text-[#9AA39C]">On Floor</p>
+                      <p className="font-display text-xl font-bold tabular-nums mt-0.5 text-[#4D7C0F] dark:text-[#82CB15]">
+                        {gymPulse.hasReliableOccupancy ? gymPulse.reliableOccupancyCount : '—'}
+                      </p>
+                      {!gymPulse.hasReliableOccupancy && (
+                        <p className="text-[10px] text-[#525E56] dark:text-[#9AA39C] truncate">
+                          Log check-ins/outs
+                        </p>
+                      )}
+                    </div>
+                    <div className="solid-surface rounded-xl p-3">
+                      <p className="text-[11px] text-[#525E56] dark:text-[#9AA39C]">Peak Hour</p>
+                      <p className="font-display text-base sm:text-lg font-bold tabular-nums mt-1 truncate">
+                        {gymPulse.peakHourLabel ?? '—'}
+                      </p>
+                    </div>
                   </div>
-                ))}
-              </div>
-            )}
+
+                  <AnimatedBarChart
+                    data={gymPulse.hourlyDistribution}
+                    emptyMessage="No hourly check-ins recorded yet. Log front-desk or digital pass visits to reveal peak club hours."
+                  />
+
+                  {/* Recent Check-In Stream */}
+                  {gymPulse.recentActivity.length > 0 && (
+                    <div className="space-y-1.5 pt-1 border-t border-black/8 dark:border-white/8">
+                      <p className="text-[11px] font-bold uppercase tracking-wider text-[#525E56] dark:text-[#9AA39C]">
+                        Recent Arrivals
+                      </p>
+                      <div className="divide-y divide-black/5 dark:divide-white/5">
+                        {gymPulse.recentActivity.slice(0, 4).map((entry) => {
+                          const dt = getAttendanceDate(entry);
+                          return (
+                            <div
+                              key={entry.id}
+                              className="py-2 flex items-center justify-between gap-2 text-xs"
+                            >
+                              <div className="flex items-center gap-2 min-w-0">
+                                <Activity className="h-3.5 w-3.5 text-[#82CB15] shrink-0" />
+                                <span className="font-semibold truncate">{entry.memberName}</span>
+                                <span className="text-[11px] text-[#525E56] dark:text-[#9AA39C] hidden sm:inline">
+                                  · {formatAttendanceMethodLabel(entry.method)}
+                                </span>
+                              </div>
+                              <div className="flex items-center gap-2 shrink-0">
+                                <span className="font-mono text-[11px] text-[#525E56] dark:text-[#9AA39C]">
+                                  {dt
+                                    ? dt.toLocaleTimeString('en-IN', {
+                                        hour: '2-digit',
+                                        minute: '2-digit',
+                                      })
+                                    : ''}
+                                </span>
+                                <StatusBadge
+                                  label={entry.status === 'checked_out' ? 'Out' : 'In'}
+                                  tone={entry.status === 'checked_out' ? 'neutral' : 'lime'}
+                                />
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </ChartPanel>
+            </div>
+          )}
+
+          {widgets.renewal_radar && (
+            <div className={widgets.gym_pulse ? 'xl:col-span-6' : 'xl:col-span-12'}>
+              <GlassCard className="p-4 sm:p-5 flex flex-col gap-4 h-full">
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div>
+                    <h3 className="font-display text-sm sm:text-base font-bold text-[#0A0C10] dark:text-[#F5F7F5]">
+                      Renewal Radar
+                    </h3>
+                    <p className="text-xs text-[#525E56] dark:text-[#9AA39C] mt-0.5">
+                      Actionable follow-ups with 1-tap WhatsApp reminders & instant renewal
+                    </p>
+                  </div>
+                  <Link
+                    to="/owner/members?filter=expiring"
+                    className="text-xs font-semibold text-[#4D7C0F] dark:text-[#82CB15] inline-flex items-center gap-1 hover:underline"
+                  >
+                    Full Directory <ArrowRight className="h-3.5 w-3.5" />
+                  </Link>
+                </div>
+
+                <FilterBar<RadarTab>
+                  ariaLabel="Renewal Radar buckets"
+                  value={radarTab}
+                  onChange={setRadarTab}
+                  options={[
+                    { id: 'today', label: 'Today', count: renewalRadar.expiringToday.length },
+                    { id: 'within_3_days', label: '≤ 3 Days', count: renewalRadar.within3Days.length },
+                    { id: 'within_7_days', label: '≤ 7 Days', count: renewalRadar.within7Days.length },
+                    { id: 'overdue', label: 'Overdue', count: renewalRadar.overdue.length },
+                  ]}
+                />
+
+                <SolidPanel className="divide-y divide-black/6 dark:divide-white/6 overflow-hidden flex-1">
+                  {radarItems.length === 0 ? (
+                    <div className="p-8 text-center space-y-1">
+                      <p className="text-sm font-bold text-[#0A0C10] dark:text-[#F5F7F5]">
+                        All clear in this window
+                      </p>
+                      <p className="text-xs text-[#525E56] dark:text-[#9AA39C]">
+                        No memberships require immediate renewal follow-up in this bucket.
+                      </p>
+                    </div>
+                  ) : (
+                    radarItems.slice(0, 6).map((item) => {
+                      const wa = item.member.phone
+                        ? buildWhatsAppUrl(
+                            item.member.phone,
+                            renderWhatsAppMessage(
+                              tenant?.whatsappTemplate ||
+                                'Hi {name}, your {plan} at {gym} expires on {expiry}. Renew now to avoid interruption.',
+                              {
+                                name: item.member.name,
+                                plan: item.member.planName || 'Membership',
+                                gym: tenant?.name || 'our gym',
+                                expiry: item.expiryDate,
+                              },
+                            ),
+                          )
+                        : null;
+                      return (
+                        <div
+                          key={item.member.id}
+                          className="p-3.5 flex items-center justify-between gap-3 hover:bg-black/[0.02] dark:hover:bg-white/[0.02]"
+                        >
+                          <button
+                            type="button"
+                            onClick={() => setSelectedMemberId(item.member.id)}
+                            className="min-w-0 text-left flex-1 cursor-pointer"
+                          >
+                            <div className="flex items-center gap-2">
+                              <span className="text-xs sm:text-sm font-bold truncate hover:text-[#4D7C0F] dark:hover:text-[#82CB15]">
+                                {item.member.name}
+                              </span>
+                              <StatusBadge
+                                label={
+                                  item.bucket === 'overdue'
+                                    ? `${Math.abs(item.daysRemaining)}d overdue`
+                                    : item.bucket === 'today'
+                                      ? 'Today'
+                                      : `${item.daysRemaining}d left`
+                                }
+                                tone={item.bucket === 'overdue' ? 'rose' : 'amber'}
+                              />
+                            </div>
+                            <p className="text-[11px] text-[#525E56] dark:text-[#9AA39C] truncate mt-0.5 font-mono">
+                              {item.member.planName || 'Plan'} · exp {item.expiryDate}
+                            </p>
+                          </button>
+
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            {wa && (
+                              <a
+                                href={wa}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                onClick={() => void markReminderSent(item.member.id)}
+                                aria-label={`Send WhatsApp reminder to ${item.member.name}`}
+                                className="h-8 w-8 rounded-lg bg-[#20D477]/15 text-[#15803D] dark:text-[#20D477] hover:bg-[#20D477]/25 inline-flex items-center justify-center"
+                              >
+                                <MessageCircle className="h-3.5 w-3.5" />
+                              </a>
+                            )}
+                            <ActionButton
+                              variant="primary"
+                              size="sm"
+                              icon={RefreshCw}
+                              onClick={() => setRenewTarget(item.member)}
+                            >
+                              Renew
+                            </ActionButton>
+                          </div>
+                        </div>
+                      );
+                    })
+                  )}
+                </SolidPanel>
+              </GlassCard>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Analytics Row: Revenue Trend + Payment/Member Mix */}
+      {!isReceptionist && (widgets.revenue_trend || widgets.payment_mix) && (
+        <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 sm:gap-5">
+          {widgets.revenue_trend && (
+            <div className={widgets.payment_mix ? 'xl:col-span-7' : 'xl:col-span-12'}>
+              <ChartPanel
+                title="Revenue Collections"
+                subtitle="Live paid membership & counter fee velocity"
+                toolbar={
+                  <div className="inline-flex items-center rounded-xl bg-black/5 dark:bg-white/6 p-0.5">
+                    {([7, 30, 90] as const).map((days) => (
+                      <button
+                        key={days}
+                        type="button"
+                        onClick={() => setRevenueRange(days)}
+                        className={[
+                          'px-2.5 py-1 rounded-lg text-[11px] font-bold transition-colors cursor-pointer',
+                          revenueRange === days
+                            ? 'bg-[#82CB15] text-[#0A0C10]'
+                            : 'text-[#525E56] dark:text-[#9AA39C] hover:text-[#0A0C10] dark:hover:text-[#F5F7F5]',
+                        ].join(' ')}
+                      >
+                        {days}D
+                      </button>
+                    ))}
+                  </div>
+                }
+              >
+                <AnimatedAreaChart
+                  data={revenueTrend}
+                  formatValue={(v) => formatCurrency(v, currency)}
+                  emptyMessage="No paid collections recorded in this time window yet."
+                />
+              </ChartPanel>
+            </div>
+          )}
+
+          {widgets.payment_mix && (
+            <div className={widgets.revenue_trend ? 'xl:col-span-5' : 'xl:col-span-12'}>
+              <ChartPanel
+                title="Payment Mode Split"
+                subtitle="Distribution across UPI, Cash & Card collections"
+              >
+                <AnimatedDonutChart
+                  slices={paymentMix}
+                  centerLabel="Paid Total"
+                  centerValue={formatCurrency(kpis.totalPaidVolume, currency)}
+                  formatValue={(v) => formatCurrency(v, currency)}
+                  emptyMessage="Record your first member payment to see mode breakdown."
+                />
+              </ChartPanel>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Bottom Operational Row: Member Health & Plans Snapshot */}
+      {widgets.plans_snapshot && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-5">
+          <div className="lg:col-span-5">
+            <ChartPanel
+              title="Member Lifecycle Health"
+              subtitle="Live active, expiring, overdue & frozen mix"
+            >
+              <AnimatedDonutChart
+                slices={memberMix}
+                centerLabel="Members"
+                centerValue={String(members.length)}
+                emptyMessage="Add members to track active vs. expiring health."
+              />
+            </ChartPanel>
           </div>
 
-          <div className="p-4 border-t border-zinc-200 dark:border-zinc-800 grid grid-cols-2 gap-2.5">
-            <Link
-              to="/owner/payments"
-              className="rounded-lg border border-zinc-200 dark:border-zinc-800 px-3.5 py-2.5 text-xs font-semibold hover:border-emerald-500 dark:hover:border-lime-400 transition-colors flex items-center justify-between"
-            >
-              <span>Payments</span>
-              <ArrowUpRight className="h-3.5 w-3.5 text-zinc-400" />
-            </Link>
-            <Link
-              to="/owner/leads"
-              className="rounded-lg border border-zinc-200 dark:border-zinc-800 px-3.5 py-2.5 text-xs font-semibold hover:border-emerald-500 dark:hover:border-lime-400 transition-colors flex items-center justify-between"
-            >
-              <span>Leads CRM</span>
-              <ArrowUpRight className="h-3.5 w-3.5 text-zinc-400" />
-            </Link>
+          <div className="lg:col-span-7">
+            <SolidPanel className="p-4 sm:p-5 space-y-4 h-full flex flex-col">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <h3 className="font-display text-sm sm:text-base font-bold">
+                    Active Membership Tiers
+                  </h3>
+                  <p className="text-xs text-[#525E56] dark:text-[#9AA39C]">
+                    Plans currently available for enrollment & self-service renewals
+                  </p>
+                </div>
+                <Link
+                  to="/owner/plans"
+                  className="text-xs font-semibold text-[#4D7C0F] dark:text-[#82CB15] inline-flex items-center gap-1 hover:underline"
+                >
+                  Manage Plans <ArrowRight className="h-3.5 w-3.5" />
+                </Link>
+              </div>
+
+              {plans.length === 0 ? (
+                <EmptyState
+                  icon={Layers}
+                  title="No membership plans yet"
+                  description="Create your monthly, quarterly, or annual plans to start enrolling members."
+                  action={
+                    <ActionButton
+                      variant="primary"
+                      size="sm"
+                      onClick={() => navigate('/owner/plans?action=add')}
+                    >
+                      Create First Plan
+                    </ActionButton>
+                  }
+                />
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 flex-1">
+                  {plans.slice(0, 4).map((plan) => {
+                    const enrolledCount = members.filter((m) => m.planId === plan.id).length;
+                    return (
+                      <div
+                        key={plan.id}
+                        className="rounded-xl border border-black/8 dark:border-white/8 bg-black/[0.02] dark:bg-white/[0.02] p-3.5 flex flex-col justify-between gap-2"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <p className="text-sm font-bold truncate">{plan.name}</p>
+                            <p className="text-[11px] text-[#525E56] dark:text-[#9AA39C] flex items-center gap-1 mt-0.5">
+                              <Clock className="h-3 w-3" /> {plan.durationDays} days
+                            </p>
+                          </div>
+                          <StatusBadge
+                            label={plan.isActive ? 'Active' : 'Hidden'}
+                            tone={plan.isActive ? 'green' : 'neutral'}
+                          />
+                        </div>
+                        <div className="flex items-baseline justify-between pt-2 border-t border-black/6 dark:border-white/6">
+                          <span className="font-mono text-base font-bold tabular-nums text-[#4D7C0F] dark:text-[#82CB15]">
+                            {formatCurrency(plan.price, plan.currency || currency)}
+                          </span>
+                          <span className="text-[11px] text-[#525E56] dark:text-[#9AA39C]">
+                            {enrolledCount} member{enrolledCount === 1 ? '' : 's'}
+                          </span>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </SolidPanel>
           </div>
-        </section>
-      </div>
+        </div>
+      )}
+
+      {/* Configurable Widget Customizer Modal */}
+      <Dialog
+        open={customizeOpen}
+        onClose={() => setCustomizeOpen(false)}
+        title="Customize Dashboard Widgets"
+        subtitle="Show or hide operational panels for your workflow"
+      >
+        <div className="space-y-2.5">
+          {WIDGET_LABELS.map((item) => {
+            const enabled = widgets[item.key];
+            return (
+              <button
+                key={item.key}
+                type="button"
+                onClick={() => toggleWidget(item.key)}
+                className="w-full solid-surface rounded-xl p-3.5 flex items-center justify-between gap-3 text-left hover:border-[#82CB15]/45 transition-colors cursor-pointer"
+              >
+                <div className="min-w-0">
+                  <p className="text-sm font-bold text-[#0A0C10] dark:text-[#F5F7F5]">
+                    {item.label}
+                  </p>
+                  <p className="text-xs text-[#525E56] dark:text-[#9AA39C] mt-0.5">
+                    {item.desc}
+                  </p>
+                </div>
+                <span
+                  className={[
+                    'h-6 w-11 rounded-full transition-colors p-0.5 shrink-0 flex items-center',
+                    enabled ? 'bg-[#82CB15] justify-end' : 'bg-black/15 dark:bg-white/15 justify-start',
+                  ].join(' ')}
+                >
+                  <span className="h-5 w-5 rounded-full bg-white shadow-xs" />
+                </span>
+              </button>
+            );
+          })}
+          <div className="pt-2 flex justify-end">
+            <ActionButton variant="primary" size="sm" onClick={() => setCustomizeOpen(false)}>
+              Done
+            </ActionButton>
+          </div>
+        </div>
+      </Dialog>
+
+      {/* Member 360 Slide-Over Drawer */}
+      <Member360Drawer
+        member={selectedMember}
+        payments={payments}
+        attendance={attendance}
+        tenant={tenant}
+        currency={currency}
+        onClose={() => setSelectedMemberId(null)}
+        onEdit={(m) => setEditTarget(m)}
+        onRenew={(m) => setRenewTarget(m)}
+        onFreeze={(m) => {
+          setFreezeTarget(m);
+          setFreezeDays(7);
+          setFreezeReason('Vacation / travel hold');
+        }}
+        onCheckIn={async (m) => {
+          await recordCheckIn(m, 'Manual');
+          toast.success(`Checked in ${m.name} at front desk.`);
+        }}
+        onMarkReminderSent={async (id) => {
+          await markReminderSent(id);
+          toast.info('WhatsApp reminder logged.');
+        }}
+        onViewReceipt={(p) => setReceiptPayment(p)}
+      />
+
+      <RenewMembershipModal
+        open={Boolean(renewTarget)}
+        member={renewTarget}
+        plans={plans}
+        currency={currency}
+        onClose={() => setRenewTarget(null)}
+        onConfirm={async (input) => {
+          await renewMember(input);
+          toast.success(`Renewed ${input.member.name} on ${input.plan.name}.`);
+        }}
+      />
+
+      <EditMemberModal
+        open={Boolean(editTarget)}
+        member={editTarget}
+        plans={plans}
+        onClose={() => setEditTarget(null)}
+        onSave={async (input) => {
+          await updateMember(input);
+          toast.success(`Updated ${input.name}.`);
+        }}
+      />
+
+      <Dialog
+        open={Boolean(freezeTarget)}
+        onClose={() => setFreezeTarget(null)}
+        title="Freeze Membership"
+        subtitle={freezeTarget ? `Shift ${freezeTarget.name}’s expiry forward` : undefined}
+        maxWidth="max-w-md"
+      >
+        <div className="space-y-4">
+          <div className="space-y-1.5">
+            <label htmlFor="dash-freeze-days" className="text-xs font-semibold block">
+              Freeze Duration (Days)
+            </label>
+            <input
+              id="dash-freeze-days"
+              type="number"
+              min={1}
+              max={90}
+              value={freezeDays}
+              onChange={(e) => setFreezeDays(Number(e.target.value) || 7)}
+              className="w-full h-10 rounded-xl bg-white dark:bg-[#151A18] border border-black/10 dark:border-white/10 px-3 text-sm font-mono"
+            />
+          </div>
+          <div className="space-y-1.5">
+            <label htmlFor="dash-freeze-reason" className="text-xs font-semibold block">
+              Reason
+            </label>
+            <input
+              id="dash-freeze-reason"
+              type="text"
+              value={freezeReason}
+              onChange={(e) => setFreezeReason(e.target.value)}
+              className="w-full h-10 rounded-xl bg-white dark:bg-[#151A18] border border-black/10 dark:border-white/10 px-3 text-sm"
+            />
+          </div>
+          <div className="flex justify-end gap-2 pt-2">
+            <ActionButton variant="secondary" size="sm" onClick={() => setFreezeTarget(null)}>
+              Cancel
+            </ActionButton>
+            <ActionButton
+              variant="primary"
+              size="sm"
+              disabled={freezing}
+              onClick={() => void handleFreezeConfirm()}
+            >
+              {freezing ? 'Freezing...' : `Freeze ${freezeDays} Days`}
+            </ActionButton>
+          </div>
+        </div>
+      </Dialog>
+
+      <PrintableInvoiceModal
+        payment={receiptPayment}
+        tenant={tenant}
+        onClose={() => setReceiptPayment(null)}
+      />
     </div>
   );
 }

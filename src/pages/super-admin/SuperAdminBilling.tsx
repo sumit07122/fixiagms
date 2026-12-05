@@ -1,6 +1,7 @@
-import { useState } from 'react';
-import { useOutletContext } from 'react-router-dom';
+import { useMemo, useState } from 'react';
+import { Link, useOutletContext } from 'react-router-dom';
 import {
+  Building2,
   CheckCircle2,
   Clock,
   Copy,
@@ -11,7 +12,18 @@ import {
   XCircle,
 } from 'lucide-react';
 import { buildWhatsAppUrl } from '../../utils/billing';
+import type { SaasPayment } from '../../types/schema';
 import type { SuperAdminOutletContext } from './SuperAdminLayout';
+import {
+  ActionButton,
+  EmptyState,
+  GlassCard,
+  PageHeader,
+  SolidPanel,
+  StatusBadge,
+} from '../../components/ui/LiquidGlass';
+import { DataTable, type DataTableColumn } from '../../components/ui/DataTable';
+import { useToast } from '../../components/ui/ToastProvider';
 
 export function SuperAdminBilling() {
   const {
@@ -22,45 +34,134 @@ export function SuperAdminBilling() {
     reviewSaasUtr,
     updateInquiryStatus,
   } = useOutletContext<SuperAdminOutletContext>();
+  const { toast } = useToast();
 
   const [error, setError] = useState<string | null>(null);
   const [copiedUtr, setCopiedUtr] = useState<string | null>(null);
 
-  const sortedPayments = [...saasPayments].sort((a, b) =>
-    String(b.createdAt).localeCompare(String(a.createdAt)),
+  const sortedPayments = useMemo(
+    () =>
+      [...saasPayments].sort((a, b) =>
+        String(b.createdAt).localeCompare(String(a.createdAt)),
+      ),
+    [saasPayments],
   );
-  const pendingApprovals = sortedPayments.filter((p) => p.status === 'pending_verification');
-  const sortedInquiries = [...inquiries].sort((a, b) =>
-    String(b.createdAt).localeCompare(String(a.createdAt)),
+  const pendingApprovals = useMemo(
+    () => sortedPayments.filter((p) => p.status === 'pending_verification'),
+    [sortedPayments],
+  );
+  const sortedInquiries = useMemo(
+    () =>
+      [...inquiries].sort((a, b) =>
+        String(b.createdAt).localeCompare(String(a.createdAt)),
+      ),
+    [inquiries],
   );
 
   const handleReview = async (orderId: string, decision: 'approve' | 'reject') => {
     setError(null);
     try {
       await reviewSaasUtr(orderId, decision);
+      toast(
+        decision === 'approve'
+          ? `Approved order ${orderId} & extended subscription.`
+          : `Rejected order ${orderId}.`,
+        decision === 'approve' ? 'success' : 'info',
+      );
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to review payment.');
+      const msg = err instanceof Error ? err.message : 'Unable to review payment.';
+      setError(msg);
+      toast(msg, 'error');
     }
   };
 
+  const paymentColumns: DataTableColumn<SaasPayment>[] = [
+    {
+      key: 'orderId',
+      header: 'Order ID',
+      sortable: true,
+      sortValue: (p) => p.orderId,
+      csvValue: (p) => p.orderId,
+      cell: (p) => <span className="font-mono text-xs">{p.orderId}</span>,
+    },
+    {
+      key: 'tenantName',
+      header: 'Gym Workspace',
+      sortable: true,
+      sortValue: (p) => p.tenantName,
+      csvValue: (p) => p.tenantName,
+      cell: (p) => <span className="font-semibold text-zinc-950 dark:text-[#F5F7F5]">{p.tenantName}</span>,
+    },
+    {
+      key: 'paymentType',
+      header: 'Type',
+      sortable: true,
+      sortValue: (p) => p.paymentType,
+      csvValue: (p) => (p.paymentType === 'onboarding_and_month_1' ? 'Setup + M1' : 'Renewal'),
+      cell: (p) => (
+        <span className="text-xs text-zinc-600 dark:text-[#9AA39C]">
+          {p.paymentType === 'onboarding_and_month_1' ? 'Setup + Month 1' : 'Monthly Renewal'}
+        </span>
+      ),
+    },
+    {
+      key: 'ref',
+      header: 'Gateway / UTR',
+      csvValue: (p) => `${p.gateway} ${p.utr || p.gatewayPaymentId || ''}`.trim(),
+      cell: (p) => (
+        <span className="font-mono text-xs text-zinc-600 dark:text-[#9AA39C]">
+          {p.gateway === 'cashfree' ? 'Cashfree' : 'Direct UPI'}
+          {p.utr ? ` · ${p.utr}` : p.gatewayPaymentId ? ` · ${p.gatewayPaymentId}` : ''}
+        </span>
+      ),
+    },
+    {
+      key: 'amountInr',
+      header: 'Amount',
+      align: 'right',
+      sortable: true,
+      sortValue: (p) => Number(p.amountInr) || 0,
+      csvValue: (p) => Number(p.amountInr) || 0,
+      cell: (p) => (
+        <span className="font-mono font-bold tabular-nums text-zinc-950 dark:text-[#F5F7F5]">
+          ₹{Number(p.amountInr).toLocaleString('en-IN')}
+        </span>
+      ),
+    },
+    {
+      key: 'status',
+      header: 'Status',
+      sortable: true,
+      sortValue: (p) => p.status,
+      csvValue: (p) => p.status,
+      cell: (p) => (
+        <StatusBadge
+          tone={
+            p.status === 'paid'
+              ? 'lime'
+              : p.status === 'pending_verification'
+                ? 'amber'
+                : 'danger'
+          }
+        >
+          {p.status.replace('_', ' ')}
+        </StatusBadge>
+      ),
+    },
+  ];
+
   return (
-    <div className="space-y-8">
-      <div>
-        <p className="text-xs font-semibold uppercase tracking-wider text-[#65a30d] dark:text-[#82cb15]">
-          Platform Revenue &amp; Leads
-        </p>
-        <h2 className="text-2xl font-bold tracking-tight mt-1">
-          Billing Approvals &amp; Onboarding Inquiries
-        </h2>
-        <p className="text-sm text-zinc-600 dark:text-zinc-400 mt-1">
-          Verify incoming 12-digit UTRs paid to Fixia GMS, inspect SaaS invoices, and manage incoming gym demo requests.
-        </p>
-      </div>
+    <div className="space-y-6">
+      <PageHeader
+        eyebrow="Platform Revenue & Leads"
+        title="Billing Approvals & Onboarding Inquiries"
+        subtitle="Verify incoming 12-digit UTR claims paid to Fixia GymOS, export SaaS orders, and convert website demo requests."
+      />
 
       {notice && (
         <div
           role="status"
-          className="rounded-xl border border-[#82cb15]/40 bg-[#82cb15]/10 px-4 py-3 text-sm text-zinc-900 dark:text-zinc-100"
+          className="rounded-xl border border-[#82CB15]/35 bg-[#82CB15]/10 px-4 py-3 text-sm text-zinc-900 dark:text-[#F5F7F5]"
         >
           {notice}
         </div>
@@ -69,47 +170,55 @@ export function SuperAdminBilling() {
       {error && (
         <div
           role="alert"
-          className="rounded-xl border border-red-200 dark:border-red-900 bg-red-50 dark:bg-red-950/40 px-4 py-3 text-sm text-red-700 dark:text-red-300"
+          className="rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-700 dark:text-red-300"
         >
           {error}
         </div>
       )}
 
-      {/* Pending UTR Verification Queue */}
-      <section className="rounded-2xl border-2 border-[#82cb15]/40 bg-white dark:bg-[#12151c] overflow-hidden">
-        <div className="px-6 py-4 border-b border-zinc-200 dark:border-zinc-800 flex items-center justify-between gap-3">
+      {/* Pending UTR Verification Queue (Glass highlight) */}
+      <GlassCard className="p-0 overflow-hidden border-[#82CB15]/35">
+        <div className="px-5 py-4 border-b border-black/[0.06] dark:border-white/[0.08] flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2.5">
-            <Clock className="h-5 w-5 text-[#82cb15]" />
-            <h3 className="text-base font-bold">
-              Pending UPI Approvals ({pendingApprovals.length})
-            </h3>
+            <span className="h-8 w-8 rounded-xl bg-[#82CB15]/15 text-[#4D7C0F] dark:text-[#82CB15] flex items-center justify-center">
+              <Clock className="h-4 w-4" />
+            </span>
+            <div>
+              <h3 className="text-sm font-bold text-zinc-950 dark:text-[#F5F7F5]">
+                Pending UPI Approvals ({pendingApprovals.length})
+              </h3>
+              <p className="text-xs text-zinc-500 dark:text-[#9AA39C]">
+                Match 12-digit UTR in your bank app before activating
+              </p>
+            </div>
           </div>
-          <span className="text-xs text-zinc-500">Match UTR in bank app before approving</span>
         </div>
 
         {pendingApprovals.length === 0 ? (
-          <div className="p-8 text-center text-sm text-zinc-500">
-            All caught up! No pending UTR verification requests right now.
+          <div className="p-8 text-center text-sm text-zinc-500 dark:text-[#9AA39C]">
+            All caught up — no pending UTR verification requests right now.
           </div>
         ) : (
-          <div className="divide-y divide-zinc-200 dark:divide-zinc-800">
+          <div className="divide-y divide-black/[0.06] dark:divide-white/[0.06]">
             {pendingApprovals.map((pay) => {
               const busy = updatingId === pay.id;
               return (
                 <div
                   key={pay.id}
-                  className="px-6 py-4 flex flex-col md:flex-row md:items-center justify-between gap-4"
+                  className="px-5 py-4 flex flex-col md:flex-row md:items-center justify-between gap-4"
                 >
                   <div className="space-y-1">
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-bold text-sm">{pay.tenantName}</span>
-                      <span className="px-2 py-0.5 rounded-md bg-zinc-100 dark:bg-zinc-800 font-mono text-[11px]">
+                      <span className="font-bold text-sm text-zinc-950 dark:text-[#F5F7F5]">
+                        {pay.tenantName}
+                      </span>
+                      <StatusBadge tone="lime">
                         {pay.paymentType === 'onboarding_and_month_1'
                           ? 'Setup + Month 1 (₹4,999)'
                           : 'Monthly Renewal (₹999)'}
-                      </span>
+                      </StatusBadge>
                     </div>
-                    <div className="flex flex-wrap items-center gap-3 text-xs text-zinc-500 font-mono">
+                    <div className="flex flex-wrap items-center gap-3 text-xs text-zinc-500 dark:text-[#9AA39C] font-mono">
                       <span>Order: {pay.orderId}</span>
                       <span>Owner: {pay.ownerEmail}</span>
                       {pay.utr && (
@@ -118,9 +227,10 @@ export function SuperAdminBilling() {
                           onClick={() => {
                             void navigator.clipboard.writeText(pay.utr!);
                             setCopiedUtr(pay.utr!);
+                            toast('Copied UTR to clipboard', 'info');
                             window.setTimeout(() => setCopiedUtr(null), 1500);
                           }}
-                          className="inline-flex items-center gap-1 text-[#65a30d] dark:text-[#82cb15] font-bold cursor-pointer"
+                          className="inline-flex items-center gap-1 text-[#4D7C0F] dark:text-[#82CB15] font-bold cursor-pointer"
                         >
                           UTR: {pay.utr}
                           <Copy className="h-3 w-3" />
@@ -130,12 +240,11 @@ export function SuperAdminBilling() {
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-2.5 shrink-0">
-                    <button
-                      type="button"
+                  <div className="flex items-center gap-2 shrink-0">
+                    <ActionButton
+                      size="sm"
                       disabled={busy}
                       onClick={() => void handleReview(pay.id, 'approve')}
-                      className="h-9 px-4 rounded-lg bg-[#82cb15] hover:bg-[#75b812] text-[#0a0c10] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
                     >
                       {busy ? (
                         <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -143,114 +252,128 @@ export function SuperAdminBilling() {
                         <CheckCircle2 className="h-3.5 w-3.5" />
                       )}
                       Approve &amp; Activate
-                    </button>
-                    <button
-                      type="button"
+                    </ActionButton>
+                    <ActionButton
+                      size="sm"
+                      variant="danger"
                       disabled={busy}
                       onClick={() => void handleReview(pay.id, 'reject')}
-                      className="h-9 px-3 rounded-lg border border-zinc-200 dark:border-zinc-700 hover:bg-red-50 dark:hover:bg-red-950/30 text-red-600 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
                     >
                       <XCircle className="h-3.5 w-3.5" />
                       Reject
-                    </button>
+                    </ActionButton>
                   </div>
                 </div>
               );
             })}
           </div>
         )}
-      </section>
+      </GlassCard>
 
-      {/* SaaS Revenue Ledger */}
-      <section className="rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#12151c] overflow-hidden">
-        <div className="px-6 py-4 border-b border-zinc-200 dark:border-zinc-800 flex items-center gap-2">
-          <WalletCards className="h-4 w-4 text-[#82cb15]" />
-          <h3 className="text-base font-bold">All Fixia GMS Subscription Orders</h3>
-        </div>
-        <div className="overflow-x-auto">
-          <table className="w-full text-sm text-left">
-            <thead className="bg-zinc-50 dark:bg-[#0a0c10] text-xs uppercase text-zinc-500">
-              <tr>
-                <th className="px-6 py-3">Order ID</th>
-                <th className="px-6 py-3">Gym</th>
-                <th className="px-6 py-3">Type</th>
-                <th className="px-6 py-3">Gateway / Ref</th>
-                <th className="px-6 py-3">Amount</th>
-                <th className="px-6 py-3">Status</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-zinc-200 dark:divide-zinc-800">
-              {sortedPayments.length === 0 ? (
-                <tr>
-                  <td colSpan={6} className="px-6 py-8 text-center text-zinc-500">
-                    No Fixia GMS subscription transactions yet.
-                  </td>
-                </tr>
-              ) : (
-                sortedPayments.map((pay) => (
-                  <tr key={pay.id}>
-                    <td className="px-6 py-3 font-mono text-xs">{pay.orderId}</td>
-                    <td className="px-6 py-3 font-semibold">{pay.tenantName}</td>
-                    <td className="px-6 py-3 text-xs">
-                      {pay.paymentType === 'onboarding_and_month_1' ? 'Setup + M1' : 'Renewal'}
-                    </td>
-                    <td className="px-6 py-3 font-mono text-xs">
-                      {pay.gateway === 'cashfree' ? 'Cashfree' : 'UPI'}{' '}
-                      {pay.utr ? `· ${pay.utr}` : pay.gatewayPaymentId ? `· ${pay.gatewayPaymentId}` : ''}
-                    </td>
-                    <td className="px-6 py-3 font-mono font-bold tabular-nums">
-                      ₹{Number(pay.amountInr).toLocaleString('en-IN')}
-                    </td>
-                    <td className="px-6 py-3 capitalize text-xs font-semibold">
-                      {pay.status.replace('_', ' ')}
-                    </td>
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-        </div>
-      </section>
+      {/* All Fixia GMS Subscription Orders (Solid DataTable with CSV export + mobile cards) */}
+      <SolidPanel
+        title="All Subscription Orders"
+        subtitle={`${sortedPayments.length} order(s) recorded`}
+        action={<WalletCards className="h-4 w-4 text-[#82CB15]" />}
+      >
+        <DataTable
+          data={sortedPayments}
+          columns={paymentColumns}
+          getRowId={(p) => p.id}
+          exportFileName="fixia-saas-orders"
+          emptyState={
+            <EmptyState
+              icon={WalletCards}
+              title="No subscription transactions yet"
+              description="Approved Cashfree and Direct UPI gym payments will appear here."
+            />
+          }
+          renderMobileCard={(pay) => (
+            <div className="rounded-xl border border-black/[0.08] dark:border-white/[0.08] bg-zinc-50/70 dark:bg-[#0A0C10] p-3.5 space-y-2">
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <p className="text-sm font-bold text-zinc-950 dark:text-[#F5F7F5]">
+                    {pay.tenantName}
+                  </p>
+                  <p className="text-xs font-mono text-zinc-500 dark:text-[#9AA39C]">
+                    {pay.orderId}
+                  </p>
+                </div>
+                <StatusBadge
+                  tone={
+                    pay.status === 'paid'
+                      ? 'lime'
+                      : pay.status === 'pending_verification'
+                        ? 'amber'
+                        : 'danger'
+                  }
+                >
+                  {pay.status.replace('_', ' ')}
+                </StatusBadge>
+              </div>
+              <div className="flex items-center justify-between text-xs">
+                <span className="text-zinc-500 dark:text-[#9AA39C]">
+                  {pay.paymentType === 'onboarding_and_month_1' ? 'Setup + M1' : 'Renewal'} ·{' '}
+                  {pay.gateway === 'cashfree' ? 'Cashfree' : 'UPI'}
+                </span>
+                <span className="font-mono font-bold text-zinc-950 dark:text-[#F5F7F5] tabular-nums">
+                  ₹{Number(pay.amountInr).toLocaleString('en-IN')}
+                </span>
+              </div>
+            </div>
+          )}
+        />
+      </SolidPanel>
 
       {/* Onboarding Inquiries */}
-      <section className="rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#12151c] overflow-hidden">
-        <div className="px-6 py-4 border-b border-zinc-200 dark:border-zinc-800 flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <Mail className="h-4 w-4 text-[#82cb15]" />
-            <h3 className="text-base font-bold">
-              Website Demo &amp; Onboarding Inquiries ({sortedInquiries.length})
-            </h3>
-          </div>
-        </div>
-
+      <SolidPanel
+        title={`Website Demo & Onboarding Inquiries (${sortedInquiries.length})`}
+        subtitle="Convert inbound gym leads directly into provisioned workspaces"
+        action={<Mail className="h-4 w-4 text-[#82CB15]" />}
+        padded={false}
+      >
         {sortedInquiries.length === 0 ? (
-          <div className="p-8 text-center text-sm text-zinc-500">
+          <div className="p-8 text-center text-sm text-zinc-500 dark:text-[#9AA39C]">
             No website demo requests submitted yet.
           </div>
         ) : (
-          <div className="divide-y divide-zinc-200 dark:divide-zinc-800">
+          <div className="divide-y divide-black/[0.06] dark:divide-white/[0.06]">
             {sortedInquiries.map((inq) => {
               const waUrl = buildWhatsAppUrl(
                 inq.phone,
-                `Hi ${inq.ownerName}, thanks for contacting Fixia GMS about ${inq.gymName}! Ready for a quick walkthrough?`,
+                `Hi ${inq.ownerName}, thanks for contacting Fixia GymOS about ${inq.gymName}! Ready for a quick walkthrough?`,
               );
               return (
                 <div
                   key={inq.id}
-                  className="px-6 py-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4"
+                  className="px-5 py-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4"
                 >
                   <div className="space-y-1">
                     <div className="flex flex-wrap items-center gap-2">
-                      <p className="font-bold text-sm">{inq.gymName}</p>
-                      <span className="text-xs text-zinc-500">by {inq.ownerName}</span>
-                      <span className="px-2 py-0.5 rounded-full bg-zinc-100 dark:bg-zinc-800 text-[11px] font-semibold capitalize">
-                        {inq.status}
+                      <p className="font-bold text-sm text-zinc-950 dark:text-[#F5F7F5]">
+                        {inq.gymName}
+                      </p>
+                      <span className="text-xs text-zinc-500 dark:text-[#9AA39C]">
+                        by {inq.ownerName}
                       </span>
+                      <StatusBadge
+                        tone={
+                          inq.status === 'onboarded'
+                            ? 'lime'
+                            : inq.status === 'contacted'
+                              ? 'emerald'
+                              : 'amber'
+                        }
+                      >
+                        {inq.status}
+                      </StatusBadge>
                     </div>
-                    <p className="text-xs font-mono text-zinc-500">
+                    <p className="text-xs font-mono text-zinc-500 dark:text-[#9AA39C]">
                       {inq.email} {inq.phone ? `· ${inq.phone}` : ''}
                     </p>
-                    {inq.notes && <p className="text-xs text-zinc-600 dark:text-zinc-300">{inq.notes}</p>}
+                    {inq.notes && (
+                      <p className="text-xs text-zinc-600 dark:text-zinc-300">{inq.notes}</p>
+                    )}
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -259,7 +382,7 @@ export function SuperAdminBilling() {
                         href={waUrl}
                         target="_blank"
                         rel="noreferrer"
-                        className="h-8 px-3 rounded-lg bg-[#25d366]/15 text-[#15803d] dark:text-[#25d366] text-xs font-semibold inline-flex items-center gap-1"
+                        className="h-8 px-3 rounded-lg bg-[#20D477]/15 text-[#0F8A4B] dark:text-[#20D477] text-xs font-semibold inline-flex items-center gap-1"
                       >
                         <MessageCircle className="h-3.5 w-3.5" />
                         WhatsApp
@@ -269,19 +392,28 @@ export function SuperAdminBilling() {
                       <button
                         type="button"
                         onClick={() => void updateInquiryStatus(inq.id, 'contacted')}
-                        className="h-8 px-3 rounded-lg border border-zinc-200 dark:border-zinc-700 text-xs font-medium cursor-pointer"
+                        className="h-8 px-3 rounded-lg border border-black/10 dark:border-white/10 text-xs font-medium cursor-pointer hover:border-[#82CB15]/50"
                       >
                         Mark Contacted
                       </button>
                     )}
                     {inq.status !== 'onboarded' && (
-                      <button
-                        type="button"
-                        onClick={() => void updateInquiryStatus(inq.id, 'onboarded')}
-                        className="h-8 px-3 rounded-lg bg-[#82cb15] text-[#0a0c10] text-xs font-semibold cursor-pointer"
-                      >
-                        Mark Onboarded
-                      </button>
+                      <>
+                        <Link
+                          to={`/super-admin/tenants?inquiryId=${encodeURIComponent(inq.id)}`}
+                          className="h-8 px-3 rounded-lg bg-zinc-950 dark:bg-[#F5F7F5] text-white dark:text-[#080B0A] text-xs font-semibold inline-flex items-center gap-1"
+                        >
+                          <Building2 className="h-3.5 w-3.5" />
+                          1-Click Provision
+                        </Link>
+                        <button
+                          type="button"
+                          onClick={() => void updateInquiryStatus(inq.id, 'onboarded')}
+                          className="h-8 px-3 rounded-lg bg-[#82CB15] text-[#080B0A] text-xs font-bold cursor-pointer"
+                        >
+                          Mark Onboarded
+                        </button>
+                      </>
                     )}
                   </div>
                 </div>
@@ -289,7 +421,7 @@ export function SuperAdminBilling() {
             })}
           </div>
         )}
-      </section>
+      </SolidPanel>
     </div>
   );
 }

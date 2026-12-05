@@ -27,17 +27,17 @@ export function RolePreviewSwitcher({ compact = false }: { compact?: boolean }) 
   return (
     <div
       className={[
-        'inline-flex items-center rounded-lg border border-emerald-500/30 bg-emerald-500/10 dark:bg-emerald-500/15 shrink-0',
+        'inline-flex items-center rounded-xl glass-chrome border-[#82CB15]/35 shrink-0',
         compact ? 'gap-1 px-2 h-9' : 'gap-2 px-2.5 h-10',
       ].join(' ')}
     >
-      <Eye className="h-3.5 w-3.5 text-emerald-700 dark:text-lime-400 shrink-0" aria-hidden="true" />
+      <Eye className="h-3.5 w-3.5 text-[#4D7C0F] dark:text-[#82CB15] shrink-0" aria-hidden="true" />
       {!compact && (
         <label
           htmlFor="preview-role-select"
-          className="hidden sm:inline text-xs font-medium text-emerald-900 dark:text-emerald-200 whitespace-nowrap"
+          className="hidden xl:inline text-xs font-semibold text-[#525E56] dark:text-[#9AA39C] whitespace-nowrap"
         >
-          Preview Role
+          View as
         </label>
       )}
       <select
@@ -46,7 +46,7 @@ export function RolePreviewSwitcher({ compact = false }: { compact?: boolean }) 
         value={role}
         onChange={(e) => handleChange(e.target.value as UserRole)}
         className={[
-          'bg-transparent font-semibold text-zinc-950 dark:text-zinc-50 focus:outline-none cursor-pointer',
+          'bg-transparent font-semibold text-[#0A0C10] dark:text-[#F5F7F5] focus:outline-none cursor-pointer',
           compact ? 'text-[11px] pr-0.5' : 'text-xs pr-1',
         ].join(' ')}
       >
@@ -54,7 +54,7 @@ export function RolePreviewSwitcher({ compact = false }: { compact?: boolean }) 
           <option
             key={opt.value}
             value={opt.value}
-            className="bg-white dark:bg-zinc-900 text-zinc-950 dark:text-zinc-50"
+            className="bg-white dark:bg-[#151A18] text-[#0A0C10] dark:text-[#F5F7F5]"
           >
             {opt.label}
             {opt.value === realRole && previewRole ? ' (Actual)' : ''}

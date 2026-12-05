@@ -368,7 +368,12 @@ export function calculateOwnerKpis(params: {
 }
 
 export function isDesktopRole(role: UserRole): boolean {
-  return role === 'super_admin' || role === 'owner';
+  return (
+    role === 'super_admin' ||
+    role === 'owner' ||
+    role === 'manager' ||
+    role === 'receptionist'
+  );
 }
 
 export function isMobileRole(role: UserRole): boolean {
@@ -380,7 +385,10 @@ export function getDefaultRouteForRole(role: UserRole): string {
     case 'super_admin':
       return '/super-admin/overview';
     case 'owner':
+    case 'manager':
       return '/owner/dashboard';
+    case 'receptionist':
+      return '/owner/attendance';
     case 'trainer':
       return '/trainer/sessions';
     case 'member':
@@ -412,7 +420,7 @@ export function buildSampleSeedPlans(
       durationDays: 30,
       price: monthlyPrice,
       currency,
-      description: 'Full gym floor access, locker usage, and QR check-in for 30 days.',
+      description: 'Full gym floor access, locker usage, and Smart Location check-in for 30 days.',
       isActive: true,
     },
     {

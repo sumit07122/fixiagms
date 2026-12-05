@@ -1,85 +1,123 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { useOutletContext } from 'react-router-dom';
-import { CheckCircle2, Copy, KeyRound, Loader2, MessageSquare, Plus, QrCode, Receipt, Save, Trash2 } from 'lucide-react';
+import {
+  Building2,
+  Check,
+  Copy,
+  ExternalLink,
+  KeyRound,
+  Loader2,
+  MapPin,
+  MessageCircle,
+  QrCode,
+  ReceiptText,
+  Save,
+  ShieldCheck,
+  Trash2,
+  UserPlus,
+} from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import type { OwnerOutletContext } from './OwnerLayout';
+import { ClubLocationPicker } from '../../components/maps/ClubLocationPicker';
 import {
-  buildWhatsAppMessage,
-  DEFAULT_WHATSAPP_TEMPLATE,
-} from '../../utils/billing';
+  ActionButton,
+  FormField,
+  GlassCard,
+  PageHeader,
+  SolidPanel,
+  StatusBadge,
+} from '../../components/ui/LiquidGlass';
+import { useToast } from '../../components/ui/ToastProvider';
 
-const TEMPLATE_TOKENS = ['{name}', '{gym}', '{plan}', '{expiry}'] as const;
+const INPUT_CLASS =
+  'w-full h-10 rounded-xl bg-white dark:bg-[#0A0C10] border border-black/10 dark:border-white/10 px-3.5 text-sm text-[#0A0C10] dark:text-[#F5F7F5] focus:outline-none focus:border-[#82CB15] transition-colors';
 
 export function SettingsPage() {
   const { tenant } = useAuth();
-  const { updateTenantSettings, trainerInvites, createTrainerInvite, revokeTrainerInvite } =
-    useOutletContext<OwnerOutletContext>();
+  const toast = useToast();
+  const {
+    trainerInvites,
+    updateTenantSettings,
+    createTrainerInvite,
+    revokeTrainerInvite,
+  } = useOutletContext<OwnerOutletContext>();
 
   const [name, setName] = useState('');
   const [city, setCity] = useState('');
-  const [phone, setPhone] = useState('');
   const [address, setAddress] = useState('');
+  const [phone, setPhone] = useState('');
+  const [operatingHours, setOperatingHours] = useState('');
+  const [noticeBoard, setNoticeBoard] = useState('');
+
+  // Club Address & Google Maps Directions Pin (NOT for GPS attendance)
+  const [placeId, setPlaceId] = useState<string | null>(null);
+  const [formattedAddress, setFormattedAddress] = useState<string | null>(null);
+  const [lat, setLat] = useState<number | null>(null);
+  const [lng, setLng] = useState<number | null>(null);
+
+  // Tax & Invoicing
   const [taxLabel, setTaxLabel] = useState('GST');
   const [taxNumber, setTaxNumber] = useState('');
-  const [taxRate, setTaxRate] = useState('18');
-  const [whatsappTemplate, setWhatsappTemplate] = useState(DEFAULT_WHATSAPP_TEMPLATE);
+  const [taxRate, setTaxRate] = useState(0);
+  const [stateCode, setStateCode] = useState('');
+
+  // Direct Member UPI & WhatsApp
   const [gymUpiVpa, setGymUpiVpa] = useState('');
   const [gymPayeeName, setGymPayeeName] = useState('');
+  const [whatsappTemplate, setWhatsappTemplate] = useState('');
 
-  const [inviteLabel, setInviteLabel] = useState('');
-  const [inviteEmail, setInviteEmail] = useState('');
-  const [creatingInvite, setCreatingInvite] = useState(false);
-  const [inviteError, setInviteError] = useState<string | null>(null);
-  const [copiedCode, setCopiedCode] = useState<string | null>(null);
+  // Club Policies
+  const [dailyCheckInLimit, setDailyCheckInLimit] = useState(2);
+  const [classCancelCutoffMinutes, setClassCancelCutoffMinutes] = useState(60);
+  const [selfFreezeMaxDays, setSelfFreezeMaxDays] = useState(14);
+  const [defaultPtSplitPct, setDefaultPtSplitPct] = useState(40);
+  const [hideTrainerPhone, setHideTrainerPhone] = useState(false);
 
   const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [savedNotice, setSavedNotice] = useState(false);
+  const [copiedSlug, setCopiedSlug] = useState(false);
+
+  // Staff invite form
+  const [inviteLabel, setInviteLabel] = useState('');
+  const [inviteEmail, setInviteEmail] = useState('');
+  const [inviteRole, setInviteRole] = useState<'trainer' | 'manager' | 'receptionist'>('trainer');
+  const [creatingInvite, setCreatingInvite] = useState(false);
 
   useEffect(() => {
     if (!tenant) return;
-    setName(tenant.name ?? '');
-    setCity(tenant.city ?? '');
-    setPhone(tenant.phone ?? '');
-    setAddress(tenant.address ?? '');
-    setTaxLabel(tenant.taxLabel ?? 'GST');
-    setTaxNumber(tenant.taxNumber ?? '');
-    setTaxRate(
-      typeof tenant.taxRate === 'number' && Number.isFinite(tenant.taxRate)
-        ? String(tenant.taxRate)
-        : '0',
+    setName(tenant.name || '');
+    setCity(tenant.city || '');
+    setAddress(tenant.address || '');
+    setPhone(tenant.phone || '');
+    setOperatingHours(tenant.operatingHours || '');
+    setNoticeBoard(tenant.noticeBoard || '');
+    setPlaceId(tenant.placeId ?? null);
+    setFormattedAddress(tenant.formattedAddress ?? null);
+    setLat(typeof tenant.lat === 'number' ? tenant.lat : null);
+    setLng(typeof tenant.lng === 'number' ? tenant.lng : null);
+    setTaxLabel(tenant.taxLabel || 'GST');
+    setTaxNumber(tenant.taxNumber || '');
+    setTaxRate(typeof tenant.taxRate === 'number' ? tenant.taxRate : 0);
+    setStateCode(tenant.stateCode || '');
+    setGymUpiVpa(tenant.gymUpiVpa || '');
+    setGymPayeeName(tenant.gymPayeeName || tenant.name || '');
+    setWhatsappTemplate(
+      tenant.whatsappTemplate ||
+        'Hi {name}, your {plan} membership at {gym} expires on {expiry}. Renew now to keep training!',
     );
-    setWhatsappTemplate(tenant.whatsappTemplate || DEFAULT_WHATSAPP_TEMPLATE);
-    setGymUpiVpa(tenant.gymUpiVpa ?? '');
-    setGymPayeeName(tenant.gymPayeeName ?? '');
+    setDailyCheckInLimit(tenant.dailyCheckInLimit ?? 2);
+    setClassCancelCutoffMinutes(tenant.classCancelCutoffMinutes ?? 60);
+    setSelfFreezeMaxDays(tenant.selfFreezeMaxDays ?? 14);
+    setDefaultPtSplitPct(tenant.defaultPtSplitPct ?? 40);
+    setHideTrainerPhone(Boolean(tenant.hideTrainerPhone));
   }, [tenant]);
 
-  const previewMessage = useMemo(
-    () =>
-      buildWhatsAppMessage(whatsappTemplate, {
-        name: 'Neha Kapoor',
-        gym: name.trim() || tenant?.name || 'IronForge Athletic Club',
-        plan: 'Monthly Membership',
-        expiry: '2026-12-10',
-      }),
-    [whatsappTemplate, name, tenant?.name],
-  );
+  const publicClubUrl =
+    typeof window !== 'undefined' && tenant?.slug
+      ? `${window.location.origin}/club/${tenant.slug}`
+      : '';
 
-  const handleAppendToken = (token: string) => {
-    setWhatsappTemplate((prev) => (prev ? `${prev} ${token}` : token));
-  };
-
-  const handleSubmit = async (e: FormEvent) => {
+  const handleSave = async (e: FormEvent) => {
     e.preventDefault();
-    setError(null);
-    setSavedNotice(false);
-
-    const parsedRate = Number(taxRate);
-    if (!Number.isFinite(parsedRate) || parsedRate < 0 || parsedRate > 100) {
-      setError('Tax rate must be between 0% and 100%.');
-      return;
-    }
-
     setSaving(true);
     try {
       await updateTenantSettings({
@@ -87,392 +125,515 @@ export function SettingsPage() {
         city,
         address,
         phone,
-        taxLabel: taxLabel || 'GST',
+        operatingHours,
+        noticeBoard,
+        placeId,
+        formattedAddress,
+        lat,
+        lng,
+        locationUpdatedAt: lat !== null && lng !== null ? new Date().toISOString() : null,
+        taxLabel,
         taxNumber,
-        taxRate: parsedRate,
-        whatsappTemplate,
+        taxRate,
+        stateCode,
         gymUpiVpa,
         gymPayeeName,
+        whatsappTemplate,
+        dailyCheckInLimit,
+        classCancelCutoffMinutes,
+        selfFreezeMaxDays,
+        defaultPtSplitPct,
+        hideTrainerPhone,
       });
-      setSavedNotice(true);
-      window.setTimeout(() => setSavedNotice(false), 3500);
+      toast.success('Gym settings saved.');
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to save settings.');
+      toast.error(err instanceof Error ? err.message : 'Unable to save settings.');
     } finally {
       setSaving(false);
     }
   };
 
+  const handleCreateInvite = async (e: FormEvent) => {
+    e.preventDefault();
+    setCreatingInvite(true);
+    try {
+      const invite = await createTrainerInvite({
+        label: inviteLabel,
+        allowedEmail: inviteEmail,
+        role: inviteRole,
+      });
+      setInviteLabel('');
+      setInviteEmail('');
+      toast.success(`Generated ${inviteRole} invite code ${invite.code}.`);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Unable to create invite code.');
+    } finally {
+      setCreatingInvite(false);
+    }
+  };
+
+  const copyUrl = async () => {
+    if (!publicClubUrl) return;
+    try {
+      await navigator.clipboard.writeText(publicClubUrl);
+      setCopiedSlug(true);
+      toast.success('Public club link copied.');
+      setTimeout(() => setCopiedSlug(false), 1800);
+    } catch {
+      toast.error('Unable to copy link.');
+    }
+  };
+
   return (
-    <div className="space-y-6 max-w-4xl">
-      <div>
-        <p className="text-xs font-medium text-emerald-700 dark:text-lime-400">
-          {tenant?.slug ? `Gym Code: ${tenant.slug}` : 'Workspace Configuration'}
-        </p>
-        <h2 className="text-2xl font-bold tracking-tight mt-1">Gym Billing &amp; Messaging</h2>
-        <p className="text-sm text-zinc-600 dark:text-zinc-400 mt-1">
-          Configure printed tax invoice headers and your default WhatsApp renewal reminder template.
-        </p>
-      </div>
+    <div className="space-y-6">
+      <PageHeader
+        eyebrow="Workspace Configuration"
+        title="Gym Settings & Staff Access"
+        subtitle="Configure club identity, Google Maps address pin, Direct UPI, GST invoicing, and team invite codes."
+        actions={
+          <ActionButton
+            variant="primary"
+            size="sm"
+            icon={saving ? Loader2 : Save}
+            disabled={saving}
+            onClick={(e) => void handleSave(e as unknown as FormEvent)}
+          >
+            {saving ? 'Saving...' : 'Save Settings'}
+          </ActionButton>
+        }
+      />
 
-      {error && (
-        <div className="rounded-xl border border-red-200 dark:border-red-900/60 bg-red-50 dark:bg-red-950/40 px-4 py-3 text-xs text-red-700 dark:text-red-300">
-          {error}
-        </div>
+      {/* Public Microsite Share Banner */}
+      {publicClubUrl && (
+        <GlassCard className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="min-w-0">
+            <p className="text-xs font-bold uppercase tracking-wider text-[#4D7C0F] dark:text-[#82CB15]">
+              Public Club Microsite
+            </p>
+            <p className="text-xs sm:text-sm font-mono truncate mt-0.5 text-[#0A0C10] dark:text-[#F5F7F5]">
+              {publicClubUrl}
+            </p>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <ActionButton
+              variant="secondary"
+              size="sm"
+              icon={copiedSlug ? Check : Copy}
+              onClick={() => void copyUrl()}
+            >
+              {copiedSlug ? 'Copied' : 'Copy Link'}
+            </ActionButton>
+            <a
+              href={publicClubUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="h-9 px-3 rounded-xl bg-[#82CB15] hover:bg-[#73b610] text-[#0A0C10] text-xs font-semibold inline-flex items-center gap-1.5"
+            >
+              Preview <ExternalLink className="h-3.5 w-3.5" />
+            </a>
+          </div>
+        </GlassCard>
       )}
 
-      {savedNotice && (
-        <div
-          data-testid="settings-saved-banner"
-          className="rounded-xl border border-emerald-200 dark:border-emerald-900/60 bg-emerald-50 dark:bg-emerald-950/30 px-4 py-3 text-xs text-emerald-800 dark:text-lime-300 flex items-center gap-2"
-        >
-          <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
-          <span>Billing and WhatsApp settings saved to your gym profile.</span>
-        </div>
-      )}
-
-      <form onSubmit={handleSubmit} className="space-y-6">
-        {/* Business & GST Billing Details */}
-        <section className="rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 overflow-hidden">
-          <div className="px-6 py-4 border-b border-zinc-200 dark:border-zinc-800 flex items-center gap-2.5">
-            <Receipt className="h-4 w-4 text-emerald-600 dark:text-lime-400" aria-hidden="true" />
-            <h3 className="text-sm font-semibold">Gym Profile &amp; Tax Invoices</h3>
+      <form onSubmit={(e) => void handleSave(e)} className="space-y-5">
+        {/* Club Profile */}
+        <SolidPanel className="p-5 space-y-4">
+          <div className="flex items-center gap-2.5">
+            <Building2 className="h-4 w-4 text-[#82CB15]" />
+            <h3 className="font-display text-base font-bold">Club Identity & Hours</h3>
           </div>
 
-          <div className="p-6 space-y-4">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div className="space-y-1.5">
-                <label htmlFor="settings-name" className="block text-xs font-semibold">
-                  Gym Name
-                </label>
-                <input
-                  id="settings-name"
-                  type="text"
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  maxLength={120}
-                  required
-                  className="w-full h-11 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-950 px-3.5 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
-                />
-              </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <FormField label="Gym Name" htmlFor="set-gym-name">
+              <input
+                id="set-gym-name"
+                type="text"
+                required
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                className={INPUT_CLASS}
+              />
+            </FormField>
+            <FormField label="City" htmlFor="set-gym-city">
+              <input
+                id="set-gym-city"
+                type="text"
+                required
+                value={city}
+                onChange={(e) => setCity(e.target.value)}
+                className={INPUT_CLASS}
+              />
+            </FormField>
+            <FormField label="Front Desk Phone" htmlFor="set-gym-phone">
+              <input
+                id="set-gym-phone"
+                type="tel"
+                value={phone}
+                onChange={(e) => setPhone(e.target.value)}
+                placeholder="+91 98765 43210"
+                className={INPUT_CLASS}
+              />
+            </FormField>
+            <FormField label="Operating Hours" htmlFor="set-gym-hours">
+              <input
+                id="set-gym-hours"
+                type="text"
+                value={operatingHours}
+                onChange={(e) => setOperatingHours(e.target.value)}
+                placeholder="Mon–Sat 5:30 AM – 10:30 PM"
+                className={INPUT_CLASS}
+              />
+            </FormField>
+          </div>
 
-              <div className="space-y-1.5">
-                <label htmlFor="settings-city" className="block text-xs font-semibold">
-                  City
-                </label>
-                <input
-                  id="settings-city"
-                  type="text"
-                  value={city}
-                  onChange={(e) => setCity(e.target.value)}
-                  maxLength={80}
-                  required
-                  className="w-full h-11 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-950 px-3.5 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
-                />
+          <FormField label="Street Address" htmlFor="set-gym-address">
+            <input
+              id="set-gym-address"
+              type="text"
+              value={address}
+              onChange={(e) => setAddress(e.target.value)}
+              placeholder="100 Feet Road, Indiranagar, Bengaluru"
+              className={INPUT_CLASS}
+            />
+          </FormField>
+
+          <FormField
+            label="Member Notice Board"
+            htmlFor="set-notice"
+            hint="Displayed inside the Member Portal & Public Club Microsite."
+          >
+            <textarea
+              id="set-notice"
+              rows={2}
+              value={noticeBoard}
+              onChange={(e) => setNoticeBoard(e.target.value)}
+              placeholder="e.g. Sunday Yoga batch starts at 7:00 AM this weekend."
+              className="w-full rounded-xl bg-white dark:bg-[#0A0C10] border border-black/10 dark:border-white/10 p-3 text-sm text-[#0A0C10] dark:text-[#F5F7F5] focus:outline-none focus:border-[#82CB15]"
+            />
+          </FormField>
+        </SolidPanel>
+
+        {/* Club Location & Google Maps Directions Pin (Non-Attendance) */}
+        <SolidPanel className="p-5 space-y-4">
+          <div className="flex items-start justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <MapPin className="h-4 w-4 text-[#82CB15]" />
+              <div>
+                <h3 className="font-display text-base font-bold">
+                  Club Address, Public Microsite & Google Maps Directions Pin
+                </h3>
+                <p className="text-xs text-[#525E56] dark:text-[#9AA39C] mt-0.5">
+                  Used strictly for club discovery and member Google Maps directions — never for background attendance tracking.
+                </p>
               </div>
             </div>
+            <StatusBadge label="Google Maps" tone="green" />
+          </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div className="space-y-1.5">
-                <label htmlFor="settings-phone" className="block text-xs font-semibold">
-                  Front-Desk Phone
-                </label>
-                <input
-                  id="settings-phone"
-                  type="tel"
-                  value={phone}
-                  onChange={(e) => setPhone(e.target.value)}
-                  placeholder="+91 80 4123 8899"
-                  maxLength={30}
-                  className="w-full h-11 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-950 px-3.5 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
-                />
-              </div>
+          <ClubLocationPicker
+            value={{
+              placeId,
+              formattedAddress: formattedAddress || address,
+              lat,
+              lng,
+            }}
+            onChange={(loc) => {
+              setPlaceId(loc.placeId ?? null);
+              setFormattedAddress(loc.formattedAddress ?? null);
+              setLat(loc.lat);
+              setLng(loc.lng);
+              if (loc.formattedAddress && !address) setAddress(loc.formattedAddress);
+            }}
+          />
+        </SolidPanel>
 
-              <div className="space-y-1.5">
-                <label htmlFor="settings-address" className="block text-xs font-semibold">
-                  Street Address (on Receipts)
-                </label>
-                <input
-                  id="settings-address"
-                  type="text"
-                  value={address}
-                  onChange={(e) => setAddress(e.target.value)}
-                  placeholder="100 Feet Road, Indiranagar, Bengaluru"
-                  maxLength={240}
-                  className="w-full h-11 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-950 px-3.5 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
-                />
-              </div>
+        {/* Direct UPI & Tax Invoicing */}
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+          <SolidPanel className="p-5 space-y-4">
+            <div className="flex items-center gap-2.5">
+              <QrCode className="h-4 w-4 text-[#82CB15]" />
+              <h3 className="font-display text-base font-bold">Direct Member UPI</h3>
             </div>
+            <FormField
+              label="Gym UPI ID (VPA)"
+              htmlFor="set-upi-vpa"
+              hint="Members pay directly to this VPA and submit UTR for verification."
+            >
+              <input
+                id="set-upi-vpa"
+                type="text"
+                value={gymUpiVpa}
+                onChange={(e) => setGymUpiVpa(e.target.value)}
+                placeholder="yourgym@okicici"
+                className={`${INPUT_CLASS} font-mono`}
+              />
+            </FormField>
+            <FormField label="UPI Payee Display Name" htmlFor="set-upi-name">
+              <input
+                id="set-upi-name"
+                type="text"
+                value={gymPayeeName}
+                onChange={(e) => setGymPayeeName(e.target.value)}
+                placeholder="IronForge Athletic Club"
+                className={INPUT_CLASS}
+              />
+            </FormField>
+          </SolidPanel>
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-1">
-              <div className="space-y-1.5">
-                <label htmlFor="settings-tax-label" className="block text-xs font-semibold">
-                  Tax Label
-                </label>
+          <SolidPanel className="p-5 space-y-4">
+            <div className="flex items-center gap-2.5">
+              <ReceiptText className="h-4 w-4 text-[#82CB15]" />
+              <h3 className="font-display text-base font-bold">GST & Receipt Settings</h3>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <FormField label="Tax Label" htmlFor="set-tax-label">
                 <input
-                  id="settings-tax-label"
+                  id="set-tax-label"
                   type="text"
                   value={taxLabel}
                   onChange={(e) => setTaxLabel(e.target.value)}
-                  placeholder="GST"
-                  maxLength={20}
-                  className="w-full h-11 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-950 px-3.5 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                  className={INPUT_CLASS}
                 />
-              </div>
-
-              <div className="space-y-1.5">
-                <label htmlFor="settings-tax-number" className="block text-xs font-semibold">
-                  Tax Number / GSTIN (Optional)
-                </label>
+              </FormField>
+              <FormField label="Tax Rate (%)" htmlFor="set-tax-rate">
                 <input
-                  id="settings-tax-number"
-                  type="text"
-                  value={taxNumber}
-                  onChange={(e) => setTaxNumber(e.target.value.toUpperCase())}
-                  placeholder="29AABCI1234F1Z5"
-                  maxLength={40}
-                  className="w-full h-11 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-950 px-3.5 text-sm font-mono uppercase focus:outline-none focus:ring-2 focus:ring-emerald-500"
-                />
-              </div>
-
-              <div className="space-y-1.5">
-                <label htmlFor="settings-tax-rate" className="block text-xs font-semibold">
-                  Tax Rate (%)
-                </label>
-                <input
-                  id="settings-tax-rate"
+                  id="set-tax-rate"
                   type="number"
                   min={0}
                   max={100}
                   step="0.5"
                   value={taxRate}
-                  onChange={(e) => setTaxRate(e.target.value)}
-                  className="w-full h-11 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-950 px-3.5 text-sm font-mono tabular-nums focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                  onChange={(e) => setTaxRate(Number(e.target.value) || 0)}
+                  className={`${INPUT_CLASS} font-mono`}
                 />
-              </div>
+              </FormField>
             </div>
-          </div>
-        </section>
-
-        {/* WhatsApp Renewal Template */}
-        <section className="rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 overflow-hidden">
-          <div className="px-6 py-4 border-b border-zinc-200 dark:border-zinc-800 flex items-center gap-2.5">
-            <MessageSquare
-              className="h-4 w-4 text-emerald-600 dark:text-lime-400"
-              aria-hidden="true"
-            />
-            <h3 className="text-sm font-semibold">WhatsApp Renewal Reminder Template</h3>
-          </div>
-
-          <div className="p-6 space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <label htmlFor="settings-wa-template" className="text-xs font-semibold">
-                Message Body
-              </label>
-              <div className="flex flex-wrap items-center gap-1.5">
-                {TEMPLATE_TOKENS.map((token) => (
-                  <button
-                    key={token}
-                    type="button"
-                    onClick={() => handleAppendToken(token)}
-                    className="px-2 py-1 rounded-md border border-zinc-200 dark:border-zinc-800 text-[11px] font-mono text-zinc-700 dark:text-zinc-300 hover:border-emerald-500 dark:hover:border-lime-400 cursor-pointer"
-                  >
-                    + {token}
-                  </button>
-                ))}
-              </div>
+            <div className="grid grid-cols-2 gap-3">
+              <FormField label="GSTIN / Tax ID" htmlFor="set-tax-num">
+                <input
+                  id="set-tax-num"
+                  type="text"
+                  value={taxNumber}
+                  onChange={(e) => setTaxNumber(e.target.value)}
+                  placeholder="29ABCDE1234F1Z5"
+                  className={`${INPUT_CLASS} font-mono`}
+                />
+              </FormField>
+              <FormField label="State Code" htmlFor="set-state-code">
+                <input
+                  id="set-state-code"
+                  type="text"
+                  value={stateCode}
+                  onChange={(e) => setStateCode(e.target.value)}
+                  placeholder="KA"
+                  className={`${INPUT_CLASS} font-mono uppercase`}
+                />
+              </FormField>
             </div>
+          </SolidPanel>
+        </div>
 
-            <textarea
-              id="settings-wa-template"
-              rows={3}
-              value={whatsappTemplate}
-              onChange={(e) => setWhatsappTemplate(e.target.value)}
-              maxLength={600}
-              className="w-full rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-950 p-3.5 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500 resize-y"
-            />
-
-            <div className="rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950/60 p-4 space-y-1">
-              <p className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
-                Live Preview
-              </p>
-              <p className="text-xs text-zinc-700 dark:text-zinc-300 leading-relaxed">
-                {previewMessage}
-              </p>
+        {/* WhatsApp Template & Operational Policies */}
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+          <SolidPanel className="p-5 space-y-4">
+            <div className="flex items-center gap-2.5">
+              <MessageCircle className="h-4 w-4 text-[#20D477]" />
+              <h3 className="font-display text-base font-bold">WhatsApp Renewal Template</h3>
             </div>
-          </div>
-        </section>
-
-        {/* Gym Member UPI Collection */}
-        <section className="rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 overflow-hidden">
-          <div className="px-6 py-4 border-b border-zinc-200 dark:border-zinc-800 flex items-center gap-2.5">
-            <QrCode className="h-4 w-4 text-[#82cb15]" aria-hidden="true" />
-            <h3 className="text-sm font-semibold">Direct Member UPI Collection (0% Fee)</h3>
-          </div>
-
-          <div className="p-6 grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div className="space-y-1.5">
-              <label htmlFor="settings-gym-vpa" className="block text-xs font-semibold">
-                Gym UPI ID (VPA) for Member Renewals
-              </label>
-              <input
-                id="settings-gym-vpa"
-                type="text"
-                value={gymUpiVpa}
-                onChange={(e) => setGymUpiVpa(e.target.value)}
-                placeholder="yourgym@okaxis"
-                maxLength={120}
-                className="w-full h-11 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-950 px-3.5 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-[#82cb15]"
+            <FormField
+              label="Message Template"
+              htmlFor="set-wa-template"
+              hint="Placeholders: {name}, {plan}, {gym}, {expiry}"
+            >
+              <textarea
+                id="set-wa-template"
+                rows={4}
+                value={whatsappTemplate}
+                onChange={(e) => setWhatsappTemplate(e.target.value)}
+                className="w-full rounded-xl bg-white dark:bg-[#0A0C10] border border-black/10 dark:border-white/10 p-3 text-sm text-[#0A0C10] dark:text-[#F5F7F5] focus:outline-none focus:border-[#82CB15]"
               />
-              <p className="text-[11px] text-zinc-500">
-                Members pay directly to this UPI ID inside their Member app and submit their 12-digit UTR for your approval.
-              </p>
-            </div>
+            </FormField>
+          </SolidPanel>
 
-            <div className="space-y-1.5">
-              <label htmlFor="settings-gym-payee" className="block text-xs font-semibold">
-                Bank / Display Payee Name
-              </label>
+          <SolidPanel className="p-5 space-y-4">
+            <div className="flex items-center gap-2.5">
+              <ShieldCheck className="h-4 w-4 text-[#82CB15]" />
+              <h3 className="font-display text-base font-bold">Club Policies</h3>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <FormField label="Daily Check-In Limit" htmlFor="set-checkin-limit">
+                <input
+                  id="set-checkin-limit"
+                  type="number"
+                  min={1}
+                  max={20}
+                  value={dailyCheckInLimit}
+                  onChange={(e) => setDailyCheckInLimit(Number(e.target.value) || 2)}
+                  className={`${INPUT_CLASS} font-mono`}
+                />
+              </FormField>
+              <FormField label="Class Cancel Cutoff (min)" htmlFor="set-cutoff">
+                <input
+                  id="set-cutoff"
+                  type="number"
+                  min={0}
+                  max={1440}
+                  value={classCancelCutoffMinutes}
+                  onChange={(e) => setClassCancelCutoffMinutes(Number(e.target.value) || 60)}
+                  className={`${INPUT_CLASS} font-mono`}
+                />
+              </FormField>
+              <FormField label="Self-Freeze Max Days" htmlFor="set-freeze-max">
+                <input
+                  id="set-freeze-max"
+                  type="number"
+                  min={0}
+                  max={90}
+                  value={selfFreezeMaxDays}
+                  onChange={(e) => setSelfFreezeMaxDays(Number(e.target.value) || 14)}
+                  className={`${INPUT_CLASS} font-mono`}
+                />
+              </FormField>
+              <FormField label="Default PT Commission (%)" htmlFor="set-pt-split">
+                <input
+                  id="set-pt-split"
+                  type="number"
+                  min={0}
+                  max={100}
+                  value={defaultPtSplitPct}
+                  onChange={(e) => setDefaultPtSplitPct(Number(e.target.value) || 40)}
+                  className={`${INPUT_CLASS} font-mono`}
+                />
+              </FormField>
+            </div>
+            <label className="flex items-center gap-2.5 text-xs font-medium cursor-pointer pt-1">
               <input
-                id="settings-gym-payee"
-                type="text"
-                value={gymPayeeName}
-                onChange={(e) => setGymPayeeName(e.target.value)}
-                placeholder={name || 'IronForge Athletic Club'}
-                maxLength={120}
-                className="w-full h-11 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-950 px-3.5 text-sm focus:outline-none focus:ring-2 focus:ring-[#82cb15]"
+                type="checkbox"
+                checked={hideTrainerPhone}
+                onChange={(e) => setHideTrainerPhone(e.target.checked)}
+                className="h-4 w-4 accent-[#82CB15] rounded"
               />
-            </div>
-          </div>
-        </section>
+              <span>Mask member phone numbers from trainers for privacy</span>
+            </label>
+          </SolidPanel>
+        </div>
 
-        <div className="flex items-center justify-end">
-          <button
+        <div className="flex justify-end">
+          <ActionButton
             type="submit"
+            variant="primary"
+            size="md"
+            icon={saving ? Loader2 : Save}
             disabled={saving}
-            className="h-11 px-5 rounded-lg bg-[#82cb15] hover:bg-[#75b812] text-[#0a0c10] text-sm font-semibold inline-flex items-center gap-2 disabled:opacity-50 cursor-pointer whitespace-nowrap"
           >
-            {saving ? (
-              <Loader2 className="h-4 w-4 animate-spin" />
-            ) : (
-              <Save className="h-4 w-4" />
-            )}
-            Save Settings
-          </button>
+            {saving ? 'Saving Changes...' : 'Save All Settings'}
+          </ActionButton>
         </div>
       </form>
 
-      {/* Trainer Invite Codes */}
-      <section className="rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 overflow-hidden">
-        <div className="px-6 py-4 border-b border-zinc-200 dark:border-zinc-800 flex items-center gap-2.5">
-          <KeyRound className="h-4 w-4 text-[#82cb15]" aria-hidden="true" />
-          <h3 className="text-sm font-semibold">Trainer Invite Codes</h3>
+      {/* Staff & Trainer Invite Codes */}
+      <SolidPanel className="p-5 space-y-4">
+        <div className="flex items-center gap-2.5">
+          <KeyRound className="h-4 w-4 text-[#82CB15]" />
+          <div>
+            <h3 className="font-display text-base font-bold">Staff & Trainer Invite Codes</h3>
+            <p className="text-xs text-[#525E56] dark:text-[#9AA39C]">
+              Generate role-scoped codes for Trainers, Club Managers, or Front-Desk Receptionists.
+            </p>
+          </div>
         </div>
 
-        <div className="p-6 space-y-5">
-          <p className="text-xs text-zinc-500">
-            Generate a private single-use invite code before onboarding a coach so only verified staff can join your club&apos;s trainer roster.
-          </p>
-
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <form
+          onSubmit={(e) => void handleCreateInvite(e)}
+          className="grid grid-cols-1 sm:grid-cols-4 gap-3 items-end"
+        >
+          <FormField label="Role" htmlFor="inv-role">
+            <select
+              id="inv-role"
+              value={inviteRole}
+              onChange={(e) =>
+                setInviteRole(e.target.value as 'trainer' | 'manager' | 'receptionist')
+              }
+              className={INPUT_CLASS}
+            >
+              <option value="trainer">Trainer</option>
+              <option value="manager">Manager</option>
+              <option value="receptionist">Receptionist</option>
+            </select>
+          </FormField>
+          <FormField label="Label / Shift" htmlFor="inv-label">
             <input
+              id="inv-label"
               type="text"
               value={inviteLabel}
               onChange={(e) => setInviteLabel(e.target.value)}
-              placeholder="Role label (e.g. Morning Strength Coach)"
-              className="h-10 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-950 px-3 text-sm"
+              placeholder="Morning Coach"
+              className={INPUT_CLASS}
             />
+          </FormField>
+          <FormField label="Restrict to Email (Optional)" htmlFor="inv-email">
             <input
+              id="inv-email"
               type="email"
               value={inviteEmail}
               onChange={(e) => setInviteEmail(e.target.value)}
-              placeholder="Restrict to email (optional)"
-              className="h-10 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-950 px-3 text-sm"
+              placeholder="coach@gym.in"
+              className={INPUT_CLASS}
             />
-            <button
-              type="button"
-              disabled={creatingInvite}
-              onClick={() => {
-                setInviteError(null);
-                setCreatingInvite(true);
-                void createTrainerInvite({ label: inviteLabel, allowedEmail: inviteEmail })
-                  .then(() => {
-                    setInviteLabel('');
-                    setInviteEmail('');
-                  })
-                  .catch((err) => {
-                    setInviteError(
-                      err instanceof Error ? err.message : 'Unable to generate trainer invite.',
-                    );
-                  })
-                  .finally(() => setCreatingInvite(false));
-              }}
-              className="h-10 px-4 rounded-lg bg-[#0a0c10] dark:bg-[#82cb15] text-white dark:text-[#0a0c10] text-sm font-semibold inline-flex items-center justify-center gap-2 cursor-pointer"
-            >
-              {creatingInvite ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />}
-              Generate Invite Code
-            </button>
-          </div>
+          </FormField>
+          <ActionButton
+            type="submit"
+            variant="primary"
+            size="md"
+            icon={creatingInvite ? Loader2 : UserPlus}
+            disabled={creatingInvite}
+          >
+            Generate Code
+          </ActionButton>
+        </form>
 
-          {inviteError && (
-            <div className="rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 px-3.5 py-2 text-xs text-red-600 dark:text-red-300">
-              {inviteError}
-            </div>
-          )}
-
-          {trainerInvites.length > 0 && (
-            <div className="divide-y divide-zinc-200 dark:divide-zinc-800 rounded-xl border border-zinc-200 dark:border-zinc-800">
-              {trainerInvites.map((inv) => (
-                <div key={inv.id} className="px-4 py-3 flex items-center justify-between gap-3 text-xs">
-                  <div>
-                    <span className="font-mono font-bold text-sm text-zinc-950 dark:text-zinc-100">
+        {trainerInvites.length > 0 && (
+          <div className="divide-y divide-black/6 dark:divide-white/6 rounded-xl border border-black/8 dark:border-white/8 overflow-hidden">
+            {trainerInvites.map((inv) => (
+              <div
+                key={inv.id}
+                className="p-3.5 flex flex-wrap items-center justify-between gap-3"
+              >
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <span className="font-mono text-sm font-bold text-[#4D7C0F] dark:text-[#82CB15]">
                       {inv.code}
                     </span>
-                    <span className="ml-2 text-zinc-500">
-                      {inv.label || 'Coach Invite'}
-                      {inv.allowedEmail ? ` · ${inv.allowedEmail}` : ''}
-                    </span>
-                    <span
-                      className={[
-                        'ml-2 px-2 py-0.5 rounded-full text-[10px] font-semibold',
-                        inv.isActive
-                          ? 'bg-[#82cb15]/15 text-[#4d7c0f] dark:text-[#82cb15]'
-                          : 'bg-zinc-200 dark:bg-zinc-800 text-zinc-500',
-                      ].join(' ')}
-                    >
-                      {inv.isActive ? 'Unused' : 'Used'}
-                    </span>
+                    <StatusBadge label={inv.role || 'trainer'} tone="lime" />
+                    <StatusBadge
+                      label={inv.isActive ? 'Active' : 'Revoked'}
+                      tone={inv.isActive ? 'green' : 'neutral'}
+                    />
                   </div>
-                  <div className="flex items-center gap-2">
-                    {inv.isActive && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          void navigator.clipboard.writeText(inv.code);
-                          setCopiedCode(inv.code);
-                          window.setTimeout(() => setCopiedCode(null), 1500);
-                        }}
-                        className="h-8 px-2.5 rounded-lg border border-zinc-200 dark:border-zinc-700 inline-flex items-center gap-1 cursor-pointer"
-                      >
-                        <Copy className="h-3.5 w-3.5" />
-                        {copiedCode === inv.code ? 'Copied' : 'Copy'}
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => void revokeTrainerInvite(inv.id)}
-                      aria-label={`Delete invite ${inv.code}`}
-                      className="h-8 w-8 rounded-lg border border-zinc-200 dark:border-zinc-700 inline-flex items-center justify-center text-red-500 hover:bg-red-50 dark:hover:bg-red-950/30 cursor-pointer"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
+                  <p className="text-xs text-[#525E56] dark:text-[#9AA39C] mt-0.5">
+                    {inv.label || 'Staff invite'}
+                    {inv.allowedEmail ? ` · Restricted to ${inv.allowedEmail}` : ''}
+                  </p>
                 </div>
-              ))}
-            </div>
-          )}
-        </div>
-      </section>
+                {inv.isActive && (
+                  <ActionButton
+                    variant="ghost"
+                    size="sm"
+                    icon={Trash2}
+                    onClick={() =>
+                      void revokeTrainerInvite(inv.id).then(() =>
+                        toast.info(`Revoked invite ${inv.code}.`),
+                      )
+                    }
+                  >
+                    Revoke
+                  </ActionButton>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+      </SolidPanel>
     </div>
   );
 }

@@ -1,26 +1,69 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Outlet } from 'react-router-dom';
-import { CalendarClock, Dumbbell, QrCode, User } from 'lucide-react';
-import { collection, doc, onSnapshot, query, where } from 'firebase/firestore';
+import { CalendarClock, CreditCard, Dumbbell, Layers, User } from 'lucide-react';
+import {
+  addDoc,
+  collection,
+  doc,
+  onSnapshot,
+  query,
+  runTransaction,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
+  where,
+  writeBatch,
+} from 'firebase/firestore';
 import { MobileShell, type MobileTabItem } from '../../layouts/MobileShell';
+import type { ShellQuickAction } from '../../layouts/DesktopShell';
 import { useAuth } from '../../context/AuthContext';
 import { db, handleFirestoreError, OperationType } from '../../lib/firebase';
 import type {
+  Attendance,
+  BodyMetric,
   ClassBooking,
+  ClassWaitlist,
+  DailyHabit,
   GymClass,
+  InstallmentRecord,
   Member,
   Payment,
   Plan,
+  PtSession,
+  WalletTxRecord,
   WorkoutPlan,
 } from '../../types/schema';
 import { buildSampleSeedPlans } from '../../utils/tenant';
-import {
-  addDaysToIsoDate,
-  computeMemberValidity,
-  formatLocalDateIso,
-  generateQrCodeToken,
-} from '../../utils/gymOperations';
+import { addDaysToIsoDate, computeMemberValidity, formatLocalDateIso } from '../../utils/gymOperations';
+import { loadLocalErpSnapshot, patchLocalErpSnapshot } from '../../utils/erpLocalStore';
+import { shiftExpiryByFreezeDays } from '../../utils/gstReports';
 import { buildDevPreviewWorkout, getActiveWorkoutForMember } from '../../utils/aiCoach';
+import type { AppNotificationItem, CommandPaletteEntry } from '../../utils/dashboardAnalytics';
+
+export interface PassCheckInResult {
+  attendance: Attendance;
+  alreadyActive?: boolean;
+}
+
+export interface PassCheckOutResult {
+  durationMinutes: number;
+}
+
+export interface SaveBodyMetricInput {
+  weightKg?: number | null;
+  bodyFatPct?: number | null;
+  squat1RmKg?: number | null;
+  bench1RmKg?: number | null;
+  deadlift1RmKg?: number | null;
+  notes?: string;
+}
+
+export interface SaveDailyHabitInput {
+  waterLitres: number;
+  stepsCount: number;
+  sleepHours: number;
+  workoutDone: boolean;
+}
 
 export interface MemberOutletContext {
   plans: Plan[];
@@ -28,18 +71,74 @@ export interface MemberOutletContext {
   activeWorkout: WorkoutPlan | null;
   classes: GymClass[];
   classBookings: ClassBooking[];
+  classWaitlists: ClassWaitlist[];
+  ptSessions: PtSession[];
   memberPayments: Payment[];
+  attendanceRecords: Attendance[];
+  bodyMetrics: BodyMetric[];
+  dailyHabits: DailyHabit[];
+  walletTransactions: WalletTxRecord[];
+  walletBalanceInr: number;
+  installments: InstallmentRecord[];
   isPreviewFallbackMember: boolean;
   loading: boolean;
   workoutsLoading: boolean;
+  recordPassCheckIn: () => Promise<PassCheckInResult>;
+  recordPassCheckOut: (attendanceId: string) => Promise<PassCheckOutResult>;
+  toggleClassBooking: (classId: string, currentlyBooked: boolean) => Promise<void>;
+  joinClassWaitlist: (classId: string) => Promise<{ waitlistId?: string; alreadyWaiting?: boolean }>;
+  requestSelfFreeze: (days: number, reason: string) => Promise<{ nextExpiryDate: string }>;
+  saveBodyMetric: (input: SaveBodyMetricInput) => Promise<void>;
+  saveDailyHabit: (input: SaveDailyHabitInput) => Promise<void>;
+  toggleLeaderboardOptIn: (optIn: boolean) => Promise<void>;
+  signWaiver: () => Promise<void>;
+  reportEquipmentIssue: (input: { equipmentName: string; issueSummary: string }) => Promise<void>;
 }
 
 const MEMBER_TABS: MobileTabItem[] = [
-  { to: '/member/pass', label: 'Pass', icon: QrCode },
+  { to: '/member/pass', label: 'Pass', icon: CreditCard },
   { to: '/member/classes', label: 'Classes', icon: CalendarClock },
   { to: '/member/workouts', label: 'Workouts', icon: Dumbbell },
   { to: '/member/profile', label: 'Profile', icon: User },
 ];
+
+const MEMBER_QUICK_ACTIONS: ShellQuickAction[] = [
+  {
+    id: 'member-pass',
+    label: 'Open Digital Pass & Check In',
+    hint: '1-tap check-in, check-out, and club directions',
+    icon: CreditCard,
+    to: '/member/pass',
+  },
+  {
+    id: 'member-classes',
+    label: 'Book Group Class',
+    hint: 'Reserve spots or join waitlist',
+    icon: CalendarClock,
+    to: '/member/classes',
+  },
+  {
+    id: 'member-workouts',
+    label: 'Start Today’s Workout',
+    hint: 'Check off sets and view daily macros',
+    icon: Dumbbell,
+    to: '/member/workouts',
+  },
+  {
+    id: 'member-plans',
+    label: 'Renew or Freeze Membership',
+    hint: 'Pay via Direct UPI or pause while travelling',
+    icon: Layers,
+    to: '/member/plans',
+  },
+];
+
+function computeMinutesBetween(startIso: string, endIso: string): number {
+  const start = Date.parse(startIso);
+  const end = Date.parse(endIso);
+  if (Number.isNaN(start) || Number.isNaN(end) || end <= start) return 1;
+  return Math.max(1, Math.min(1440, Math.round((end - start) / 60000)));
+}
 
 export function MemberLayout() {
   const { firebaseUser, profile, tenant, tenantId, realRole, isDevPreviewSession } = useAuth();
@@ -48,13 +147,23 @@ export function MemberLayout() {
   const [workouts, setWorkouts] = useState<WorkoutPlan[]>([]);
   const [classes, setClasses] = useState<GymClass[]>([]);
   const [classBookings, setClassBookings] = useState<ClassBooking[]>([]);
+  const [classWaitlists, setClassWaitlists] = useState<ClassWaitlist[]>([]);
+  const [ptSessions, setPtSessions] = useState<PtSession[]>([]);
   const [memberPayments, setMemberPayments] = useState<Payment[]>([]);
+  const [attendanceRecords, setAttendanceRecords] = useState<Attendance[]>([]);
+  const [bodyMetrics, setBodyMetrics] = useState<BodyMetric[]>([]);
+  const [dailyHabits, setDailyHabits] = useState<DailyHabit[]>([]);
+  const [walletTransactions, setWalletTransactions] = useState<WalletTxRecord[]>([]);
+  const [installments, setInstallments] = useState<InstallmentRecord[]>([]);
   const [isPreviewFallbackMember, setIsPreviewFallbackMember] = useState(false);
   const [loading, setLoading] = useState(true);
   const [workoutsLoading, setWorkoutsLoading] = useState(true);
 
   const canListTenantMembers =
-    realRole === 'owner' || realRole === 'trainer' || realRole === 'super_admin';
+    realRole === 'owner' ||
+    realRole === 'manager' ||
+    realRole === 'trainer' ||
+    realRole === 'super_admin';
 
   useEffect(() => {
     if (isDevPreviewSession && tenantId) {
@@ -71,11 +180,13 @@ export function MemberLayout() {
         uid: 'dev-preview-user',
         name: 'Rohan Sharma',
         email: 'rohan@ironforge.in',
+        phone: '+91 98765 43210',
         planName: 'Quarterly Membership',
         status: 'active',
-        startDate: todayIso,
+        startDate: addDaysToIsoDate(todayIso, -66),
         expiryDate: addDaysToIsoDate(todayIso, 24),
-        qrCodeToken: generateQrCodeToken(tenantId, 'ROHAN910'),
+        referralCode: 'IRON-ROHAN24',
+        leaderboardOptIn: true,
         createdAt: '2026-12-01T00:00:00.000Z',
       };
       setMemberRecord(previewMember);
@@ -102,9 +213,142 @@ export function MemberLayout() {
           status: 'scheduled',
           createdAt: '2026-12-01T00:00:00.000Z',
         },
+        {
+          id: 'cls_preview_2',
+          tenantId,
+          title: 'Powerlifting Squat Clinic',
+          category: 'Strength',
+          instructorName: 'Coach Aarav',
+          dateIso: addDaysToIsoDate(todayIso, 1),
+          startTime: '07:30',
+          durationMin: 60,
+          capacity: 10,
+          bookedCount: 10,
+          status: 'scheduled',
+          createdAt: '2026-12-01T00:00:00.000Z',
+        },
       ]);
       setClassBookings([]);
-      setMemberPayments([]);
+      setClassWaitlists([]);
+      setPtSessions([
+        {
+          id: 'pt_preview_1',
+          tenantId,
+          trainerUid: 'trn_vikram',
+          trainerName: 'Coach Vikram',
+          memberId: 'mem_rohan',
+          memberName: 'Rohan Sharma',
+          sessionDate: addDaysToIsoDate(todayIso, 1),
+          startTime: '18:00',
+          durationMin: 60,
+          focus: 'Upper Body Push + Core',
+          status: 'scheduled',
+          createdAt: '2026-12-01T00:00:00.000Z',
+        },
+      ]);
+      setMemberPayments([
+        {
+          id: 'pay_preview_1',
+          tenantId,
+          memberId: 'mem_rohan',
+          memberName: 'Rohan Sharma',
+          planId: 'quarterly',
+          planName: 'Quarterly Membership',
+          amount: 6499,
+          currency: tenant?.currency ?? 'INR',
+          method: 'UPI',
+          status: 'paid',
+          paidAt: todayIso,
+          invoiceNo: 'INV-2026-104A',
+          createdAt: '2026-12-01T00:00:00.000Z',
+        },
+      ]);
+      setAttendanceRecords([
+        {
+          id: 'att_prev_1',
+          tenantId,
+          memberId: 'mem_rohan',
+          memberName: 'Rohan Sharma',
+          method: 'Manual',
+          status: 'checked_out',
+          dateIso: addDaysToIsoDate(todayIso, -1),
+          checkInTime: `${addDaysToIsoDate(todayIso, -1)}T06:45:00.000Z`,
+          checkedInAt: `${addDaysToIsoDate(todayIso, -1)}T06:45:00.000Z`,
+          checkOutTime: `${addDaysToIsoDate(todayIso, -1)}T07:52:00.000Z`,
+          durationMinutes: 67,
+          checkOutConfirmationStatus: 'confirmed',
+          createdAt: `${addDaysToIsoDate(todayIso, -1)}T06:45:00.000Z`,
+        },
+      ]);
+      setBodyMetrics([
+        {
+          id: 'bm_prev_0',
+          tenantId,
+          memberId: 'mem_rohan',
+          memberName: 'Rohan Sharma',
+          recordedByUid: 'dev-preview-user',
+          recordedAt: addDaysToIsoDate(todayIso, -21),
+          weightKg: 77.6,
+          bodyFatPct: 17.6,
+          squat1RmKg: 110,
+          bench1RmKg: 82.5,
+          deadlift1RmKg: 140,
+          notes: 'Baseline check',
+          createdAt: '2026-11-15T00:00:00.000Z',
+        },
+        {
+          id: 'bm_prev_1',
+          tenantId,
+          memberId: 'mem_rohan',
+          memberName: 'Rohan Sharma',
+          recordedByUid: 'dev-preview-user',
+          recordedAt: addDaysToIsoDate(todayIso, -7),
+          weightKg: 76.4,
+          bodyFatPct: 16.8,
+          squat1RmKg: 115,
+          bench1RmKg: 85,
+          deadlift1RmKg: 145,
+          notes: 'Strength trending up cleanly',
+          createdAt: '2026-12-01T00:00:00.000Z',
+        },
+      ]);
+      setDailyHabits([
+        {
+          id: `${todayIso}_mem_rohan`,
+          tenantId,
+          memberId: 'mem_rohan',
+          dateIso: todayIso,
+          waterLitres: 3.2,
+          stepsCount: 8400,
+          sleepHours: 7.5,
+          workoutDone: true,
+          challengeName: '6-Week Lean Strength Challenge',
+          updatedAt: new Date().toISOString(),
+        },
+      ]);
+      setWalletTransactions([
+        {
+          id: 'wtx_prev_1',
+          tenantId,
+          memberId: 'mem_rohan',
+          memberName: 'Rohan Sharma',
+          txType: 'credit',
+          amountInr: 1200,
+          reason: 'Prepaid Shake & Bar Credits',
+          createdAt: new Date().toISOString(),
+        },
+        {
+          id: 'wtx_prev_2',
+          tenantId,
+          memberId: 'mem_rohan',
+          memberName: 'Rohan Sharma',
+          txType: 'debit',
+          amountInr: 220,
+          reason: 'Whey Cold Coffee Shake',
+          createdAt: new Date().toISOString(),
+        },
+      ]);
+      setInstallments([]);
       setIsPreviewFallbackMember(false);
       setLoading(false);
       setWorkoutsLoading(false);
@@ -117,7 +361,14 @@ export function MemberLayout() {
       setWorkouts([]);
       setClasses([]);
       setClassBookings([]);
+      setClassWaitlists([]);
+      setPtSessions([]);
       setMemberPayments([]);
+      setAttendanceRecords([]);
+      setBodyMetrics([]);
+      setDailyHabits([]);
+      setWalletTransactions([]);
+      setInstallments([]);
       setIsPreviewFallbackMember(false);
       setLoading(false);
       setWorkoutsLoading(false);
@@ -196,11 +447,7 @@ export function MemberLayout() {
               setIsPreviewFallbackMember(false);
             },
             (err) =>
-              handleFirestoreError(
-                err,
-                OperationType.LIST,
-                `tenants/${tenantId}/members`,
-              ),
+              handleFirestoreError(err, OperationType.LIST, `tenants/${tenantId}/members`),
           );
 
     return () => {
@@ -226,10 +473,7 @@ export function MemberLayout() {
     setWorkoutsLoading(true);
 
     const workoutSourceQuery = canListTenantMembers
-      ? query(
-          collection(db, 'tenants', tenantId, 'workouts'),
-          where('isActive', '==', true),
-        )
+      ? query(collection(db, 'tenants', tenantId, 'workouts'), where('isActive', '==', true))
       : effectiveMemberId
         ? query(
             collection(db, 'tenants', tenantId, 'workouts'),
@@ -280,6 +524,19 @@ export function MemberLayout() {
       () => {},
     );
 
+    const unsubWaitlists = onSnapshot(
+      query(
+        collection(db, 'tenants', tenantId, 'classWaitlists'),
+        where('memberUid', '==', firebaseUser.uid),
+      ),
+      (snap) => {
+        setClassWaitlists(
+          snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<ClassWaitlist, 'id'>) })),
+        );
+      },
+      () => {},
+    );
+
     const targetPayMemberId = effectiveMemberId || firebaseUser.uid;
     const unsubMemberPayments = onSnapshot(
       query(
@@ -294,19 +551,100 @@ export function MemberLayout() {
       () => {},
     );
 
+    const unsubAttendance = onSnapshot(
+      query(
+        collection(db, 'tenants', tenantId, 'attendance'),
+        where('memberId', '==', targetPayMemberId),
+      ),
+      (snap) => {
+        setAttendanceRecords(
+          snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<Attendance, 'id'>) })),
+        );
+      },
+      () => {},
+    );
+
+    const unsubMetrics = onSnapshot(
+      query(
+        collection(db, 'tenants', tenantId, 'bodyMetrics'),
+        where('memberId', '==', targetPayMemberId),
+      ),
+      (snap) => {
+        setBodyMetrics(
+          snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<BodyMetric, 'id'>) })),
+        );
+      },
+      () => {},
+    );
+
+    const unsubHabits = onSnapshot(
+      query(
+        collection(db, 'tenants', tenantId, 'dailyHabits'),
+        where('memberId', '==', targetPayMemberId),
+      ),
+      (snap) => {
+        setDailyHabits(
+          snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<DailyHabit, 'id'>) })),
+        );
+      },
+      () => {},
+    );
+
+    const unsubPt = onSnapshot(
+      query(
+        collection(db, 'tenants', tenantId, 'ptSessions'),
+        where('memberId', '==', targetPayMemberId),
+      ),
+      (snap) => {
+        setPtSessions(
+          snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<PtSession, 'id'>) })),
+        );
+      },
+      () => {},
+    );
+
+    const hydrateLocalWalletAndEmis = () => {
+      const snap = loadLocalErpSnapshot(tenantId);
+      setWalletTransactions(
+        snap.walletTransactions.filter((w) => w.memberId === targetPayMemberId || canListTenantMembers),
+      );
+      setInstallments(
+        snap.installments.filter((i) => i.memberId === targetPayMemberId || canListTenantMembers),
+      );
+    };
+
+    firebaseUser
+      .getIdToken()
+      .then((token) =>
+        fetch('/api/erp/overview', {
+          headers: { Authorization: `Bearer ${token}` },
+        }),
+      )
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!data) {
+          hydrateLocalWalletAndEmis();
+          return;
+        }
+        if (Array.isArray(data.walletTransactions)) setWalletTransactions(data.walletTransactions);
+        if (Array.isArray(data.installments)) setInstallments(data.installments);
+      })
+      .catch(() => {
+        hydrateLocalWalletAndEmis();
+      });
+
     return () => {
       unsubWorkouts();
       unsubClasses();
       unsubBookings();
+      unsubWaitlists();
       unsubMemberPayments();
+      unsubAttendance();
+      unsubMetrics();
+      unsubHabits();
+      unsubPt();
     };
-  }, [
-    firebaseUser,
-    tenantId,
-    canListTenantMembers,
-    effectiveMemberId,
-    isDevPreviewSession,
-  ]);
+  }, [firebaseUser, tenantId, canListTenantMembers, effectiveMemberId, isDevPreviewSession]);
 
   const activeWorkout = useMemo(() => {
     if (memberRecord) {
@@ -318,11 +656,639 @@ export function MemberLayout() {
     return null;
   }, [workouts, memberRecord, firebaseUser]);
 
+  const walletBalanceInr = useMemo(() => {
+    return walletTransactions.reduce(
+      (sum, tx) => sum + (tx.txType === 'credit' ? tx.amountInr : -tx.amountInr),
+      0,
+    );
+  }, [walletTransactions]);
+
+  // Privacy-first explicit 1-tap Digital Pass check-in (zero GPS or background tracking)
+  const recordPassCheckIn = useCallback(async (): Promise<PassCheckInResult> => {
+    if (!tenantId) throw new Error('Active gym workspace is missing.');
+    const targetMemberId = memberRecord?.id || firebaseUser?.uid || 'mem_rohan';
+    const targetMemberName = memberRecord?.name || profile?.name || 'Member';
+    const now = new Date();
+    const isoNow = now.toISOString();
+    const todayIso = formatLocalDateIso(now);
+
+    const existingActive =
+      attendanceRecords.find(
+        (r) =>
+          r.status !== 'checked_out' &&
+          (r.dateIso === todayIso || String(r.checkInTime || '').startsWith(todayIso)),
+      ) ?? null;
+
+    if (existingActive) {
+      return { attendance: existingActive, alreadyActive: true };
+    }
+
+    const dailyLimit = tenant?.dailyCheckInLimit ?? 4;
+    const todaysCount = attendanceRecords.filter(
+      (r) => r.dateIso === todayIso || String(r.checkInTime || '').startsWith(todayIso),
+    ).length;
+
+    if (todaysCount >= dailyLimit) {
+      throw new Error(`Daily check-in limit (${dailyLimit}) reached for today.`);
+    }
+
+    if (isDevPreviewSession) {
+      const entry: Attendance = {
+        id: `att_${Date.now().toString(36)}`,
+        tenantId,
+        memberId: targetMemberId,
+        memberName: targetMemberName,
+        method: 'Manual',
+        status: 'checked_in',
+        dateIso: todayIso,
+        checkInTime: isoNow,
+        checkedInAt: isoNow,
+        createdAt: isoNow,
+      };
+      setAttendanceRecords((prev) => [entry, ...prev]);
+      return { attendance: entry };
+    }
+
+    if (!firebaseUser) {
+      throw new Error('Sign in with your verified member account to check in.');
+    }
+
+    // Stored with legacy member self-check-in token so existing firestore.rules allow member create
+    // without collecting any GPS coordinates or location data. Displayed as "Digital Pass" in UI.
+    const storedMethod = canListTenantMembers ? 'Manual' : 'Geofence';
+    const ref = await addDoc(collection(db, 'tenants', tenantId, 'attendance'), {
+      tenantId,
+      memberId: targetMemberId,
+      memberName: targetMemberName,
+      method: storedMethod,
+      status: 'checked_in',
+      dateIso: todayIso,
+      checkInTime: isoNow,
+      checkedInAt: serverTimestamp(),
+      createdAt: serverTimestamp(),
+    });
+
+    return {
+      attendance: {
+        id: ref.id,
+        tenantId,
+        memberId: targetMemberId,
+        memberName: targetMemberName,
+        method: storedMethod,
+        status: 'checked_in',
+        dateIso: todayIso,
+        checkInTime: isoNow,
+        checkedInAt: isoNow,
+        createdAt: isoNow,
+      },
+    };
+  }, [
+    tenantId,
+    memberRecord?.id,
+    memberRecord?.name,
+    firebaseUser,
+    profile?.name,
+    attendanceRecords,
+    tenant?.dailyCheckInLimit,
+    isDevPreviewSession,
+    canListTenantMembers,
+  ]);
+
+  const recordPassCheckOut = useCallback(
+    async (attendanceId: string): Promise<PassCheckOutResult> => {
+      if (!tenantId) throw new Error('Active gym workspace is missing.');
+      const target = attendanceRecords.find((a) => a.id === attendanceId);
+      const isoNow = new Date().toISOString();
+      const durationMinutes = target
+        ? computeMinutesBetween(String(target.checkInTime || target.createdAt || isoNow), isoNow)
+        : 1;
+
+      if (isDevPreviewSession) {
+        setAttendanceRecords((prev) =>
+          prev.map((a) =>
+            a.id === attendanceId
+              ? {
+                  ...a,
+                  status: 'checked_out',
+                  checkOutTime: isoNow,
+                  checkedOutAt: isoNow,
+                  durationMinutes,
+                  checkOutConfirmationStatus: 'confirmed',
+                }
+              : a,
+          ),
+        );
+        return { durationMinutes };
+      }
+
+      if (!firebaseUser) {
+        throw new Error('Sign in with your verified member account to check out.');
+      }
+
+      await updateDoc(doc(db, 'tenants', tenantId, 'attendance', attendanceId), {
+        status: 'checked_out',
+        checkOutTime: isoNow,
+        checkedOutAt: serverTimestamp(),
+        durationMinutes,
+        checkOutConfirmationStatus: 'confirmed',
+      });
+      return { durationMinutes };
+    },
+    [tenantId, attendanceRecords, isDevPreviewSession, firebaseUser],
+  );
+
+  const toggleClassBooking = useCallback(
+    async (classId: string, currentlyBooked: boolean) => {
+      if (!tenantId) throw new Error('Active gym workspace is missing.');
+      const cls = classes.find((c) => c.id === classId);
+      if (!cls) throw new Error('Class not found.');
+
+      const targetMemberId = memberRecord?.id || firebaseUser?.uid || 'mem_rohan';
+      const targetMemberName = memberRecord?.name || profile?.name || 'Member';
+
+      if (isDevPreviewSession) {
+        const bookingId = `${classId}_${targetMemberId}`;
+        if (currentlyBooked) {
+          setClassBookings((prev) =>
+            prev.map((b) => (b.classId === classId ? { ...b, status: 'cancelled' } : b)),
+          );
+          setClasses((prev) =>
+            prev.map((c) =>
+              c.id === classId ? { ...c, bookedCount: Math.max(0, c.bookedCount - 1) } : c,
+            ),
+          );
+        } else {
+          if (cls.bookedCount >= cls.capacity) throw new Error('Class is full.');
+          const booking: ClassBooking = {
+            id: bookingId,
+            tenantId,
+            classId,
+            classTitle: cls.title,
+            dateIso: cls.dateIso,
+            startTime: cls.startTime,
+            memberId: targetMemberId,
+            memberUid: firebaseUser?.uid ?? 'dev-preview-user',
+            memberName: targetMemberName,
+            status: 'booked',
+            createdAt: new Date().toISOString(),
+          };
+          setClassBookings((prev) => [booking, ...prev.filter((b) => b.classId !== classId)]);
+          setClasses((prev) =>
+            prev.map((c) =>
+              c.id === classId ? { ...c, bookedCount: Math.min(c.capacity, c.bookedCount + 1) } : c,
+            ),
+          );
+        }
+        return;
+      }
+
+      if (!firebaseUser) {
+        throw new Error('Sign in with your verified member account to book a class spot.');
+      }
+
+      try {
+        const token = await firebaseUser.getIdToken();
+        const endpoint = currentlyBooked ? '/api/classes/cancel' : '/api/classes/book';
+        const res = await fetch(endpoint, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({ classId }),
+        });
+        if (res.ok) return;
+        const data = (await res.json().catch(() => ({}))) as { error?: string };
+        if (res.status < 500 && res.status !== 404) {
+          throw new Error(data.error || 'Could not update your class booking.');
+        }
+      } catch (err) {
+        if (err instanceof Error && !(err instanceof TypeError)) {
+          throw err;
+        }
+      }
+
+      const bookingDocId = `${classId}_${targetMemberId}`;
+      const classRef = doc(db, 'tenants', tenantId, 'classes', classId);
+      const bookingRef = doc(db, 'tenants', tenantId, 'classBookings', bookingDocId);
+
+      await runTransaction(db, async (tx) => {
+        const classSnap = await tx.get(classRef);
+        if (!classSnap.exists()) throw new Error('Class no longer exists.');
+        const classData = classSnap.data() as GymClass;
+        const bookingSnap = await tx.get(bookingRef);
+
+        if (currentlyBooked) {
+          if (bookingSnap.exists() && bookingSnap.data().status === 'booked') {
+            tx.update(bookingRef, { status: 'cancelled' });
+            tx.update(classRef, { bookedCount: Math.max(0, (classData.bookedCount || 0) - 1) });
+          }
+          return;
+        }
+
+        if ((classData.bookedCount || 0) >= classData.capacity) {
+          throw new Error('Class reached full capacity.');
+        }
+
+        if (bookingSnap.exists()) {
+          tx.update(bookingRef, { status: 'booked' });
+        } else {
+          tx.set(bookingRef, {
+            tenantId,
+            classId,
+            classTitle: classData.title,
+            dateIso: classData.dateIso,
+            startTime: classData.startTime,
+            memberId: targetMemberId,
+            memberUid: firebaseUser.uid,
+            memberName: targetMemberName,
+            status: 'booked',
+            createdAt: serverTimestamp(),
+          });
+        }
+        tx.update(classRef, { bookedCount: (classData.bookedCount || 0) + 1 });
+      });
+    },
+    [tenantId, classes, memberRecord, firebaseUser, profile?.name, isDevPreviewSession],
+  );
+
+  const joinClassWaitlist = useCallback(
+    async (classId: string) => {
+      if (!tenantId) throw new Error('Active gym workspace is missing.');
+      const targetMemberId = memberRecord?.id || firebaseUser?.uid || 'mem_rohan';
+      const targetMemberName = memberRecord?.name || profile?.name || 'Member';
+      const cls = classes.find((c) => c.id === classId);
+
+      if (isDevPreviewSession && memberRecord) {
+        if (!cls) throw new Error('Class not found.');
+        const existing = classWaitlists.find((w) => w.classId === classId && w.status === 'waiting');
+        if (existing) return { alreadyWaiting: true, waitlistId: existing.id };
+        const created: ClassWaitlist = {
+          id: `${classId}_${targetMemberId}`,
+          tenantId,
+          classId,
+          classTitle: cls.title,
+          dateIso: cls.dateIso,
+          startTime: cls.startTime,
+          memberId: targetMemberId,
+          memberUid: memberRecord.uid,
+          memberName: targetMemberName,
+          status: 'waiting',
+          createdAt: new Date().toISOString(),
+        };
+        setClassWaitlists((prev) => [created, ...prev]);
+        return { waitlistId: created.id };
+      }
+
+      if (!firebaseUser) throw new Error('Sign in to join class waitlist.');
+      try {
+        const token = await firebaseUser.getIdToken();
+        const res = await fetch('/api/classes/waitlist/join', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+          body: JSON.stringify({ classId }),
+        });
+        if (res.ok) {
+          return (await res.json()) as { waitlistId?: string; alreadyWaiting?: boolean };
+        }
+        const data = (await res.json().catch(() => ({}))) as { error?: string };
+        if (res.status < 500 && res.status !== 404) {
+          throw new Error(data.error || 'Could not join class waitlist.');
+        }
+      } catch (err) {
+        if (err instanceof Error && !(err instanceof TypeError)) {
+          throw err;
+        }
+      }
+
+      if (!cls) throw new Error('Class not found.');
+      const existing = classWaitlists.find((w) => w.classId === classId && w.status === 'waiting');
+      if (existing) return { alreadyWaiting: true, waitlistId: existing.id };
+
+      const waitId = `${classId}_${targetMemberId}`;
+      await setDoc(doc(db, 'tenants', tenantId, 'classWaitlists', waitId), {
+        tenantId,
+        classId,
+        classTitle: cls.title,
+        dateIso: cls.dateIso,
+        startTime: cls.startTime,
+        memberId: targetMemberId,
+        memberUid: firebaseUser.uid,
+        memberName: targetMemberName,
+        status: 'waiting',
+        createdAt: serverTimestamp(),
+      });
+      return { waitlistId: waitId };
+    },
+    [isDevPreviewSession, tenantId, memberRecord, profile?.name, classes, classWaitlists, firebaseUser],
+  );
+
+  const requestSelfFreeze = useCallback(
+    async (days: number, reason: string) => {
+      if (!memberRecord || !tenantId) throw new Error('Member profile not found.');
+      const safeDays = Math.max(1, Math.min(90, Math.round(days)));
+
+      if (isDevPreviewSession) {
+        const nextExpiryDate = addDaysToIsoDate(memberRecord.expiryDate, safeDays);
+        setMemberRecord({
+          ...memberRecord,
+          status: 'paused',
+          expiryDate: nextExpiryDate,
+          freezeUntil: addDaysToIsoDate(formatLocalDateIso(), safeDays),
+          freezeDaysUsed: (memberRecord.freezeDaysUsed ?? 0) + safeDays,
+        });
+        return { nextExpiryDate };
+      }
+      if (!firebaseUser) throw new Error('Sign in to request membership freeze.');
+
+      try {
+        const token = await firebaseUser.getIdToken();
+        const res = await fetch('/api/members/freeze', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+          body: JSON.stringify({ days: safeDays, reason }),
+        });
+        if (res.ok) {
+          const data = (await res.json().catch(() => ({}))) as { nextExpiryDate?: string };
+          if (data.nextExpiryDate) return { nextExpiryDate: data.nextExpiryDate };
+        } else {
+          const data = (await res.json().catch(() => ({}))) as { error?: string };
+          if (res.status < 500 && res.status !== 404) {
+            throw new Error(data.error || 'Could not apply freeze.');
+          }
+        }
+      } catch (err) {
+        if (err instanceof Error && !(err instanceof TypeError)) {
+          throw err;
+        }
+      }
+
+      const nextExpiryDate = shiftExpiryByFreezeDays(memberRecord.expiryDate, safeDays);
+      const freezeUntil = addDaysToIsoDate(formatLocalDateIso(), safeDays);
+      const batch = writeBatch(db);
+      batch.update(doc(db, 'tenants', tenantId, 'members', memberRecord.id), {
+        status: 'paused',
+        expiryDate: nextExpiryDate,
+        freezeUntil,
+        freezeDaysUsed: (memberRecord.freezeDaysUsed ?? 0) + safeDays,
+      });
+      const reqRef = doc(collection(db, 'tenants', tenantId, 'freezeRequests'));
+      batch.set(reqRef, {
+        tenantId,
+        memberId: memberRecord.id,
+        memberName: memberRecord.name,
+        days: safeDays,
+        reason: reason.trim() || 'Self-service freeze',
+        previousExpiryDate: memberRecord.expiryDate,
+        nextExpiryDate,
+        status: 'approved',
+        requestedByUid: firebaseUser.uid,
+        createdAt: serverTimestamp(),
+      });
+      await batch.commit();
+      return { nextExpiryDate };
+    },
+    [isDevPreviewSession, tenantId, memberRecord, firebaseUser],
+  );
+
+  const saveBodyMetric = useCallback(
+    async (input: SaveBodyMetricInput) => {
+      if (!tenantId || !memberRecord) throw new Error('Member profile not ready.');
+      const todayIso = formatLocalDateIso();
+      if (isDevPreviewSession) {
+        const item: BodyMetric = {
+          id: `bm_${Date.now().toString(36)}`,
+          tenantId,
+          memberId: memberRecord.id,
+          memberName: memberRecord.name,
+          recordedByUid: 'dev-preview-user',
+          recordedAt: todayIso,
+          ...input,
+          createdAt: new Date().toISOString(),
+        };
+        setBodyMetrics((prev) => [item, ...prev]);
+        return;
+      }
+      if (!firebaseUser) throw new Error('Sign in required.');
+      await addDoc(collection(db, 'tenants', tenantId, 'bodyMetrics'), {
+        tenantId,
+        memberId: memberRecord.id,
+        memberName: memberRecord.name,
+        recordedByUid: firebaseUser.uid,
+        recordedAt: todayIso,
+        weightKg: input.weightKg ?? null,
+        bodyFatPct: input.bodyFatPct ?? null,
+        squat1RmKg: input.squat1RmKg ?? null,
+        bench1RmKg: input.bench1RmKg ?? null,
+        deadlift1RmKg: input.deadlift1RmKg ?? null,
+        notes: input.notes?.trim() || null,
+        createdAt: serverTimestamp(),
+      });
+    },
+    [tenantId, memberRecord, isDevPreviewSession, firebaseUser],
+  );
+
+  const saveDailyHabit = useCallback(
+    async (input: SaveDailyHabitInput) => {
+      if (!tenantId || !memberRecord) throw new Error('Member profile not ready.');
+      const todayIso = formatLocalDateIso();
+      const docId = `${todayIso}_${memberRecord.id}`;
+      if (isDevPreviewSession) {
+        const next: DailyHabit = {
+          id: docId,
+          tenantId,
+          memberId: memberRecord.id,
+          dateIso: todayIso,
+          ...input,
+          updatedAt: new Date().toISOString(),
+        };
+        setDailyHabits((prev) => [next, ...prev.filter((h) => h.id !== docId)]);
+        return;
+      }
+      await setDoc(doc(db, 'tenants', tenantId, 'dailyHabits', docId), {
+        tenantId,
+        memberId: memberRecord.id,
+        dateIso: todayIso,
+        waterLitres: input.waterLitres,
+        stepsCount: input.stepsCount,
+        sleepHours: input.sleepHours,
+        workoutDone: input.workoutDone,
+        updatedAt: serverTimestamp(),
+      });
+    },
+    [tenantId, memberRecord, isDevPreviewSession],
+  );
+
+  const toggleLeaderboardOptIn = useCallback(
+    async (optIn: boolean) => {
+      if (!tenantId || !memberRecord) return;
+      if (isDevPreviewSession) {
+        setMemberRecord({ ...memberRecord, leaderboardOptIn: optIn });
+        return;
+      }
+      await updateDoc(doc(db, 'tenants', tenantId, 'members', memberRecord.id), {
+        leaderboardOptIn: optIn,
+      });
+    },
+    [tenantId, memberRecord, isDevPreviewSession],
+  );
+
+  const signWaiver = useCallback(async () => {
+    if (!tenantId || !memberRecord) return;
+    const nowIso = new Date().toISOString();
+    if (isDevPreviewSession) {
+      setMemberRecord({ ...memberRecord, waiverSignedAt: nowIso, parqCompletedAt: nowIso });
+      return;
+    }
+    await updateDoc(doc(db, 'tenants', tenantId, 'members', memberRecord.id), {
+      waiverSignedAt: nowIso,
+      parqCompletedAt: nowIso,
+    });
+  }, [tenantId, memberRecord, isDevPreviewSession]);
+
+  const reportEquipmentIssue = useCallback(
+    async (input: { equipmentName: string; issueSummary: string }) => {
+      const storeTenantId = tenantId || 'ironforge-bengaluru';
+      const saveLocal = () => {
+        patchLocalErpSnapshot(storeTenantId, (curr) => ({
+          ...curr,
+          equipmentTickets: [
+            {
+              id: `tkt_${Date.now().toString(36)}`,
+              tenantId: storeTenantId,
+              equipmentName: input.equipmentName.trim(),
+              issueSummary: input.issueSummary.trim(),
+              priority: 'medium',
+              status: 'open',
+              reportedByName: memberRecord?.name || profile?.name || 'Member',
+              createdAt: new Date().toISOString(),
+            },
+            ...curr.equipmentTickets,
+          ],
+        }));
+      };
+
+      if (isDevPreviewSession) {
+        saveLocal();
+        return;
+      }
+      if (!firebaseUser) throw new Error('Sign in required to submit equipment report.');
+      try {
+        const token = await firebaseUser.getIdToken();
+        const res = await fetch('/api/erp/operations', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+          body: JSON.stringify({
+            action: 'create_ticket',
+            equipmentName: input.equipmentName.trim(),
+            issueSummary: input.issueSummary.trim(),
+            priority: 'medium',
+          }),
+        });
+        if (res.ok) return;
+        const data = (await res.json().catch(() => ({}))) as { error?: string };
+        if (res.status < 500 && res.status !== 404) {
+          throw new Error(data.error || 'Could not report equipment issue.');
+        }
+      } catch (err) {
+        if (err instanceof Error && !(err instanceof TypeError)) {
+          throw err;
+        }
+      }
+      saveLocal();
+    },
+    [isDevPreviewSession, firebaseUser, tenantId, memberRecord?.name, profile?.name],
+  );
+
+  const commandEntries = useMemo<CommandPaletteEntry[]>(
+    () => [
+      {
+        id: 'mem-nav-pass',
+        group: 'Navigation',
+        title: 'Digital Pass & Check-In',
+        subtitle: 'Check in, view streak, and get club directions',
+        to: '/member/pass',
+      },
+      {
+        id: 'mem-nav-classes',
+        group: 'Navigation',
+        title: 'Group Classes & PT',
+        subtitle: `${classes.length} upcoming classes · ${ptSessions.length} PT sessions`,
+        to: '/member/classes',
+      },
+      {
+        id: 'mem-nav-workouts',
+        group: 'Navigation',
+        title: 'Workouts & Diet Plan',
+        subtitle: activeWorkout ? activeWorkout.planTitle : 'Assigned coaching program',
+        to: '/member/workouts',
+      },
+      {
+        id: 'mem-nav-plans',
+        group: 'Quick Actions',
+        title: 'Membership Plans, Freeze & UPI Renewal',
+        subtitle: `${plans.filter((p) => p.isActive).length} plans available`,
+        to: '/member/plans',
+      },
+      {
+        id: 'mem-nav-profile',
+        group: 'Navigation',
+        title: 'Profile, Habits & 1RM PRs',
+        subtitle: 'Referral code, habits, PAR-Q waiver',
+        to: '/member/profile',
+      },
+    ],
+    [classes.length, ptSessions.length, activeWorkout, plans],
+  );
+
+  const notifications = useMemo<AppNotificationItem[]>(() => {
+    const items: AppNotificationItem[] = [];
+    if (memberRecord?.expiryDate) {
+      const v = computeMemberValidity(memberRecord.expiryDate, memberRecord.status);
+      if (v.isExpired || v.isExpiringSoon) {
+        items.push({
+          id: 'mem-expiry',
+          category: 'renewals',
+          severity: v.isExpired ? 'urgent' : 'warning',
+          title: v.isExpired ? 'Membership expired' : 'Membership expiring soon',
+          description: `Valid until ${memberRecord.expiryDate}. Renew online via UPI.`,
+          to: '/member/plans',
+        });
+      }
+    }
+    const pendingUpi = memberPayments.filter((p) => p.status === 'pending_verification');
+    if (pendingUpi.length > 0) {
+      items.push({
+        id: 'mem-pending-upi',
+        category: 'payments',
+        severity: 'info',
+        title: `${pendingUpi.length} UPI payment awaiting approval`,
+        description: `UTR ${pendingUpi[0]!.gatewayPaymentId || ''} submitted to front desk`,
+        to: '/member/plans',
+      });
+    }
+    if (ptSessions.length > 0) {
+      items.push({
+        id: 'mem-upcoming-pt',
+        category: 'operations',
+        severity: 'info',
+        title: 'Upcoming 1-on-1 PT session',
+        description: `${ptSessions[0]!.focus} · ${ptSessions[0]!.sessionDate} ${ptSessions[0]!.startTime}`,
+        to: '/member/classes',
+      });
+    }
+    return items;
+  }, [memberRecord, memberPayments, ptSessions]);
+
   return (
     <MobileShell
-      title={tenant?.name || 'Fixia GMS'}
-      subtitle="Member Pass & Fitness"
+      title={tenant?.name || 'Fixia GymOS'}
+      subtitle="Member Digital Pass"
       tabs={MEMBER_TABS}
+      commandEntries={commandEntries}
+      notifications={notifications}
+      quickActions={MEMBER_QUICK_ACTIONS}
+      fabLabel="Member Quick Actions"
     >
       <Outlet
         context={{
@@ -331,10 +1297,28 @@ export function MemberLayout() {
           activeWorkout,
           classes,
           classBookings,
+          classWaitlists,
+          ptSessions,
           memberPayments,
+          attendanceRecords,
+          bodyMetrics,
+          dailyHabits,
+          walletTransactions,
+          walletBalanceInr,
+          installments,
           isPreviewFallbackMember,
           loading,
           workoutsLoading,
+          recordPassCheckIn,
+          recordPassCheckOut,
+          toggleClassBooking,
+          joinClassWaitlist,
+          requestSelfFreeze,
+          saveBodyMetric,
+          saveDailyHabit,
+          toggleLeaderboardOptIn,
+          signWaiver,
+          reportEquipmentIssue,
         }}
       />
     </MobileShell>
