@@ -44,6 +44,10 @@
   ],
   "rewrites": [
     {
+      "source": "/api/((?!webhooks/).*)",
+      "destination": "/api/index?__route=$1"
+    },
+    {
       "source": "/((?!api/|assets/|.*\\..*).*)",
       "destination": "/index.html"
     }

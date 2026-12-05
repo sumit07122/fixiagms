@@ -1,4 +1,4 @@
-import { createGeminiClient, handleGenerateAiPlan } from './aiHandler';
+import { createGeminiClient, handleGenerateAiPlan } from './aiHandler.js';
 import {
   handleBillingStatus,
   handleCashfreeVerify,
@@ -7,7 +7,7 @@ import {
   handlePublicContactSubmit,
   handleSuperAdminReviewUtr,
   handleVerifyUpiUtr,
-} from './routes/billingRoutes';
+} from './routes/billingRoutes.js';
 import {
   handleBookClass,
   handleCancelClassBooking,
@@ -15,7 +15,7 @@ import {
   handleMemberUpiCreateOrder,
   handleMemberUpiVerifyUtr,
   handleOwnerReviewMemberPayment,
-} from './routes/operationsRoutes';
+} from './routes/operationsRoutes.js';
 
 export interface VercelDispatchRequest {
   method?: string;
@@ -182,7 +182,7 @@ export function normalizeApiPathname(url?: string, queryRoute?: string | string[
     try {
       const parsed = new URL(url, 'http://localhost');
       const clean = parsed.pathname.replace(/\/+$/, '');
-      if (clean.startsWith('/api')) {
+      if (clean.startsWith('/api') && clean !== '/api/index') {
         return clean;
       }
     } catch {
@@ -202,7 +202,7 @@ export function normalizeApiPathname(url?: string, queryRoute?: string | string[
 export async function dispatchVercelApiRequest(
   req: VercelDispatchRequest,
 ): Promise<VercelDispatchResponse> {
-  const pathname = normalizeApiPathname(req.url, req.query?.route);
+  const pathname = normalizeApiPathname(req.url, req.query?.__route ?? req.query?.route);
   const route = ROUTES[pathname];
   if (!route) {
     return {

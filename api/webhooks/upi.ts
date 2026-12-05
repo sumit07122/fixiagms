@@ -1,6 +1,6 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
-import { handleUpiWebhook } from '../../src/server/routes/billingRoutes';
-import { readRawRequestBody } from '../../src/server/vercelBody';
+import { handleUpiWebhook } from '../../src/server/routes/billingRoutes.js';
+import { readRawRequestBody } from '../../src/server/vercelBody.js';
 
 export const config = {
   api: {

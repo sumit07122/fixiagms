@@ -1,5 +1,5 @@
 import type { Timestamp } from 'firebase/firestore';
-import type { Attendance, Member, MemberStatus, Payment } from '../types/schema';
+import type { Attendance, Member, MemberStatus, Payment } from '../types/schema.js';
 
 export type MemberFilterTab = 'all' | 'active' | 'expiring' | 'expired';
 

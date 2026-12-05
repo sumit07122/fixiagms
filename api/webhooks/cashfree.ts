@@ -1,6 +1,6 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
-import { handleCashfreeWebhook } from '../../src/server/routes/billingRoutes';
-import { readRawRequestBody } from '../../src/server/vercelBody';
+import { handleCashfreeWebhook } from '../../src/server/routes/billingRoutes.js';
+import { readRawRequestBody } from '../../src/server/vercelBody.js';
 
 export const config = {
   api: {

@@ -7,8 +7,8 @@ import type {
   GeneratedWorkoutPlan,
   GenerateWorkoutPlanRequest,
   WorkoutPlan,
-} from '../types/schema';
-import { extractTimestampDate, formatLocalDateIso } from './gymOperations';
+} from '../types/schema.js';
+import { extractTimestampDate, formatLocalDateIso } from './gymOperations.js';
 
 export const COACH_GOALS: readonly CoachGoal[] = [
   'Fat Loss',

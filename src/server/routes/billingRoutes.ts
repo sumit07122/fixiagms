@@ -7,34 +7,34 @@ import {
   type PlatformBillingConfig,
   type SaasPayment,
   type Tenant,
-} from '../../types/schema';
+} from '../../types/schema.js';
 import {
   SlidingWindowRateLimiter,
   verifyCashfreeWebhookSignature,
-} from '../../utils/securityHelpers';
+} from '../../utils/securityHelpers.js';
 import {
   computeSubscriptionCheckoutAmount,
   isTenantAccessBlocked,
-} from '../../utils/tenant';
+} from '../../utils/tenant.js';
 import {
   authenticateRequest,
   getAdminDb,
   type AuthenticatedUser,
-} from '../firebaseAdmin';
-import { activateTenantSubscription } from '../payments/activateSubscription';
+} from '../firebaseAdmin.js';
+import { activateTenantSubscription } from '../payments/activateSubscription.js';
 import {
   createCashfreeOrder,
   fetchCashfreeOrder,
   getCashfreeConfig,
   isCashfreeConfigured,
-} from '../payments/cashfreeGateway';
+} from '../payments/cashfreeGateway.js';
 import {
   generateUpiPayload,
   generateUpiQrCode,
   getDefaultPlatformUpiConfig,
   verifyUpiWebhookSignature,
   verifyUtrFormat,
-} from '../payments/upiGateway';
+} from '../payments/upiGateway.js';
 
 export interface RouteContext {
   authHeader: string | string[] | undefined;

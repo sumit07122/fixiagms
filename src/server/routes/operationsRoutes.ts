@@ -9,27 +9,27 @@ import type {
   Plan,
   Tenant,
   TrainerInvite,
-} from '../../types/schema';
-import { buildPaymentTaxSnapshot } from '../../utils/billing';
+} from '../../types/schema.js';
+import { buildPaymentTaxSnapshot } from '../../utils/billing.js';
 import {
   calculateRenewalExpiryDate,
   computeMemberValidity,
   formatLocalDateIso,
   generateInvoiceNumber,
-} from '../../utils/gymOperations';
-import { isTenantAccessBlocked } from '../../utils/tenant';
+} from '../../utils/gymOperations.js';
+import { isTenantAccessBlocked } from '../../utils/tenant.js';
 import {
   authenticateRequest,
   getAdminDb,
   verifyRequestTokenOnly,
   type AuthenticatedUser,
-} from '../firebaseAdmin';
+} from '../firebaseAdmin.js';
 import {
   generateUpiPayload,
   generateUpiQrCode,
   verifyUtrFormat,
-} from '../payments/upiGateway';
-import type { RouteContext, RouteResult } from './billingRoutes';
+} from '../payments/upiGateway.js';
+import type { RouteContext, RouteResult } from './billingRoutes.js';
 
 export interface OperationsRouteDeps {
   db?: Firestore;

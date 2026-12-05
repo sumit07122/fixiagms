@@ -9,8 +9,8 @@ import {
   type ServiceAccount,
 } from 'firebase-admin/app';
 import { getFirestore, Timestamp, type Firestore } from 'firebase-admin/firestore';
-import type { UserRole } from '../types/schema';
-import { extractBearerToken, verifyFirebaseIdToken } from '../utils/securityHelpers';
+import type { UserRole } from '../types/schema.js';
+import { extractBearerToken, verifyFirebaseIdToken } from '../utils/securityHelpers.js';
 
 export interface FirebaseAppletConfig {
   projectId: string;

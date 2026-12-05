@@ -12,7 +12,7 @@ import {
   type Tenant,
   type UserRole,
   type WorkoutPlan,
-} from '../types/schema';
+} from '../types/schema.js';
 import {
   computeCurrentMonthRevenue,
   computeMemberValidity,
@@ -20,7 +20,7 @@ import {
   formatLocalDateIso,
   getTodaysAttendance,
   normalizeEmail,
-} from './gymOperations';
+} from './gymOperations.js';
 
 export function slugifyGymName(name: string): string {
   const cleaned = name

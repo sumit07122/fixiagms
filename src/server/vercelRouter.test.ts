@@ -12,6 +12,10 @@ test('normalizeApiPathname handles full URLs, trailing slashes, and Vercel route
     normalizeApiPathname(undefined, ['billing', 'upi', 'create-order']),
     '/api/billing/upi/create-order',
   );
+  assert.equal(
+    normalizeApiPathname('/api/index?__route=billing/upi/create-order', 'billing/upi/create-order'),
+    '/api/billing/upi/create-order',
+  );
 });
 
 test('dispatchVercelApiRequest routes /api/health and enforces HTTP methods & 404s', async () => {

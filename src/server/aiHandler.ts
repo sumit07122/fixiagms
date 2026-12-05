@@ -1,14 +1,14 @@
 import { GoogleGenAI, Type } from '@google/genai';
-import type { Tenant } from '../types/schema';
+import type { Tenant } from '../types/schema.js';
 import {
   buildCoachPrompt,
   GeneratedWorkoutPlanSchema,
   GeneratePlanRequestSchema,
   sanitizePlanForFirestore,
-} from '../utils/aiCoach';
-import { SlidingWindowRateLimiter } from '../utils/securityHelpers';
-import { canCreateAiWorkoutPlan, isTenantAccessBlocked } from '../utils/tenant';
-import { authenticateRequest, getAdminDb } from './firebaseAdmin';
+} from '../utils/aiCoach.js';
+import { SlidingWindowRateLimiter } from '../utils/securityHelpers.js';
+import { canCreateAiWorkoutPlan, isTenantAccessBlocked } from '../utils/tenant.js';
+import { authenticateRequest, getAdminDb } from './firebaseAdmin.js';
 
 const aiRateLimiter = new SlidingWindowRateLimiter(12, 60_000);
 

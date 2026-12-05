@@ -1,5 +1,5 @@
-import type { Plan } from '../types/schema';
-import { addDaysToIsoDate, formatLocalDateIso, normalizeEmail } from './gymOperations';
+import type { Plan } from '../types/schema.js';
+import { addDaysToIsoDate, formatLocalDateIso, normalizeEmail } from './gymOperations.js';
 
 export interface ParsedCsvMemberRow {
   rowNumber: number;

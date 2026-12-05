@@ -4,13 +4,13 @@ import type {
   LeadStatus,
   Member,
   Payment,
-} from '../types/schema';
+} from '../types/schema.js';
 import {
   computeCurrentMonthRevenue,
   diffCalendarDays,
   extractTimestampDate,
   formatLocalDateIso,
-} from './gymOperations';
+} from './gymOperations.js';
 
 export const DEFAULT_WHATSAPP_TEMPLATE =
   'Hi {name}, your {plan} membership at {gym} expires on {expiry}. Reply here or visit the front desk to renew and stay consistent!';

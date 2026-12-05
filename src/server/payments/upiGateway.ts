@@ -1,5 +1,5 @@
 import QRCode from 'qrcode';
-import { verifyHmacSha256Hex } from '../../utils/securityHelpers';
+import { verifyHmacSha256Hex } from '../../utils/securityHelpers.js';
 
 export interface UpiPayloadParams {
   vpa: string;

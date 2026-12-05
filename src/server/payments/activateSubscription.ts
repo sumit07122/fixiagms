@@ -1,6 +1,6 @@
 import { Timestamp, type Firestore } from 'firebase-admin/firestore';
-import type { SaasPayment, Tenant } from '../../types/schema';
-import { calculateSubscriptionPeriodEnd } from '../../utils/tenant';
+import type { SaasPayment, Tenant } from '../../types/schema.js';
+import { calculateSubscriptionPeriodEnd } from '../../utils/tenant.js';
 
 export interface ActivateSubscriptionParams {
   db: Firestore;
