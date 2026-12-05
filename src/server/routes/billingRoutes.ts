@@ -576,7 +576,8 @@ export async function handleCreateCashfreeOrder(
   const appBaseUrl =
     bodyObj.returnOrigin?.trim().replace(/\/$/, '') ||
     process.env.PUBLIC_APP_URL?.trim().replace(/\/$/, '') ||
-    'https://fixia-gms.vercel.app';
+    process.env.APP_URL?.trim().replace(/\/$/, '') ||
+    'https://gms.fixia.in';
   const returnUrl =
     bodyObj.returnUrl || `${appBaseUrl}/owner/subscription?cf_order_id=${orderId}`;
   const notifyUrl = `${appBaseUrl}/api/webhooks/cashfree`;

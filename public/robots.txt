@@ -18,4 +18,4 @@ Disallow: /onboarding
 Disallow: /login
 Disallow: /signup
 
-Sitemap: https://fixia.in/sitemap.xml
+Sitemap: https://gms.fixia.in/sitemap.xml

@@ -17,6 +17,51 @@ const NAV_LINKS = [
   { to: '/contact', label: 'Contact' },
 ] as const;
 
+const ROUTE_SEO: Record<string, { title: string; description: string }> = {
+  '/': {
+    title: 'Fixia GMS — Gym Management Software for Fitness Clubs',
+    description:
+      'Manage gym memberships, QR reception check-ins, direct UPI renewals, WhatsApp alerts, group classes & trainer sessions for ₹4,999 setup + ₹999/mo.',
+  },
+  '/features': {
+    title: 'Features — QR Check-In, Direct UPI & WhatsApp Alerts | Fixia GMS',
+    description:
+      'Explore zero-hardware QR check-ins, direct UPI fee collection, WhatsApp renewal alerts, seat-capped group classes, and trainer workout plans.',
+  },
+  '/for-gyms': {
+    title: 'Owner, Trainer & Member Apps | Fixia GMS',
+    description:
+      'Dedicated portals for gym owners, personal trainers, and members — built to work seamlessly on desktop and mobile phones.',
+  },
+  '/pricing': {
+    title: 'Pricing — ₹4,999 Setup + ₹999/mo Zero GST | Fixia GMS',
+    description:
+      'Transparent flat pricing with a 14-day free trial. ₹4,999 one-time onboarding fee (includes setup & Month 1), then ₹999/mo with Zero GST.',
+  },
+  '/faq': {
+    title: 'Frequently Asked Questions | Fixia GMS',
+    description:
+      'Answers on Fixia GMS pricing, direct UPI bank payouts, CSV member import, trainer PT splits, and data security.',
+  },
+  '/contact': {
+    title: 'Contact & Live Gym Demo | Fixia GMS',
+    description:
+      'Request a live demo or onboarding help for your gym. Email support@fixia.in or reach out directly via our team form.',
+  },
+  '/terms': {
+    title: 'Terms of Service | Fixia GMS',
+    description: 'Terms of Service for Fixia GMS Gym Management System.',
+  },
+  '/privacy': {
+    title: 'Privacy Policy | Fixia GMS',
+    description: 'Privacy Policy and data protection practices for Fixia GMS.',
+  },
+  '/refund-policy': {
+    title: 'Refund & Cancellation Policy | Fixia GMS',
+    description: 'Subscription cancellation and refund terms for Fixia GMS.',
+  },
+};
+
 export function MarketingLayout() {
   const { firebaseUser, needsEmailVerification } = useAuth();
   const { pathname } = useLocation();
@@ -31,6 +76,17 @@ export function MarketingLayout() {
   useEffect(() => {
     window.scrollTo({ top: 0 });
     setMobileMenuOpen(false);
+
+    const normalized = pathname.length > 1 ? pathname.replace(/\/+$/, '') : pathname;
+    const seo = ROUTE_SEO[normalized] ?? ROUTE_SEO['/'];
+    document.title = seo.title;
+
+    const canonicalUrl = `https://gms.fixia.in${normalized === '/' ? '/' : normalized}`;
+    document.querySelector('meta[name="description"]')?.setAttribute('content', seo.description);
+    document.querySelector('meta[property="og:title"]')?.setAttribute('content', seo.title);
+    document.querySelector('meta[property="og:description"]')?.setAttribute('content', seo.description);
+    document.querySelector('meta[property="og:url"]')?.setAttribute('content', canonicalUrl);
+    document.querySelector('link[rel="canonical"]')?.setAttribute('href', canonicalUrl);
   }, [pathname]);
 
   useEffect(() => {

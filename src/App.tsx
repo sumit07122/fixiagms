@@ -1,5 +1,5 @@
 import { lazy, Suspense } from 'react';
-import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { Loader2 } from 'lucide-react';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { AuthProvider, useAuth } from './context/AuthContext';
@@ -135,7 +135,21 @@ function RouteFallback() {
   );
 }
 
+const PUBLIC_MARKETING_PATHS = new Set([
+  '/',
+  '/features',
+  '/for-gyms',
+  '/portals',
+  '/pricing',
+  '/faq',
+  '/contact',
+  '/terms',
+  '/privacy',
+  '/refund-policy',
+]);
+
 function AppRoutes() {
+  const { pathname } = useLocation();
   const {
     firebaseUser,
     tenant,
@@ -146,7 +160,10 @@ function AppRoutes() {
     isDevPreviewSession,
   } = useAuth();
 
-  if (loading) {
+  const normalizedPath = pathname.length > 1 ? pathname.replace(/\/+$/, '') : pathname;
+  const isPublicMarketingRoute = PUBLIC_MARKETING_PATHS.has(normalizedPath);
+
+  if (loading && (!isPublicMarketingRoute || Boolean(firebaseUser) || isDevPreviewSession)) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-zinc-50 dark:bg-zinc-950 text-zinc-700 dark:text-zinc-300">
         <div className="flex items-center gap-2.5 text-sm font-medium">

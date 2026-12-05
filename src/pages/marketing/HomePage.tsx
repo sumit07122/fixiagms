@@ -10,13 +10,14 @@ import {
   QrCode,
   Receipt,
   ShieldCheck,
-  Sparkles,
   TrendingUp,
   Users,
+  Zap,
 } from 'lucide-react';
+import { motion, MotionConfig } from 'motion/react';
 import { Link, useOutletContext } from 'react-router-dom';
-import heroShowcaseImg from '../../assets/images/hero_fixia_gms_showcase.jpg';
-import heroGymFloorImg from '../../assets/images/hero_gym_floor_1796146269965.jpg';
+import heroShowcaseImg from '../../assets/images/hero_fixia_gms_showcase.webp';
+import heroDarkStudioBg from '../../assets/images/hero_dark_studio_bg.webp';
 import type { MarketingOutletContext } from '../../components/marketing/MarketingLayout';
 
 const LAUNCH_STEPS = [
@@ -116,120 +117,188 @@ export function HomePage() {
   return (
     <div className="bg-[#f8fafc] dark:bg-[#0a0c10]">
       {/* Hero Section */}
-      <section className="relative overflow-hidden bg-[#0a0c10] text-white border-b border-zinc-800/80">
-        <img
-          src={heroGymFloorImg}
-          alt=""
-          aria-hidden="true"
-          className="absolute inset-0 w-full h-full object-cover object-center opacity-45 scale-[1.02] pointer-events-none select-none"
-        />
-        <div
-          aria-hidden="true"
-          className="absolute inset-0 bg-gradient-to-r from-[#0a0c10] via-[#0a0c10]/88 to-[#0a0c10]/60 pointer-events-none"
-        />
-        <div
-          aria-hidden="true"
-          className="absolute inset-0 bg-gradient-to-t from-[#0a0c10] via-transparent to-[#0a0c10]/70 pointer-events-none"
-        />
-        <div aria-hidden="true" className="fixia-grid-bg absolute inset-0 pointer-events-none opacity-80" />
-        <div aria-hidden="true" className="fixia-hero-glow absolute inset-0 pointer-events-none" />
-        <div className="relative max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-12 pb-16 sm:pt-16 sm:pb-24">
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-center">
-            {/* Hero Left Copy */}
-            <div className="lg:col-span-6 space-y-6 text-center lg:text-left">
-              <div className="inline-flex items-center gap-2 rounded-full border border-[#82cb15]/30 bg-[#82cb15]/10 px-3.5 py-1.5 text-xs font-semibold text-[#82cb15]">
-                <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Gym Operating System for India · 14-Day Free Trial</span>
-              </div>
+      <MotionConfig reducedMotion="user">
+        <section className="relative overflow-hidden bg-[#0a0c10] text-white border-b border-zinc-800/80">
+          <img
+            src={heroDarkStudioBg}
+            alt=""
+            aria-hidden="true"
+            className="absolute inset-0 w-full h-full object-cover object-center opacity-75 pointer-events-none select-none"
+          />
+          <div
+            aria-hidden="true"
+            className="absolute inset-0 bg-gradient-to-r from-[#0a0c10]/94 via-[#0a0c10]/70 to-[#0a0c10]/35 pointer-events-none"
+          />
+          <div
+            aria-hidden="true"
+            className="absolute inset-0 bg-gradient-to-t from-[#0a0c10] via-transparent to-[#0a0c10]/60 pointer-events-none"
+          />
+          <div aria-hidden="true" className="fixia-grid-bg absolute inset-0 pointer-events-none opacity-55" />
+          <div aria-hidden="true" className="fixia-hero-glow absolute inset-0 pointer-events-none" />
 
-              <h1 className="text-3xl sm:text-5xl lg:text-[3.35rem] font-bold tracking-tight leading-[1.08] text-white">
-                Eliminate fee leakage.{' '}
-                <span className="text-[#82cb15]">Run your entire gym in one sleek app.</span>
-              </h1>
-
-              <p className="text-base sm:text-lg text-zinc-300 max-w-xl mx-auto lg:mx-0 leading-relaxed">
-                Replace paper registers and messy spreadsheets. Fixia GMS automates QR reception
-                check-ins, direct UPI renewals, 1-tap WhatsApp reminders, group class spots, and
-                trainer PT sessions — built for fast Indian clubs.
-              </p>
-
-              <div className="flex flex-col sm:flex-row items-center justify-center lg:justify-start gap-3 pt-1">
-                <button
-                  type="button"
-                  onClick={() => openAuthModal('signup', 'all_in_one')}
-                  className="w-full sm:w-auto h-12 px-7 rounded-xl bg-[#82cb15] hover:bg-[#75b812] text-[#0a0c10] font-semibold text-base inline-flex items-center justify-center gap-2 transition-all shadow-lg shadow-[#82cb15]/20 cursor-pointer"
-                >
-                  Start 14-Day Free Trial
-                  <ArrowRight className="h-4 w-4" aria-hidden="true" />
-                </button>
-                <a
-                  href="https://wa.me/919999999999?text=Hi%20Fixia%20GMS%20team%2C%20I%20want%20to%20book%20a%20live%20demo%20for%20my%20gym."
-                  target="_blank"
-                  rel="noreferrer"
-                  className="w-full sm:w-auto h-12 px-6 rounded-xl border border-[#25d366]/40 bg-[#12151c] hover:border-[#25d366] text-white font-medium text-base inline-flex items-center justify-center gap-2 transition-colors"
-                >
-                  <MessageCircle className="h-4 w-4 text-[#25d366]" aria-hidden="true" />
-                  Book Live Demo
-                </a>
-              </div>
-
-              <div className="flex flex-wrap items-center justify-center lg:justify-start gap-x-6 gap-y-2 pt-2 text-xs text-zinc-400">
-                <span className="inline-flex items-center gap-1.5">
-                  <CheckCircle2 className="h-4 w-4 text-[#82cb15]" />
-                  No credit card required
-                </span>
-                <span className="inline-flex items-center gap-1.5">
-                  <CheckCircle2 className="h-4 w-4 text-[#82cb15]" />
-                  ₹4,999 one-time setup + ₹999/mo
-                </span>
-                <span className="inline-flex items-center gap-1.5">
-                  <CheckCircle2 className="h-4 w-4 text-[#82cb15]" />
-                  Zero GST ever
-                </span>
-              </div>
-            </div>
-
-            {/* Hero Right Showcase */}
-            <div className="lg:col-span-6 relative">
-              <div className="relative rounded-2xl border border-zinc-800 bg-[#12151c] p-2 sm:p-3 shadow-2xl">
-                <img
-                  src={heroShowcaseImg}
-                  alt="Fixia GMS gym management dashboard and mobile member QR pass showcase"
-                  fetchPriority="high"
-                  decoding="async"
-                  className="w-full h-auto rounded-xl object-cover"
-                />
-
-                {/* Floating Stat Pill Top Left */}
-                <div className="hidden sm:flex items-center gap-3 rounded-xl border border-zinc-700/80 bg-[#0a0c10]/95 backdrop-blur-md px-3.5 py-2.5 shadow-xl absolute -top-4 -left-4">
-                  <span className="h-9 w-9 rounded-lg bg-[#82cb15]/15 text-[#82cb15] flex items-center justify-center shrink-0">
-                    <TrendingUp className="h-4 w-4" />
-                  </span>
-                  <div>
-                    <p className="text-[11px] text-zinc-400">Monthly Fee Collection</p>
-                    <p className="text-sm font-bold font-mono tabular-nums text-white">
-                      ₹1,84,500 collected
-                    </p>
-                  </div>
+          <div className="relative max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-12 pb-12 sm:pt-16 sm:pb-16 space-y-12">
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-center">
+              {/* Hero Left Copy */}
+              <motion.div
+                initial={{ opacity: 0, y: 16 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.45, ease: 'easeOut' }}
+                className="lg:col-span-6 space-y-6 text-center lg:text-left"
+              >
+                <div className="inline-flex items-center gap-2.5 rounded-full border border-[#82cb15]/35 bg-white/[0.06] backdrop-blur-md px-4 py-1.5 text-xs font-semibold text-[#9ef01a] shadow-sm">
+                  <span className="h-2 w-2 rounded-full bg-[#82cb15] animate-pulse" aria-hidden="true" />
+                  <span>Gym Operating System for India · 14-Day Free Trial</span>
                 </div>
 
-                {/* Floating Stat Pill Bottom Right */}
-                <div className="hidden sm:flex items-center gap-2.5 rounded-xl border border-[#25d366]/40 bg-[#0a0c10]/95 backdrop-blur-md px-3.5 py-2.5 shadow-xl absolute -bottom-4 -right-3">
-                  <span className="h-8 w-8 rounded-lg bg-[#25d366]/15 text-[#25d366] flex items-center justify-center shrink-0">
-                    <MessageCircle className="h-4 w-4" />
+                <h1 className="text-4xl sm:text-5xl lg:text-[3.45rem] font-extrabold tracking-tight leading-[1.06] text-white">
+                  Stop fee leakage.{' '}
+                  <span className="bg-gradient-to-r from-[#9ef01a] via-[#82cb15] to-[#25d366] bg-clip-text text-transparent">
+                    Run your entire gym in one sleek app.
                   </span>
-                  <div>
-                    <p className="text-[11px] text-zinc-400">WhatsApp Retention</p>
-                    <p className="text-xs font-semibold text-white">
-                      12 expiring members alerted
-                    </p>
+                </h1>
+
+                <p className="text-base sm:text-lg text-zinc-300 max-w-xl mx-auto lg:mx-0 leading-relaxed">
+                  Ditch paper registers and messy spreadsheets. Automate QR reception check-ins,
+                  collect direct bank UPI renewals at 0% cut, send 1-tap WhatsApp expiry alerts, and
+                  track group classes &amp; trainer PT splits.
+                </p>
+
+                <div className="flex flex-col sm:flex-row items-center justify-center lg:justify-start gap-3 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => openAuthModal('signup', 'all_in_one')}
+                    className="w-full sm:w-auto h-12 px-7 rounded-xl bg-[#82cb15] hover:bg-[#8ee017] text-[#0a0c10] font-bold text-base inline-flex items-center justify-center gap-2 transition-all shadow-[0_12px_32px_-6px_rgba(130,203,21,0.55)] hover:-translate-y-0.5 cursor-pointer"
+                  >
+                    Start 14-Day Free Trial
+                    <ArrowRight className="h-4 w-4" aria-hidden="true" />
+                  </button>
+                  <a
+                    href="https://wa.me/919999999999?text=Hi%20Fixia%20GMS%20team%2C%20I%20want%20to%20book%20a%20live%20demo%20for%20my%20gym."
+                    target="_blank"
+                    rel="noreferrer"
+                    className="w-full sm:w-auto h-12 px-6 rounded-xl border border-[#25d366]/45 bg-white/[0.06] backdrop-blur-md hover:bg-[#25d366]/15 hover:border-[#25d366] text-white font-semibold text-base inline-flex items-center justify-center gap-2 transition-all"
+                  >
+                    <MessageCircle className="h-4 w-4 text-[#25d366]" aria-hidden="true" />
+                    Book Live Demo
+                  </a>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-center lg:justify-start gap-x-5 gap-y-2 pt-1 text-xs text-zinc-300">
+                  <span className="inline-flex items-center gap-1.5">
+                    <CheckCircle2 className="h-4 w-4 text-[#82cb15]" />
+                    Setup in 60 seconds
+                  </span>
+                  <span className="inline-flex items-center gap-1.5">
+                    <CheckCircle2 className="h-4 w-4 text-[#82cb15]" />
+                    ₹4,999 one-time setup + ₹999/mo
+                  </span>
+                  <span className="inline-flex items-center gap-1.5">
+                    <CheckCircle2 className="h-4 w-4 text-[#82cb15]" />
+                    Zero GST ever
+                  </span>
+                </div>
+              </motion.div>
+
+              {/* Hero Right Showcase */}
+              <motion.div
+                initial={{ opacity: 0, y: 18 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.55, delay: 0.08, ease: 'easeOut' }}
+                className="lg:col-span-6 relative"
+              >
+                <div
+                  aria-hidden="true"
+                  className="absolute -inset-2 rounded-[28px] bg-gradient-to-tr from-[#82cb15]/25 via-transparent to-[#25d366]/20 blur-2xl opacity-75 pointer-events-none"
+                />
+                <div className="relative rounded-2xl border border-white/15 bg-[#0c0f15]/90 backdrop-blur-xl shadow-[0_28px_80px_-15px_rgba(0,0,0,0.85)]">
+                  {/* Slim App Stage Bar */}
+                  <div className="flex items-center justify-between px-4 py-2.5 border-b border-white/10 text-[11px]">
+                    <div className="flex items-center gap-2 text-zinc-400">
+                      <span className="flex items-center gap-1" aria-hidden="true">
+                        <span className="h-2 w-2 rounded-full bg-zinc-600" />
+                        <span className="h-2 w-2 rounded-full bg-zinc-600" />
+                        <span className="h-2 w-2 rounded-full bg-zinc-600" />
+                      </span>
+                      <span className="font-medium text-zinc-300">Fixia GMS · Live Club Workspace</span>
+                    </div>
+                    <span className="inline-flex items-center gap-1 rounded-full bg-[#82cb15]/15 border border-[#82cb15]/30 px-2.5 py-0.5 font-semibold text-[#9ef01a]">
+                      <Zap className="h-3 w-3" aria-hidden="true" />
+                      0% UPI Fee
+                    </span>
                   </div>
+
+                  <div className="p-2 sm:p-3">
+                    <img
+                      src={heroShowcaseImg}
+                      alt="Fixia GMS gym management dashboard and mobile member QR pass showcase"
+                      fetchPriority="high"
+                      decoding="async"
+                      className="w-full h-auto rounded-xl object-cover"
+                    />
+                  </div>
+
+                  {/* Floating Stat Pill Top Left */}
+                  <div className="hidden sm:flex items-center gap-3 rounded-xl border border-white/15 bg-[#0a0c10]/92 backdrop-blur-md px-3.5 py-2.5 shadow-2xl absolute -top-5 -left-4">
+                    <span className="h-9 w-9 rounded-lg bg-[#82cb15]/15 text-[#82cb15] flex items-center justify-center shrink-0">
+                      <TrendingUp className="h-4 w-4" />
+                    </span>
+                    <div>
+                      <p className="text-[11px] text-zinc-400">Monthly Fee Collection</p>
+                      <p className="text-sm font-bold font-mono tabular-nums text-white">
+                        ₹1,84,500 collected
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* Floating Stat Pill Bottom Left (keeps bottom-right iPhone QR pass clear) */}
+                  <div className="hidden sm:flex items-center gap-2.5 rounded-xl border border-[#25d366]/40 bg-[#0a0c10]/92 backdrop-blur-md px-3.5 py-2.5 shadow-2xl absolute -bottom-4 -left-3">
+                    <span className="h-8 w-8 rounded-lg bg-[#25d366]/15 text-[#25d366] flex items-center justify-center shrink-0">
+                      <MessageCircle className="h-4 w-4" />
+                    </span>
+                    <div>
+                      <p className="text-[11px] text-zinc-400">WhatsApp Retention</p>
+                      <p className="text-xs font-semibold text-white">
+                        12 expiring members alerted
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              </motion.div>
+            </div>
+
+            {/* Bottom Hero Quick-Highlight Strip */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2">
+              <div className="rounded-xl border border-white/10 bg-white/[0.04] backdrop-blur-md px-4 py-3 flex items-center gap-3">
+                <span className="h-9 w-9 rounded-lg bg-[#82cb15]/15 text-[#82cb15] flex items-center justify-center shrink-0">
+                  <QrCode className="h-4 w-4" aria-hidden="true" />
+                </span>
+                <div>
+                  <p className="text-xs font-bold text-white">QR Pass Reception</p>
+                  <p className="text-[11px] text-zinc-400">Skip ₹15,000 fingerprint hardware</p>
+                </div>
+              </div>
+              <div className="rounded-xl border border-white/10 bg-white/[0.04] backdrop-blur-md px-4 py-3 flex items-center gap-3">
+                <span className="h-9 w-9 rounded-lg bg-[#82cb15]/15 text-[#82cb15] flex items-center justify-center shrink-0">
+                  <CreditCard className="h-4 w-4" aria-hidden="true" />
+                </span>
+                <div>
+                  <p className="text-xs font-bold text-white">Direct Bank UPI</p>
+                  <p className="text-[11px] text-zinc-400">Keep 100% of every member renewal</p>
+                </div>
+              </div>
+              <div className="rounded-xl border border-white/10 bg-white/[0.04] backdrop-blur-md px-4 py-3 flex items-center gap-3">
+                <span className="h-9 w-9 rounded-lg bg-[#25d366]/15 text-[#25d366] flex items-center justify-center shrink-0">
+                  <MessageCircle className="h-4 w-4" aria-hidden="true" />
+                </span>
+                <div>
+                  <p className="text-xs font-bold text-white">1-Tap WhatsApp Alerts</p>
+                  <p className="text-[11px] text-zinc-400">Recover expiring passes before churn</p>
                 </div>
               </div>
             </div>
           </div>
-        </div>
-      </section>
+        </section>
+      </MotionConfig>
 
       {/* Built For Every Club Strip */}
       <section className="border-b border-zinc-200 dark:border-zinc-800/80 bg-white dark:bg-[#12151c]">

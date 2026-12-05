@@ -1,47 +1,47 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
   <url>
-    <loc>https://fixia.in/</loc>
+    <loc>https://gms.fixia.in/</loc>
     <changefreq>weekly</changefreq>
     <priority>1.0</priority>
   </url>
   <url>
-    <loc>https://fixia.in/features</loc>
+    <loc>https://gms.fixia.in/features</loc>
     <changefreq>weekly</changefreq>
     <priority>0.9</priority>
   </url>
   <url>
-    <loc>https://fixia.in/for-gyms</loc>
+    <loc>https://gms.fixia.in/for-gyms</loc>
     <changefreq>weekly</changefreq>
     <priority>0.9</priority>
   </url>
   <url>
-    <loc>https://fixia.in/pricing</loc>
+    <loc>https://gms.fixia.in/pricing</loc>
     <changefreq>weekly</changefreq>
     <priority>0.9</priority>
   </url>
   <url>
-    <loc>https://fixia.in/faq</loc>
+    <loc>https://gms.fixia.in/faq</loc>
     <changefreq>monthly</changefreq>
     <priority>0.8</priority>
   </url>
   <url>
-    <loc>https://fixia.in/contact</loc>
+    <loc>https://gms.fixia.in/contact</loc>
     <changefreq>monthly</changefreq>
     <priority>0.7</priority>
   </url>
   <url>
-    <loc>https://fixia.in/terms</loc>
+    <loc>https://gms.fixia.in/terms</loc>
     <changefreq>yearly</changefreq>
     <priority>0.4</priority>
   </url>
   <url>
-    <loc>https://fixia.in/privacy</loc>
+    <loc>https://gms.fixia.in/privacy</loc>
     <changefreq>yearly</changefreq>
     <priority>0.4</priority>
   </url>
   <url>
-    <loc>https://fixia.in/refund-policy</loc>
+    <loc>https://gms.fixia.in/refund-policy</loc>
     <changefreq>yearly</changefreq>
     <priority>0.4</priority>
   </url>
