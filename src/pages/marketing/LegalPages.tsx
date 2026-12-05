@@ -35,9 +35,14 @@ function LegalShell({ title, updated, children }: LegalShellProps) {
             <Link to="/refund-policy" className="hover:text-[#82cb15]">
               Refund &amp; Cancellation Policy
             </Link>
-            <a href="mailto:support@fixia.in" className="ml-auto text-[#65a30d] dark:text-[#82cb15]">
-              support@fixia.in
-            </a>
+            <div className="ml-auto flex items-center gap-4">
+              <a href="tel:+917017936338" className="text-zinc-600 dark:text-zinc-300 hover:text-[#82cb15]">
+                +91 70179 36338
+              </a>
+              <a href="mailto:support@fixia.in" className="text-[#65a30d] dark:text-[#82cb15]">
+                support@fixia.in
+              </a>
+            </div>
           </div>
         </div>
       </div>

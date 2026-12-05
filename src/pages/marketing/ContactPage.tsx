@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from 'react';
-import { CheckCircle2, Loader2, Mail, MessageCircle, Send } from 'lucide-react';
+import { CheckCircle2, Loader2, Mail, Phone, Send } from 'lucide-react';
+import { WhatsAppIcon } from '../../components/WhatsAppIcon';
 
 export function ContactPage() {
   const [name, setName] = useState('');
@@ -84,20 +85,35 @@ export function ContactPage() {
             </a>
 
             <a
-              href="https://wa.me/919999999999?text=Hi%20Fixia%20GMS%20team%2C%20I%20would%20like%20help%20onboarding%20my%20gym."
+              href="tel:+917017936338"
+              className="flex items-center gap-3.5 rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#12151c] p-4 hover:border-[#82cb15] transition-colors"
+            >
+              <span className="h-10 w-10 rounded-xl bg-[#82cb15]/15 text-[#65a30d] dark:text-[#82cb15] flex items-center justify-center shrink-0">
+                <Phone className="h-5 w-5" />
+              </span>
+              <div>
+                <p className="text-xs text-zinc-500">Call Onboarding Desk</p>
+                <p className="text-sm font-semibold font-mono text-zinc-950 dark:text-white">
+                  +91 70179 36338
+                </p>
+              </div>
+            </a>
+
+            <a
+              href="https://wa.me/917017936338?text=Hi%20Fixia%20GMS%20team%2C%20I%20would%20like%20help%20onboarding%20my%20gym."
               target="_blank"
               rel="noreferrer"
               className="flex items-center gap-3.5 rounded-2xl border border-[#25d366]/30 bg-[#25d366]/10 p-4 hover:border-[#25d366] transition-colors"
             >
               <span className="h-10 w-10 rounded-xl bg-[#25d366] text-[#0a0c10] flex items-center justify-center shrink-0">
-                <MessageCircle className="h-5 w-5" />
+                <WhatsAppIcon className="h-5 w-5" />
               </span>
               <div>
                 <p className="text-xs text-[#15803d] dark:text-[#25d366] font-medium">
-                  Fastest Response
+                  Fastest Response on WhatsApp
                 </p>
                 <p className="text-sm font-semibold text-zinc-950 dark:text-white">
-                  Chat on WhatsApp for a 10-min Demo
+                  Chat +91 70179 36338 for a 10-min Demo
                 </p>
               </div>
             </a>

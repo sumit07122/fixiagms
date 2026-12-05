@@ -11,6 +11,7 @@ import {
   X,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
+import { WhatsAppIcon } from '../WhatsAppIcon';
 import type { SaasPaymentType, Tenant } from '../../types/schema';
 import { computeSubscriptionCheckoutAmount } from '../../utils/tenant';
 
@@ -621,12 +622,22 @@ export function SaasCheckoutModal({
           </div>
         )}
 
-        <div className="flex items-center justify-between gap-2 pt-2 border-t border-zinc-200 dark:border-zinc-800 text-[11px] text-zinc-500">
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-zinc-200 dark:border-zinc-800 text-[11px] text-zinc-500">
           <span className="inline-flex items-center gap-1.5">
             <ShieldCheck className="h-3.5 w-3.5 text-[#82cb15]" />
             Verified server-side pricing · Zero hidden fees
           </span>
-          <span>support@fixia.in</span>
+          <a
+            href={`https://wa.me/917017936338?text=${encodeURIComponent(
+              `Hi Fixia GMS support, I paid for ${tenant.name} (UPI: fixiagms@nyes) and need activation help.`,
+            )}`}
+            target="_blank"
+            rel="noreferrer"
+            className="inline-flex items-center gap-1.5 font-medium text-[#15803d] dark:text-[#25d366] hover:underline"
+          >
+            <WhatsAppIcon className="h-3.5 w-3.5" />
+            <span>+91 70179 36338</span>
+          </a>
         </div>
       </div>
     </div>

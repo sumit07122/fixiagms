@@ -104,3 +104,62 @@ export function verifyUpiWebhookSignature(
 ): boolean {
   return verifyHmacSha256Hex(rawBody, signature, secret);
 }
+
+export interface MicroGatewayOrderParams {
+  orderId: string;
+  amount: number;
+  customerMobile?: string;
+  redirectUrl: string;
+  note?: string;
+}
+
+export interface MicroGatewayOrderResult {
+  paymentUrl: string;
+  providerOrderId?: string;
+}
+
+/**
+ * Optional zero-fee Indian UPI micro-gateway adapter (Pay0 / ZapUPI / UPIGateway).
+ * Uses `UPI_GATEWAY_CREATE_URL` + `UPI_GATEWAY_API_KEY` when configured; otherwise
+ * Fixia GMS uses direct NPCI QR + deep links to `fixiagms@nyes` with zero API keys.
+ */
+export async function createMicroGatewayUpiOrder(
+  params: MicroGatewayOrderParams,
+): Promise<MicroGatewayOrderResult | null> {
+  const createUrl = process.env.UPI_GATEWAY_CREATE_URL?.trim();
+  const apiKey = process.env.UPI_GATEWAY_API_KEY?.trim();
+  if (!createUrl || !apiKey) {
+    return null;
+  }
+
+  const res = await fetch(createUrl, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      user_token: apiKey,
+      amount: String(Math.round(params.amount)),
+      order_id: params.orderId,
+      customer_mobile: (params.customerMobile || '7017936338').replace(/\D+/g, '').slice(-10),
+      redirect_url: params.redirectUrl,
+      remark1: (params.note || 'Fixia GMS Subscription').slice(0, 50),
+    }),
+  });
+
+  if (!res.ok) {
+    return null;
+  }
+
+  const data = (await res.json().catch(() => ({}))) as {
+    result?: { payment_url?: string; orderId?: string };
+    payment_url?: string;
+  };
+  const paymentUrl = data.result?.payment_url || data.payment_url;
+  if (!paymentUrl) {
+    return null;
+  }
+
+  return {
+    paymentUrl,
+    providerOrderId: data.result?.orderId || params.orderId,
+  };
+}

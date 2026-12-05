@@ -6,7 +6,6 @@ import {
   CheckCircle2,
   CreditCard,
   Dumbbell,
-  MessageCircle,
   QrCode,
   Receipt,
   ShieldCheck,
@@ -18,6 +17,8 @@ import { motion, MotionConfig } from 'motion/react';
 import { Link, useOutletContext } from 'react-router-dom';
 import heroShowcaseImg from '../../assets/images/hero_fixia_gms_showcase.webp';
 import heroDarkStudioBg from '../../assets/images/hero_dark_studio_bg.webp';
+import { WhatsAppIcon } from '../../components/WhatsAppIcon';
+import { FeeLeakageCalculator } from '../../components/marketing/FeeLeakageCalculator';
 import type { MarketingOutletContext } from '../../components/marketing/MarketingLayout';
 
 const LAUNCH_STEPS = [
@@ -173,12 +174,12 @@ export function HomePage() {
                     <ArrowRight className="h-4 w-4" aria-hidden="true" />
                   </button>
                   <a
-                    href="https://wa.me/919999999999?text=Hi%20Fixia%20GMS%20team%2C%20I%20want%20to%20book%20a%20live%20demo%20for%20my%20gym."
+                    href="https://wa.me/917017936338?text=Hi%20Fixia%20GMS%20team%2C%20I%20want%20to%20book%20a%20live%20demo%20for%20my%20gym."
                     target="_blank"
                     rel="noreferrer"
                     className="w-full sm:w-auto h-12 px-6 rounded-xl border border-[#25d366]/45 bg-white/[0.06] backdrop-blur-md hover:bg-[#25d366]/15 hover:border-[#25d366] text-white font-semibold text-base inline-flex items-center justify-center gap-2 transition-all"
                   >
-                    <MessageCircle className="h-4 w-4 text-[#25d366]" aria-hidden="true" />
+                    <WhatsAppIcon className="h-4 w-4 text-[#25d366]" />
                     Book Live Demo
                   </a>
                 </div>
@@ -253,7 +254,7 @@ export function HomePage() {
                   {/* Floating Stat Pill Bottom Left (keeps bottom-right iPhone QR pass clear) */}
                   <div className="hidden sm:flex items-center gap-2.5 rounded-xl border border-[#25d366]/40 bg-[#0a0c10]/92 backdrop-blur-md px-3.5 py-2.5 shadow-2xl absolute -bottom-4 -left-3">
                     <span className="h-8 w-8 rounded-lg bg-[#25d366]/15 text-[#25d366] flex items-center justify-center shrink-0">
-                      <MessageCircle className="h-4 w-4" />
+                      <WhatsAppIcon className="h-4 w-4" />
                     </span>
                     <div>
                       <p className="text-[11px] text-zinc-400">WhatsApp Retention</p>
@@ -288,7 +289,7 @@ export function HomePage() {
               </div>
               <div className="rounded-xl border border-white/10 bg-white/[0.04] backdrop-blur-md px-4 py-3 flex items-center gap-3">
                 <span className="h-9 w-9 rounded-lg bg-[#25d366]/15 text-[#25d366] flex items-center justify-center shrink-0">
-                  <MessageCircle className="h-4 w-4" aria-hidden="true" />
+                  <WhatsAppIcon className="h-4 w-4" />
                 </span>
                 <div>
                   <p className="text-xs font-bold text-white">1-Tap WhatsApp Alerts</p>
@@ -468,7 +469,7 @@ export function HomePage() {
                   <>
                     <div className="flex items-center justify-between text-xs text-zinc-400">
                       <span className="inline-flex items-center gap-1.5">
-                        <MessageCircle className="h-4 w-4 text-[#25d366]" />
+                        <WhatsAppIcon className="h-4 w-4 text-[#25d366]" />
                         1-Tap Renewal Reminder
                       </span>
                       <span className="font-mono text-[#25d366]">WhatsApp Ready</span>
@@ -547,6 +548,9 @@ export function HomePage() {
           </div>
         </div>
       </section>
+
+      {/* ROI Calculator & Legacy Comparison */}
+      <FeeLeakageCalculator onStartTrial={() => openAuthModal('signup', 'all_in_one')} />
 
       {/* Bottom Pricing CTA Banner */}
       <section className="py-16 sm:py-24">

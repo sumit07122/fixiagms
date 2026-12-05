@@ -51,12 +51,52 @@
         }
       }
     </script>
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "FAQPage",
+        "mainEntity": [
+          {
+            "@type": "Question",
+            "name": "How does Fixia GMS pricing work and is there GST?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Every gym starts with a free 14-day trial. After the trial, there is a one-time onboarding fee of ₹4,999 (which includes setup and your first 30 days active), followed by a flat ₹999/month. Zero GST and zero member caps."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "How do my gym members pay membership fees online?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Enter your gym UPI ID in Settings. Members pay directly via UPI QR or deep link inside their app, submit their 12-digit UTR number, and you approve in one click with money settling directly to your bank account."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "Do I need expensive biometric hardware?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "No hardware is required. Every member receives a Digital QR Pass on their phone that reception scans using any phone or webcam."
+            }
+          }
+        ]
+      }
+    </script>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
       href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400..700;1,9..40,400..700&family=IBM+Plex+Mono:wght@400;500;600&family=Lexend:wght@400;500;600;700;800&display=swap"
       rel="stylesheet"
+      media="print"
+      onload="this.media='all'"
     />
+    <noscript>
+      <link
+        href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400..700;1,9..40,400..700&family=IBM+Plex+Mono:wght@400;500;600&family=Lexend:wght@400;500;600;700;800&display=swap"
+        rel="stylesheet"
+      />
+    </noscript>
   </head>
   <body class="bg-slate-50 text-zinc-950 dark:bg-[#0a0c10] dark:text-zinc-50 antialiased selection:bg-[#82cb15]/25 selection:text-zinc-950 dark:selection:text-lime-200">
     <div id="root"></div>

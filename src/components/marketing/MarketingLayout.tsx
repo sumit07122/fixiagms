@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation } from 'react-router-dom';
-import { Dumbbell, Menu, MessageCircle, X } from 'lucide-react';
+import { Dumbbell, Menu, Phone, X } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { ThemeToggle } from '../ThemeToggle';
 import { AuthCard } from '../auth/AuthCard';
+import { WhatsAppIcon } from '../WhatsAppIcon';
 
 export interface MarketingOutletContext {
   openAuthModal: (mode: 'signin' | 'signup', plan?: 'all_in_one' | 'starter' | 'pro') => void;
@@ -256,13 +257,20 @@ export function MarketingLayout() {
                   support@fixia.in
                 </a>
                 <a
-                  href="https://wa.me/919999999999?text=Hi%20Fixia%20GMS%20team%2C%20I%20would%20like%20a%20demo%20for%20my%20gym."
+                  href="tel:+917017936338"
+                  className="inline-flex items-center gap-1.5 hover:text-[#65a30d] dark:hover:text-[#82cb15] transition-colors"
+                >
+                  <Phone className="h-3.5 w-3.5" aria-hidden="true" />
+                  +91 70179 36338
+                </a>
+                <a
+                  href="https://wa.me/917017936338?text=Hi%20Fixia%20GMS%20team%2C%20I%20would%20like%20a%20demo%20for%20my%20gym."
                   target="_blank"
                   rel="noreferrer"
                   className="inline-flex items-center gap-1.5 text-[#15803d] dark:text-[#25d366] hover:underline"
                 >
-                  <MessageCircle className="h-3.5 w-3.5" aria-hidden="true" />
-                  WhatsApp Onboarding Help
+                  <WhatsAppIcon className="h-3.5 w-3.5" />
+                  WhatsApp Onboarding (+91 70179 36338)
                 </a>
               </div>
             </div>
@@ -314,6 +322,18 @@ export function MarketingLayout() {
           </div>
         </div>
       </footer>
+
+      {/* Floating WhatsApp Quick Chat */}
+      <a
+        href="https://wa.me/917017936338?text=Hi%20Fixia%20GMS%20team%2C%20I%20want%20to%20start%20my%2014-day%20free%20trial%20for%20my%20gym."
+        target="_blank"
+        rel="noreferrer"
+        aria-label="Chat on WhatsApp with Fixia GMS support at +91 70179 36338"
+        className="fixed bottom-5 right-5 z-40 h-12 sm:h-11 px-3.5 sm:px-4 rounded-full bg-[#25d366] hover:bg-[#20bd5a] text-[#0a0c10] font-bold text-xs sm:text-sm inline-flex items-center gap-2 shadow-xl shadow-[#25d366]/30 transition-transform hover:-translate-y-0.5"
+      >
+        <WhatsAppIcon className="h-5 w-5 shrink-0" />
+        <span className="hidden sm:inline">WhatsApp Demo</span>
+      </a>
 
       {/* Auth Modal */}
       {isModalVisible && (

@@ -54,7 +54,7 @@ const DEFAULT_PLATFORM_CONFIG: PlatformBillingConfig = {
   onboardingFeeInr: SAAS_FLAT_PRICING_INR.onboardingFeeInr,
   monthlyFeeInr: SAAS_FLAT_PRICING_INR.monthlyFeeInr,
   supportEmail: 'support@fixia.in',
-  supportPhone: '+91 99999 99999',
+  supportPhone: '+91 70179 36338',
   registeredAddress: 'Bengaluru, Karnataka, India',
 };
 
