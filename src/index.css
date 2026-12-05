@@ -191,6 +191,56 @@
   background: rgba(130, 203, 21, 0.5);
 }
 
+/* Smooth Biomechanical Motion Keyframes for Muscle Explorer SVG Diagrams */
+@keyframes fixiaPress {
+  0%, 100% { transform: translateY(10px); }
+  50% { transform: translateY(-6px); }
+}
+
+@keyframes fixiaDip {
+  0%, 100% { transform: translateY(-4px); }
+  50% { transform: translateY(8px); }
+}
+
+@keyframes fixiaPulldown {
+  0%, 100% { transform: translateY(-6px); }
+  50% { transform: translateY(14px); }
+}
+
+@keyframes fixiaRowPull {
+  0%, 100% { transform: translateX(-10px); }
+  50% { transform: translateX(8px); }
+}
+
+@keyframes fixiaSquatCycle {
+  0%, 100% { transform: translateY(-4px); }
+  50% { transform: translateY(9px); }
+}
+
+@keyframes fixiaCalfLift {
+  0%, 100% { transform: translateY(4px); }
+  50% { transform: translateY(-7px); }
+}
+
+@keyframes fixiaLateralSweep {
+  0%, 100% { transform: translateY(9px) scaleY(0.92); }
+  50% { transform: translateY(-4px) scaleY(1.02); }
+}
+
+@keyframes fixiaArmCurl {
+  0%, 100% { transform: translateY(6px); }
+  50% { transform: translateY(-7px); }
+}
+
+.motion-vertical-press { animation: fixiaPress 2.6s ease-in-out infinite; }
+.motion-vertical-dip { animation: fixiaDip 2.6s ease-in-out infinite; }
+.motion-pulldown { animation: fixiaPulldown 2.6s ease-in-out infinite; }
+.motion-row-pull { animation: fixiaRowPull 2.5s ease-in-out infinite; }
+.motion-squat-cycle { animation: fixiaSquatCycle 2.8s ease-in-out infinite; }
+.motion-calf-lift { animation: fixiaCalfLift 2.2s ease-in-out infinite; }
+.motion-lateral-sweep { animation: fixiaLateralSweep 2.4s ease-in-out infinite; transform-origin: 120px 68px; }
+.motion-arm-curl { animation: fixiaArmCurl 2.3s ease-in-out infinite; }
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;

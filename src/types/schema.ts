@@ -590,6 +590,59 @@ export interface WorkoutLog {
   updatedAt: Timestamp | string;
 }
 
+export interface PersonalWorkoutExercise {
+  exerciseId: string;
+  name: string;
+  targetMuscle: string;
+  equipment: string;
+  sets: number;
+  reps: string;
+  rest: string;
+  notes?: string | null;
+}
+
+export interface PersonalWorkout {
+  id: string;
+  tenantId: string;
+  memberId: string;
+  memberUid: string;
+  title: string;
+  focusGroups: string[];
+  exercises: PersonalWorkoutExercise[];
+  createdAt: Timestamp | string;
+  updatedAt?: Timestamp | string | null;
+}
+
+export interface PersonalWorkoutSetLog {
+  reps: number;
+  weightKg: number;
+  completed: boolean;
+}
+
+export interface PersonalWorkoutExerciseLog {
+  exerciseId: string;
+  name: string;
+  targetMuscle: string;
+  sets: PersonalWorkoutSetLog[];
+}
+
+export interface PersonalWorkoutLog {
+  id: string;
+  tenantId: string;
+  memberId: string;
+  memberUid: string;
+  personalWorkoutId: string;
+  workoutTitle: string;
+  dateIso: string;
+  durationMinutes: number;
+  totalVolumeKg: number;
+  completedSets: number;
+  totalSets: number;
+  musclesTrained: string[];
+  entries: PersonalWorkoutExerciseLog[];
+  createdAt: Timestamp | string;
+}
+
 export interface TenantSlug {
   tenantId: string;
   slug: string;

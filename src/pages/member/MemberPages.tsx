@@ -326,6 +326,32 @@ export function MemberPassPage() {
         </GlassCard>
       )}
 
+      {/* Interactive Muscle Explorer Quick-Launch Card */}
+      <Link
+        to="/member/muscles"
+        className="glass-card rounded-3xl p-4 sm:p-5 flex items-center justify-between gap-4 group hover:border-[#82CB15]/50 transition-all"
+      >
+        <div className="flex items-center gap-3.5 min-w-0">
+          <span className="h-12 w-12 rounded-2xl bg-[#82CB15]/15 border border-[#82CB15]/30 text-[#4D7C0F] dark:text-[#82CB15] flex items-center justify-center shrink-0">
+            <Activity className="h-5 w-5" aria-hidden="true" />
+          </span>
+          <div className="min-w-0">
+            <p className="text-[10px] font-bold uppercase tracking-widest text-[#4D7C0F] dark:text-[#82CB15]">
+              Interactive Anatomy
+            </p>
+            <h3 className="text-sm sm:text-base font-bold tracking-tight truncate">
+              Muscle Explorer &amp; Workout Builder
+            </h3>
+            <p className="text-xs text-[#525E56] dark:text-[#9AA39C] truncate">
+              Tap 20 muscle regions, watch animated form guides &amp; log personal routines
+            </p>
+          </div>
+        </div>
+        <span className="h-10 w-10 rounded-2xl bg-[#82CB15] text-[#0A0C10] flex items-center justify-center shrink-0 group-hover:translate-x-0.5 transition-transform shadow-sm shadow-[#82CB15]/25">
+          <ArrowRight className="h-4 w-4" aria-hidden="true" />
+        </span>
+      </Link>
+
       {/* Unified Today Snapshot Hub — Nutrition, Store & Group Classes */}
       {(() => {
         const todayLog = nutritionLogs.find((l) => l.dateIso === todayIso);

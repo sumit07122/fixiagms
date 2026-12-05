@@ -11,7 +11,7 @@ export interface MarketingOutletContext {
 
 const NAV_LINKS = [
   { to: '/features', label: 'Features' },
-  { to: '/for-gyms', label: 'For Gyms' },
+  { to: '/for-gyms', label: 'Portals' },
   { to: '/pricing', label: 'Pricing' },
   { to: '/faq', label: 'FAQ' },
   { to: '/contact', label: 'Contact' },
@@ -127,17 +127,12 @@ export function MarketingLayout() {
       <header className="sticky top-0 z-40 pt-safe px-3 sm:px-5 pt-2.5 pb-1">
         <div className="max-w-7xl mx-auto glass-chrome rounded-2xl h-15 px-3.5 sm:px-5 flex items-center justify-between gap-4">
           <Link to="/" className="flex items-center gap-2.5 shrink-0 focus:outline-none">
-            <span className="h-9 w-9 rounded-xl bg-[#0A0C10] dark:bg-[#82CB15] text-[#82CB15] dark:text-[#0A0C10] flex items-center justify-center shrink-0 shadow-sm shadow-[#82CB15]/25">
+            <span className="h-8 w-8 rounded-xl bg-[#0A0C10] dark:bg-[#82CB15] text-[#82CB15] dark:text-[#0A0C10] flex items-center justify-center shrink-0 shadow-sm shadow-[#82CB15]/25">
               <Dumbbell className="h-4 w-4" aria-hidden="true" />
             </span>
-            <div className="leading-none">
-              <span className="font-display font-bold text-base tracking-tight whitespace-nowrap block">
-                Fixia GymOS
-              </span>
-              <span className="text-[10px] font-medium text-[#525E56] dark:text-[#9AA39C] tracking-wide">
-                Fitness Operating System
-              </span>
-            </div>
+            <span className="font-display font-bold text-base tracking-tight whitespace-nowrap">
+              Fixia GymOS
+            </span>
           </Link>
 
           <nav aria-label="Primary navigation" className="hidden md:flex items-center gap-6">
@@ -159,18 +154,18 @@ export function MarketingLayout() {
             ))}
           </nav>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-4 shrink-0">
             <button
               type="button"
               onClick={() => openAuthModal('signin')}
-              className="hidden sm:inline-flex items-center justify-center h-9 px-3.5 rounded-xl bg-black/[0.04] dark:bg-white/[0.06] border border-black/10 dark:border-white/10 text-sm font-semibold text-[#0A0C10] dark:text-[#F5F7F5] hover:border-[#82CB15]/45 transition-colors cursor-pointer whitespace-nowrap"
+              className="hidden sm:inline-flex items-center text-sm font-medium text-[#525E56] dark:text-[#9AA39C] hover:text-[#0A0C10] dark:hover:text-[#F5F7F5] transition-colors cursor-pointer whitespace-nowrap"
             >
-              Sign In
+              Sign in
             </button>
             <button
               type="button"
               onClick={() => openAuthModal('signup', 'all_in_one')}
-              className="hidden sm:inline-flex items-center justify-center h-9 px-4 rounded-xl bg-[#82CB15] hover:bg-[#73b610] text-[#0A0C10] text-sm font-bold transition-colors cursor-pointer whitespace-nowrap shadow-sm shadow-[#82CB15]/25"
+              className="hidden sm:inline-flex items-center justify-center h-9 px-4 rounded-xl bg-[#82CB15] hover:bg-[#91df1d] text-[#080B0A] text-sm font-bold transition-colors cursor-pointer whitespace-nowrap shadow-sm shadow-[#82CB15]/25"
             >
               Start Free Trial
             </button>
@@ -231,56 +226,54 @@ export function MarketingLayout() {
         <Outlet context={{ openAuthModal } satisfies MarketingOutletContext} />
       </main>
 
-      {/* Footer */}
-      <footer className="border-t border-zinc-200 dark:border-zinc-800/80 bg-white dark:bg-[#0a0c10]">
+      {/* Minimal Footer */}
+      <footer className="border-t border-black/[0.08] dark:border-white/[0.08] bg-white dark:bg-[#080B0A]">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12 space-y-8">
           <div className="grid grid-cols-1 md:grid-cols-4 gap-8">
             <div className="md:col-span-2 space-y-3">
               <Link to="/" className="flex items-center gap-2.5 w-fit">
-                <span className="h-8 w-8 rounded-lg bg-[#0a0c10] dark:bg-[#82cb15] text-[#82cb15] dark:text-[#0a0c10] flex items-center justify-center">
+                <span className="h-8 w-8 rounded-xl bg-[#0A0C10] dark:bg-[#82CB15] text-[#82CB15] dark:text-[#0A0C10] flex items-center justify-center">
                   <Dumbbell className="h-4 w-4" aria-hidden="true" />
                 </span>
-                <span className="font-display font-bold text-base tracking-tight">Fixia GMS</span>
+                <span className="font-display font-bold text-base tracking-tight">Fixia GymOS</span>
               </Link>
-              <p className="text-sm text-zinc-600 dark:text-zinc-400 max-w-md leading-relaxed">
-                Complete Gym Management System built for modern fitness clubs in India — member
-                attendance, UPI fee collection, WhatsApp renewals, group classes &amp; trainer
-                scheduling in one simple app.
+              <p className="text-sm text-[#525E56] dark:text-[#9AA39C] max-w-sm leading-relaxed">
+                Your gym. One powerful system for memberships, UPI billing, trainers, and workouts.
               </p>
-              <div className="flex flex-wrap items-center gap-4 pt-1 text-xs font-medium text-zinc-600 dark:text-zinc-400">
+              <div className="flex flex-wrap items-center gap-4 pt-1 text-xs font-medium text-[#525E56] dark:text-[#9AA39C]">
                 <a
                   href="mailto:support@fixia.in"
-                  className="hover:text-[#65a30d] dark:hover:text-[#82cb15] transition-colors"
+                  className="hover:text-[#4D7C0F] dark:hover:text-[#82CB15] transition-colors"
                 >
                   support@fixia.in
                 </a>
                 <a
                   href="tel:+917017936338"
-                  className="inline-flex items-center gap-1.5 hover:text-[#65a30d] dark:hover:text-[#82cb15] transition-colors"
+                  className="inline-flex items-center gap-1.5 hover:text-[#4D7C0F] dark:hover:text-[#82CB15] transition-colors"
                 >
                   <Phone className="h-3.5 w-3.5" aria-hidden="true" />
                   +91 70179 36338
                 </a>
                 <a
-                  href="https://wa.me/917017936338?text=Hi%20Fixia%20GMS%20team%2C%20I%20would%20like%20a%20demo%20for%20my%20gym."
+                  href="https://wa.me/917017936338?text=Hi%20Fixia%20GymOS%20team%2C%20I%20would%20like%20a%20demo%20for%20my%20gym."
                   target="_blank"
                   rel="noreferrer"
-                  className="inline-flex items-center gap-1.5 text-[#15803d] dark:text-[#25d366] hover:underline"
+                  className="inline-flex items-center gap-1.5 text-[#15803d] dark:text-[#20D477] hover:underline"
                 >
                   <WhatsAppIcon className="h-3.5 w-3.5" />
-                  WhatsApp Onboarding (+91 70179 36338)
+                  WhatsApp Support
                 </a>
               </div>
             </div>
 
             <div className="space-y-2.5 text-sm">
-              <p className="font-semibold text-zinc-950 dark:text-zinc-100">Product</p>
-              <ul className="space-y-2 text-zinc-600 dark:text-zinc-400">
+              <p className="font-semibold text-[#0A0C10] dark:text-[#F5F7F5]">Product</p>
+              <ul className="space-y-2 text-[#525E56] dark:text-[#9AA39C]">
                 {NAV_LINKS.map((item) => (
                   <li key={item.to}>
                     <Link
                       to={item.to}
-                      className="hover:text-zinc-950 dark:hover:text-white transition-colors"
+                      className="hover:text-[#0A0C10] dark:hover:text-[#F5F7F5] transition-colors"
                     >
                       {item.label}
                     </Link>
@@ -290,22 +283,22 @@ export function MarketingLayout() {
             </div>
 
             <div className="space-y-2.5 text-sm">
-              <p className="font-semibold text-zinc-950 dark:text-zinc-100">Legal &amp; Billing</p>
-              <ul className="space-y-2 text-zinc-600 dark:text-zinc-400">
+              <p className="font-semibold text-[#0A0C10] dark:text-[#F5F7F5]">Legal</p>
+              <ul className="space-y-2 text-[#525E56] dark:text-[#9AA39C]">
                 <li>
-                  <Link to="/terms" className="hover:text-zinc-950 dark:hover:text-white transition-colors">
+                  <Link to="/terms" className="hover:text-[#0A0C10] dark:hover:text-[#F5F7F5] transition-colors">
                     Terms of Service
                   </Link>
                 </li>
                 <li>
-                  <Link to="/privacy" className="hover:text-zinc-950 dark:hover:text-white transition-colors">
+                  <Link to="/privacy" className="hover:text-[#0A0C10] dark:hover:text-[#F5F7F5] transition-colors">
                     Privacy Policy
                   </Link>
                 </li>
                 <li>
                   <Link
                     to="/refund-policy"
-                    className="hover:text-zinc-950 dark:hover:text-white transition-colors"
+                    className="hover:text-[#0A0C10] dark:hover:text-[#F5F7F5] transition-colors"
                   >
                     Refund &amp; Cancellation
                   </Link>
@@ -314,9 +307,9 @@ export function MarketingLayout() {
             </div>
           </div>
 
-          <div className="pt-6 border-t border-zinc-200 dark:border-zinc-800/80 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-zinc-500 dark:text-zinc-400">
-            <p>© {new Date().getFullYear()} Fixia GMS (Gym Management System). All rights reserved.</p>
-            <p>Flat ₹4,999 one-time setup + ₹999/mo · Zero GST · 14-day free trial</p>
+          <div className="pt-6 border-t border-black/[0.06] dark:border-white/[0.08] flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-[#525E56] dark:text-[#9AA39C]">
+            <p>© {new Date().getFullYear()} Fixia GymOS. All rights reserved.</p>
+            <p>₹4,999 one-time setup + ₹999/mo · Zero GST · 14-day free trial</p>
           </div>
         </div>
       </footer>

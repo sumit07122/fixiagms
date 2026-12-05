@@ -362,6 +362,7 @@ function AppRoutes() {
           <Route path="pass" element={<MemberPassPage />} />
           <Route path="classes" element={<MemberClassesPage />} />
           <Route path="workouts" element={<WorkoutsPage />} />
+          <Route path="muscles" element={<WorkoutsPage initialSection="muscles" />} />
           <Route path="nutrition" element={<MemberNutritionPage />} />
           <Route path="store" element={<MemberStorePage />} />
           <Route path="plans" element={<MemberPlansPage />} />

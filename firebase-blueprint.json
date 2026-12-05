@@ -977,6 +977,43 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["tenantId", "memberId", "memberUid", "dateIso", "calorieTarget", "proteinTargetG", "carbsTargetG", "fatsTargetG", "waterTargetL", "waterLoggedL", "meals", "supplementsTaken", "updatedAt"]
+    },
+    "PersonalWorkout": {
+      "title": "PersonalWorkout",
+      "description": "Member-created personal workout routine built from the Interactive Muscle Explorer, isolated from trainer-assigned plans.",
+      "type": "object",
+      "properties": {
+        "tenantId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "memberId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "memberUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "focusGroups": { "type": "array" },
+        "exercises": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["tenantId", "memberId", "memberUid", "title", "focusGroups", "exercises", "createdAt"]
+    },
+    "PersonalWorkoutLog": {
+      "title": "PersonalWorkoutLog",
+      "description": "Member personal workout session completion log with recorded sets, reps, weights, and total training volume.",
+      "type": "object",
+      "properties": {
+        "tenantId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "memberId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "memberUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "personalWorkoutId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "workoutTitle": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "dateIso": { "type": "string", "minLength": 10, "maxLength": 10 },
+        "durationMinutes": { "type": "number" },
+        "totalVolumeKg": { "type": "number" },
+        "completedSets": { "type": "number" },
+        "totalSets": { "type": "number" },
+        "musclesTrained": { "type": "array" },
+        "entries": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["tenantId", "memberId", "memberUid", "personalWorkoutId", "workoutTitle", "dateIso", "durationMinutes", "totalVolumeKg", "completedSets", "totalSets", "musclesTrained", "entries", "createdAt"]
     }
   },
   "firestore": {
@@ -1091,6 +1128,14 @@
     "/tenants/{tenantId}/nutritionLogs/{logId}": {
       "schema": { "$ref": "#/entities/NutritionLog" },
       "description": "Member daily meal, macro, hydration, and supplement compliance logs."
+    },
+    "/tenants/{tenantId}/personalWorkouts/{workoutId}": {
+      "schema": { "$ref": "#/entities/PersonalWorkout" },
+      "description": "Member-built personal workout routines created via Muscle Explorer (isolated from trainer-assigned workouts)."
+    },
+    "/tenants/{tenantId}/personalWorkoutLogs/{logId}": {
+      "schema": { "$ref": "#/entities/PersonalWorkoutLog" },
+      "description": "Member personal workout history with logged sets, reps, weights, and training volume."
     },
     "/saasPayments/{paymentId}": {
       "schema": { "$ref": "#/entities/SaasPayment" },

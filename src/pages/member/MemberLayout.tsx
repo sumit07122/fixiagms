@@ -4,6 +4,7 @@ import { CalendarClock, CreditCard, Dumbbell, Layers, ShoppingBag, User, Utensil
 import {
   addDoc,
   collection,
+  deleteDoc,
   doc,
   onSnapshot,
   query,
@@ -30,6 +31,10 @@ import type {
   NutritionLog,
   NutritionMealEntry,
   Payment,
+  PersonalWorkout,
+  PersonalWorkoutExercise,
+  PersonalWorkoutExerciseLog,
+  PersonalWorkoutLog,
   Plan,
   PtSession,
   StoreCategory,
@@ -101,10 +106,33 @@ export interface MemberCartEntry {
   quantity: number;
 }
 
+export interface SavePersonalWorkoutInput {
+  id?: string;
+  title: string;
+  focusGroups: string[];
+  exercises: PersonalWorkoutExercise[];
+}
+
+export interface LogPersonalWorkoutSessionInput {
+  personalWorkoutId: string;
+  workoutTitle: string;
+  durationMinutes: number;
+  totalVolumeKg: number;
+  completedSets: number;
+  totalSets: number;
+  musclesTrained: string[];
+  entries: PersonalWorkoutExerciseLog[];
+}
+
 export interface MemberOutletContext {
   plans: Plan[];
   memberRecord: Member | null;
   activeWorkout: WorkoutPlan | null;
+  personalWorkouts: PersonalWorkout[];
+  personalWorkoutLogs: PersonalWorkoutLog[];
+  savePersonalWorkout: (input: SavePersonalWorkoutInput) => Promise<PersonalWorkout>;
+  deletePersonalWorkout: (workoutId: string) => Promise<void>;
+  logPersonalWorkoutSession: (input: LogPersonalWorkoutSessionInput) => Promise<PersonalWorkoutLog>;
   classes: GymClass[];
   classBookings: ClassBooking[];
   classWaitlists: ClassWaitlist[];
@@ -149,6 +177,13 @@ const MEMBER_QUICK_ACTIONS: ShellQuickAction[] = [
     hint: '1-tap check-in, check-out, and club directions',
     icon: CreditCard,
     to: '/member/pass',
+  },
+  {
+    id: 'member-muscles',
+    label: 'Explore Muscles & Build Workout',
+    hint: 'Interactive anatomy, exercise form & personal routines',
+    icon: Dumbbell,
+    to: '/member/muscles',
   },
   {
     id: 'member-nutrition',
@@ -206,6 +241,8 @@ export function MemberLayout() {
   const [storeItems, setStoreItems] = useState<StoreItem[]>([]);
   const [storeOrders, setStoreOrders] = useState<StoreOrder[]>([]);
   const [nutritionLogs, setNutritionLogs] = useState<NutritionLog[]>([]);
+  const [personalWorkouts, setPersonalWorkouts] = useState<PersonalWorkout[]>([]);
+  const [personalWorkoutLogs, setPersonalWorkoutLogs] = useState<PersonalWorkoutLog[]>([]);
   const [cart, setCart] = useState<MemberCartEntry[]>([]);
   const [isPreviewFallbackMember, setIsPreviewFallbackMember] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -486,6 +523,77 @@ export function MemberLayout() {
           updatedAt: nowIso,
         },
       ]);
+      setPersonalWorkouts([
+        {
+          id: 'pw_prev_push',
+          tenantId,
+          memberId: 'mem_rohan',
+          memberUid: 'dev-preview-user',
+          title: 'Upper Push Focus',
+          focusGroups: ['Chest', 'Shoulders', 'Arms'],
+          exercises: [
+            {
+              exerciseId: 'incline-db-press',
+              name: 'Incline Dumbbell Press',
+              targetMuscle: 'upper_chest',
+              equipment: 'Dumbbell',
+              sets: 4,
+              reps: '8–10',
+              rest: '90s',
+            },
+            {
+              exerciseId: 'db-lateral-raise',
+              name: 'Dumbbell Lateral Raise',
+              targetMuscle: 'side_delts',
+              equipment: 'Dumbbell',
+              sets: 4,
+              reps: '12–15',
+              rest: '60s',
+            },
+            {
+              exerciseId: 'cable-tricep-pushdown',
+              name: 'Cable Rope Triceps Pushdown',
+              targetMuscle: 'triceps',
+              equipment: 'Cable',
+              sets: 3,
+              reps: '12–15',
+              rest: '60s',
+            },
+          ],
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        },
+      ]);
+      setPersonalWorkoutLogs([
+        {
+          id: 'pwl_prev_1',
+          tenantId,
+          memberId: 'mem_rohan',
+          memberUid: 'dev-preview-user',
+          personalWorkoutId: 'pw_prev_push',
+          workoutTitle: 'Upper Push Focus',
+          dateIso: addDaysToIsoDate(todayIso, -2),
+          durationMinutes: 46,
+          totalVolumeKg: 4280,
+          completedSets: 11,
+          totalSets: 11,
+          musclesTrained: ['upper_chest', 'side_delts', 'triceps'],
+          entries: [
+            {
+              exerciseId: 'incline-db-press',
+              name: 'Incline Dumbbell Press',
+              targetMuscle: 'upper_chest',
+              sets: [
+                { reps: 10, weightKg: 24, completed: true },
+                { reps: 10, weightKg: 24, completed: true },
+                { reps: 9, weightKg: 26, completed: true },
+                { reps: 8, weightKg: 26, completed: true },
+              ],
+            },
+          ],
+          createdAt: `${addDaysToIsoDate(todayIso, -2)}T18:30:00.000Z`,
+        },
+      ]);
       setIsPreviewFallbackMember(false);
       setLoading(false);
       setWorkoutsLoading(false);
@@ -510,6 +618,8 @@ export function MemberLayout() {
       setStoreItems([]);
       setStoreOrders([]);
       setNutritionLogs([]);
+      setPersonalWorkouts([]);
+      setPersonalWorkoutLogs([]);
       setIsPreviewFallbackMember(false);
       setLoading(false);
       setWorkoutsLoading(false);
@@ -831,6 +941,46 @@ export function MemberLayout() {
       () => {},
     );
 
+    const personalWorkoutsSource = canListTenantMembers
+      ? query(
+          collection(db, 'tenants', tenantId, 'personalWorkouts'),
+          where('memberId', '==', targetPayMemberId),
+        )
+      : query(
+          collection(db, 'tenants', tenantId, 'personalWorkouts'),
+          where('memberUid', '==', firebaseUser.uid),
+        );
+
+    const unsubPersonalWorkouts = onSnapshot(
+      personalWorkoutsSource,
+      (snap) => {
+        setPersonalWorkouts(
+          snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<PersonalWorkout, 'id'>) })),
+        );
+      },
+      () => {},
+    );
+
+    const personalWorkoutLogsSource = canListTenantMembers
+      ? query(
+          collection(db, 'tenants', tenantId, 'personalWorkoutLogs'),
+          where('memberId', '==', targetPayMemberId),
+        )
+      : query(
+          collection(db, 'tenants', tenantId, 'personalWorkoutLogs'),
+          where('memberUid', '==', firebaseUser.uid),
+        );
+
+    const unsubPersonalWorkoutLogs = onSnapshot(
+      personalWorkoutLogsSource,
+      (snap) => {
+        setPersonalWorkoutLogs(
+          snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<PersonalWorkoutLog, 'id'>) })),
+        );
+      },
+      () => {},
+    );
+
     return () => {
       unsubWorkouts();
       unsubClasses();
@@ -845,6 +995,8 @@ export function MemberLayout() {
       unsubStoreItems();
       unsubStoreOrders();
       unsubNutritionLogs();
+      unsubPersonalWorkouts();
+      unsubPersonalWorkoutLogs();
     };
   }, [firebaseUser, tenantId, canListTenantMembers, effectiveMemberId, isDevPreviewSession]);
 
@@ -1583,6 +1735,157 @@ export function MemberLayout() {
     [tenantId, memberRecord?.id, firebaseUser, isDevPreviewSession],
   );
 
+  const savePersonalWorkout = useCallback(
+    async (input: SavePersonalWorkoutInput): Promise<PersonalWorkout> => {
+      if (!tenantId) throw new Error('Active gym workspace is missing.');
+      const cleanTitle = input.title.trim();
+      if (cleanTitle.length < 2) {
+        throw new Error('Give your personal workout a title (at least 2 characters).');
+      }
+      const targetMemberId = memberRecord?.id || firebaseUser?.uid || 'mem_rohan';
+      const targetMemberUid = firebaseUser?.uid || 'dev-preview-user';
+      const nowIso = new Date().toISOString();
+
+      if (isDevPreviewSession) {
+        const id = input.id || `pw_${Date.now().toString(36)}`;
+        const next: PersonalWorkout = {
+          id,
+          tenantId,
+          memberId: targetMemberId,
+          memberUid: targetMemberUid,
+          title: cleanTitle,
+          focusGroups: input.focusGroups.slice(0, 10),
+          exercises: input.exercises.slice(0, 25),
+          createdAt:
+            personalWorkouts.find((w) => w.id === id)?.createdAt ?? nowIso,
+          updatedAt: nowIso,
+        };
+        setPersonalWorkouts((prev) => [next, ...prev.filter((w) => w.id !== id)]);
+        return next;
+      }
+
+      if (!firebaseUser) {
+        throw new Error('Sign in with your verified member account to save personal workouts.');
+      }
+
+      if (input.id) {
+        const existing = personalWorkouts.find((w) => w.id === input.id);
+        await updateDoc(doc(db, 'tenants', tenantId, 'personalWorkouts', input.id), {
+          title: cleanTitle,
+          focusGroups: input.focusGroups.slice(0, 10),
+          exercises: input.exercises.slice(0, 25),
+          updatedAt: serverTimestamp(),
+        });
+        return {
+          id: input.id,
+          tenantId,
+          memberId: existing?.memberId ?? targetMemberId,
+          memberUid: existing?.memberUid ?? firebaseUser.uid,
+          title: cleanTitle,
+          focusGroups: input.focusGroups.slice(0, 10),
+          exercises: input.exercises.slice(0, 25),
+          createdAt: existing?.createdAt ?? nowIso,
+          updatedAt: nowIso,
+        };
+      }
+
+      const payload = {
+        tenantId,
+        memberId: targetMemberId,
+        memberUid: firebaseUser.uid,
+        title: cleanTitle,
+        focusGroups: input.focusGroups.slice(0, 10),
+        exercises: input.exercises.slice(0, 25),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      };
+      const ref = await addDoc(collection(db, 'tenants', tenantId, 'personalWorkouts'), payload);
+      return {
+        id: ref.id,
+        tenantId,
+        memberId: targetMemberId,
+        memberUid: firebaseUser.uid,
+        title: cleanTitle,
+        focusGroups: input.focusGroups.slice(0, 10),
+        exercises: input.exercises.slice(0, 25),
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
+    },
+    [tenantId, memberRecord?.id, firebaseUser, isDevPreviewSession, personalWorkouts],
+  );
+
+  const deletePersonalWorkout = useCallback(
+    async (workoutId: string) => {
+      if (!tenantId) return;
+      if (isDevPreviewSession) {
+        setPersonalWorkouts((prev) => prev.filter((w) => w.id !== workoutId));
+        return;
+      }
+      if (!firebaseUser) return;
+      await deleteDoc(doc(db, 'tenants', tenantId, 'personalWorkouts', workoutId));
+    },
+    [tenantId, isDevPreviewSession, firebaseUser],
+  );
+
+  const logPersonalWorkoutSession = useCallback(
+    async (input: LogPersonalWorkoutSessionInput): Promise<PersonalWorkoutLog> => {
+      if (!tenantId) throw new Error('Active gym workspace is missing.');
+      const targetMemberId = memberRecord?.id || firebaseUser?.uid || 'mem_rohan';
+      const targetMemberUid = firebaseUser?.uid || 'dev-preview-user';
+      const todayIso = formatLocalDateIso();
+      const nowIso = new Date().toISOString();
+
+      if (isDevPreviewSession) {
+        const entry: PersonalWorkoutLog = {
+          id: `pwl_${Date.now().toString(36)}`,
+          tenantId,
+          memberId: targetMemberId,
+          memberUid: targetMemberUid,
+          personalWorkoutId: input.personalWorkoutId,
+          workoutTitle: input.workoutTitle,
+          dateIso: todayIso,
+          durationMinutes: Math.max(1, Math.round(input.durationMinutes)),
+          totalVolumeKg: Math.max(0, Math.round(input.totalVolumeKg)),
+          completedSets: Math.max(0, input.completedSets),
+          totalSets: Math.max(0, input.totalSets),
+          musclesTrained: input.musclesTrained.slice(0, 20),
+          entries: input.entries.slice(0, 25),
+          createdAt: nowIso,
+        };
+        setPersonalWorkoutLogs((prev) => [entry, ...prev]);
+        return entry;
+      }
+
+      if (!firebaseUser) {
+        throw new Error('Sign in with your verified member account to log workout sessions.');
+      }
+
+      const payload = {
+        tenantId,
+        memberId: targetMemberId,
+        memberUid: firebaseUser.uid,
+        personalWorkoutId: input.personalWorkoutId,
+        workoutTitle: input.workoutTitle.trim().slice(0, 120),
+        dateIso: todayIso,
+        durationMinutes: Math.max(1, Math.min(600, Math.round(input.durationMinutes))),
+        totalVolumeKg: Math.max(0, Math.min(500000, Math.round(input.totalVolumeKg))),
+        completedSets: Math.max(0, Math.min(200, input.completedSets)),
+        totalSets: Math.max(0, Math.min(200, input.totalSets)),
+        musclesTrained: input.musclesTrained.slice(0, 20),
+        entries: input.entries.slice(0, 25),
+        createdAt: serverTimestamp(),
+      };
+      const ref = await addDoc(collection(db, 'tenants', tenantId, 'personalWorkoutLogs'), payload);
+      return {
+        id: ref.id,
+        ...payload,
+        createdAt: nowIso,
+      };
+    },
+    [tenantId, memberRecord?.id, firebaseUser, isDevPreviewSession],
+  );
+
   const cartItemCount = useMemo(
     () => cart.reduce((sum, entry) => sum + entry.quantity, 0),
     [cart],
@@ -1611,9 +1914,16 @@ export function MemberLayout() {
       {
         id: 'mem-nav-workouts',
         group: 'Navigation',
-        title: 'Workouts, Rest Timer & 1RM',
-        subtitle: activeWorkout ? activeWorkout.planTitle : 'Assigned coaching program',
+        title: 'Workouts, Muscle Explorer & My Routines',
+        subtitle: activeWorkout ? activeWorkout.planTitle : 'Trainer plans & personal workouts',
         to: '/member/workouts',
+      },
+      {
+        id: 'mem-nav-muscles',
+        group: 'Quick Actions',
+        title: 'Interactive Muscle Explorer',
+        subtitle: 'Tap 20 muscle regions & build personal workouts',
+        to: '/member/muscles',
       },
       {
         id: 'mem-nav-nutrition',
@@ -1719,6 +2029,11 @@ export function MemberLayout() {
           plans,
           memberRecord,
           activeWorkout,
+          personalWorkouts,
+          personalWorkoutLogs,
+          savePersonalWorkout,
+          deletePersonalWorkout,
+          logPersonalWorkoutSession,
           classes,
           classBookings,
           classWaitlists,

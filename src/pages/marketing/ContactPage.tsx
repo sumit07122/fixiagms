@@ -81,16 +81,15 @@ export function ContactPage() {
         {/* Left Info Column */}
         <div className="lg:col-span-5 space-y-6">
           <div className="space-y-3">
-            <p className="text-xs font-semibold uppercase tracking-widest text-[#4D7C0F] dark:text-[#82CB15]">
+            <p className="text-xs font-semibold text-[#4D7C0F] dark:text-[#82CB15]">
               Onboarding &amp; Support
             </p>
-            <h1 className="text-3xl sm:text-4xl font-bold tracking-tight text-zinc-950 dark:text-[#F5F7F5]">
-              Talk to the Fixia GMS team
+            <h1 className="text-3xl sm:text-4xl font-extrabold tracking-[-0.03em] text-[#0A0C10] dark:text-[#F5F7F5]">
+              Talk to the Fixia GymOS team.
             </h1>
-            <p className="text-sm sm:text-base text-zinc-600 dark:text-[#9AA39C] leading-relaxed">
-              Want a live walkthrough, help importing your current Excel member list, or assistance
-              setting up your club&apos;s UPI renewals? Leave your details and we will call back the
-              same day.
+            <p className="text-sm sm:text-base text-[#525E56] dark:text-[#9AA39C] leading-relaxed">
+              Need a 10-minute walkthrough, CSV member import help, or direct UPI setup? Leave your
+              details and we will call back the same day.
             </p>
           </div>
 
