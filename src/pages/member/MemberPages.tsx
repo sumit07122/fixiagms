@@ -51,9 +51,9 @@ export function MemberPassPage() {
             : 'Active';
 
   return (
-    <div className="space-y-5">
+    <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 lg:gap-6 items-start">
       {/* Hero Membership Card */}
-      <section className="rounded-2xl bg-[#0a0c10] text-zinc-50 border border-zinc-800 p-5 space-y-5">
+      <section className="lg:col-span-6 rounded-2xl bg-[#0a0c10] text-zinc-50 border border-zinc-800 p-5 sm:p-6 space-y-5">
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">
             <p className="text-xs font-medium text-[#82cb15] truncate">{gymName}</p>
@@ -131,31 +131,33 @@ export function MemberPassPage() {
         </div>
       </section>
 
-      <Link
-        to="/member/plans"
-        className="w-full h-11 rounded-xl bg-[#82cb15] hover:bg-[#75b812] text-[#0a0c10] text-sm font-semibold flex items-center justify-center gap-2 transition-colors"
-      >
-        <Layers className="h-4 w-4" aria-hidden="true" />
-        <span>View Plans &amp; Pay Online</span>
-        <ArrowRight className="h-4 w-4" aria-hidden="true" />
-      </Link>
+      <div className="lg:col-span-6 space-y-4">
+        <Link
+          to="/member/plans"
+          className="w-full h-11 rounded-xl bg-[#82cb15] hover:bg-[#75b812] text-[#0a0c10] text-sm font-semibold flex items-center justify-center gap-2 transition-colors"
+        >
+          <Layers className="h-4 w-4" aria-hidden="true" />
+          <span>View Plans &amp; Pay Online</span>
+          <ArrowRight className="h-4 w-4" aria-hidden="true" />
+        </Link>
 
-      {validity?.category === 'pending' && (
-        <div className="rounded-xl border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 p-3.5 text-xs text-amber-900 dark:text-amber-200">
-          Your member profile is registered with <span className="font-semibold">{gymName}</span>.
-          Choose a membership plan or visit the front desk to activate QR check-ins.
+        {validity?.category === 'pending' && (
+          <div className="rounded-xl border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 p-3.5 text-xs text-amber-900 dark:text-amber-200">
+            Your member profile is registered with <span className="font-semibold">{gymName}</span>.
+            Choose a membership plan or visit the front desk to activate QR check-ins.
+          </div>
+        )}
+
+        {isPreviewFallbackMember && (
+          <div className="rounded-xl border border-[#82cb15]/40 bg-[#82cb15]/10 p-3.5 text-xs text-zinc-800 dark:text-zinc-200">
+            Previewing pass for active gym member <span className="font-semibold">{memberName}</span>.
+          </div>
+        )}
+
+        <div className="rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#12151c] p-4 flex items-center gap-3 text-xs text-zinc-600 dark:text-zinc-400">
+          <ShieldCheck className="h-4 w-4 text-[#65a30d] dark:text-[#82cb15] shrink-0" />
+          <span>Your entry pass stays available even with weak gym Wi-Fi.</span>
         </div>
-      )}
-
-      {isPreviewFallbackMember && (
-        <div className="rounded-xl border border-[#82cb15]/40 bg-[#82cb15]/10 p-3.5 text-xs text-zinc-800 dark:text-zinc-200">
-          Previewing pass for active gym member <span className="font-semibold">{memberName}</span>.
-        </div>
-      )}
-
-      <div className="rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#12151c] p-4 flex items-center gap-3 text-xs text-zinc-600 dark:text-zinc-400">
-        <ShieldCheck className="h-4 w-4 text-[#65a30d] dark:text-[#82cb15] shrink-0" />
-        <span>Your entry pass stays available even with weak gym Wi-Fi.</span>
       </div>
     </div>
   );
@@ -286,31 +288,33 @@ export function MemberPlansPage() {
           Loading gym plans...
         </div>
       ) : activePlans.length > 0 ? (
-        <div className="space-y-3">
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
           {activePlans.map((plan) => (
             <div
               key={plan.id}
-              className="rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#12151c] p-4 space-y-3"
+              className="rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#12151c] p-4 sm:p-5 flex flex-col justify-between gap-3"
             >
-              <div className="flex items-start justify-between gap-2">
-                <div>
-                  <h3 className="text-sm font-bold">{plan.name}</h3>
-                  <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5 font-mono tabular-nums">
-                    {plan.durationDays} days
-                  </p>
+              <div className="space-y-3">
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <h3 className="text-sm font-bold">{plan.name}</h3>
+                    <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5 font-mono tabular-nums">
+                      {plan.durationDays} days
+                    </p>
+                  </div>
+                  <span className="text-base font-bold font-mono tabular-nums text-[#65a30d] dark:text-[#82cb15] shrink-0">
+                    {formatCurrency(plan.price, plan.currency)}
+                  </span>
                 </div>
-                <span className="text-base font-bold font-mono tabular-nums text-[#65a30d] dark:text-[#82cb15]">
-                  {formatCurrency(plan.price, plan.currency)}
-                </span>
+                <p className="text-xs text-zinc-600 dark:text-zinc-400 leading-relaxed">
+                  {plan.description}
+                </p>
               </div>
-              <p className="text-xs text-zinc-600 dark:text-zinc-400 leading-relaxed">
-                {plan.description}
-              </p>
               {gymHasUpi && (
                 <button
                   type="button"
                   onClick={() => void startMemberUpiOrder(plan)}
-                  className="w-full h-9 rounded-lg bg-[#82cb15] hover:bg-[#75b812] text-[#0a0c10] text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                  className="w-full h-9 rounded-lg bg-[#82cb15] hover:bg-[#75b812] text-[#0a0c10] text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer mt-1"
                 >
                   <QrCode className="h-3.5 w-3.5" />
                   Pay via UPI ({formatCurrency(plan.price, plan.currency)})
@@ -338,7 +342,7 @@ export function MemberPlansPage() {
           onClick={() => setCheckoutPlan(null)}
         >
           <div
-            className="w-full max-w-sm rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#12151c] p-5 space-y-4 shadow-2xl"
+            className="w-full max-w-sm max-h-[90vh] overflow-y-auto rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#12151c] p-5 space-y-4 shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-start justify-between gap-2">
@@ -450,7 +454,7 @@ export function MemberProfilePage() {
   const { profile, tenant, logout } = useAuth();
 
   return (
-    <div className="space-y-5">
+    <div className="max-w-2xl space-y-5">
       <div>
         <h2 className="text-xl font-bold tracking-tight">Profile</h2>
         <p className="text-xs text-zinc-600 dark:text-zinc-400 mt-0.5">

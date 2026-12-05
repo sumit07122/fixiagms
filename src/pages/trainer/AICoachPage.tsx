@@ -232,10 +232,12 @@ export function AICoachPage() {
         </div>
       )}
 
+      {/* Responsive 2-column split on desktop: Form on left, Plan output on right */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 lg:gap-6 items-start">
       {/* Input Form Card */}
       <form
         onSubmit={handleGeneratePlan}
-        className="rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-4 space-y-4"
+        className="lg:col-span-5 rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-4 sm:p-5 space-y-4"
       >
         {/* Member Selector */}
         <div className="space-y-1.5">
@@ -496,6 +498,8 @@ export function AICoachPage() {
         </button>
       </form>
 
+      {/* Right Column: Errors, Loading, or Generated Plan */}
+      <div className="lg:col-span-7 space-y-4">
       {/* Error State (No silent mock fallback) */}
       {generateError && (
         <div
@@ -521,7 +525,7 @@ export function AICoachPage() {
             <div className="h-4 w-2/3 rounded bg-zinc-200 dark:bg-zinc-800" />
             <div className="h-3 w-1/2 rounded bg-zinc-200 dark:bg-zinc-800" />
           </div>
-          <div className="grid grid-cols-4 gap-2">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
             {[1, 2, 3, 4].map((n) => (
               <div key={n} className="h-14 rounded-xl bg-zinc-100 dark:bg-zinc-800" />
             ))}
@@ -551,7 +555,7 @@ export function AICoachPage() {
               </h3>
             </div>
 
-            <div className="grid grid-cols-4 gap-2">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
               <div className="rounded-xl bg-zinc-900 border border-zinc-800 p-2.5 text-center">
                 <p className="text-[10px] text-zinc-400 flex items-center justify-center gap-1">
                   <Flame className="h-3 w-3 text-lime-400" aria-hidden="true" />
@@ -582,7 +586,7 @@ export function AICoachPage() {
             </div>
 
             {/* Action Buttons: Assign to Member & Send via WhatsApp */}
-            <div className="grid grid-cols-1 gap-2 pt-1">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
               <button
                 type="button"
                 onClick={handleAssignPlan}
@@ -618,7 +622,7 @@ export function AICoachPage() {
                   <span>Send via WhatsApp</span>
                 </a>
               ) : (
-                <p className="text-[11px] text-zinc-400 text-center pt-0.5">
+                <p className="sm:col-span-2 text-[11px] text-zinc-400 text-center pt-0.5">
                   Add a phone number on this member&apos;s profile to enable 1-tap WhatsApp sharing.
                 </p>
               )}
@@ -776,6 +780,17 @@ export function AICoachPage() {
           )}
         </section>
       )}
+      {!generatedPlan && !isGenerating && !generateError && (
+        <div className="hidden lg:flex flex-col items-center justify-center rounded-2xl border border-dashed border-zinc-300 dark:border-zinc-800 bg-white/60 dark:bg-zinc-900/40 p-10 text-center space-y-2.5">
+          <Bot className="h-9 w-9 text-[#82cb15]" aria-hidden="true" />
+          <p className="text-sm font-bold">Generated Workout &amp; Diet Preview</p>
+          <p className="text-xs text-zinc-500 max-w-sm">
+            Fill in your client&apos;s biometrics, goal, and dietary preference on the left, then click Generate to preview and assign their plan here.
+          </p>
+        </div>
+      )}
+      </div>
+      </div>
     </div>
   );
 }

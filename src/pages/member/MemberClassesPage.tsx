@@ -107,7 +107,7 @@ export function MemberClassesPage() {
           </p>
         </div>
       ) : (
-        <div className="space-y-3">
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
           {upcomingClasses.map((cls) => {
             const isBooked = bookedClassIds.has(cls.id);
             const spotsLeft = Math.max(0, cls.capacity - cls.bookedCount);
@@ -117,7 +117,7 @@ export function MemberClassesPage() {
             return (
               <div
                 key={cls.id}
-                className="rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#12151c] p-4 space-y-3"
+                className="rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#12151c] p-4 flex flex-col justify-between gap-3"
               >
                 <div className="flex items-start justify-between gap-2">
                   <div>

@@ -133,7 +133,7 @@ export function TrainerSessionsPage() {
 
       {/* Summary Hero Card */}
       <section className="rounded-2xl bg-[#0a0c10] border border-zinc-800 text-white p-5 space-y-4">
-        <div className="grid grid-cols-2 gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 items-center">
           <div>
             <p className="text-[11px] font-medium text-zinc-400 flex items-center gap-1">
               <Clock className="h-3.5 w-3.5 text-[#82cb15]" />
@@ -143,7 +143,7 @@ export function TrainerSessionsPage() {
               {todaysSessions.length}
             </p>
           </div>
-          <div className="border-l border-zinc-800 pl-4">
+          <div className="sm:border-l sm:border-zinc-800 sm:pl-4">
             <p className="text-[11px] font-medium text-zinc-400 flex items-center gap-1">
               <IndianRupee className="h-3.5 w-3.5 text-[#82cb15]" />
               Your Month Earnings (60%)
@@ -152,16 +152,15 @@ export function TrainerSessionsPage() {
               {formatCurrency(completedMonthlyEarnings.trainerTotal, currency)}
             </p>
           </div>
+          <Link
+            to="/trainer/ai-coach"
+            className="sm:col-span-2 lg:col-span-1 w-full h-10 px-4 rounded-xl bg-[#82cb15] hover:bg-[#75b812] text-[#0a0c10] text-xs sm:text-sm font-semibold flex items-center justify-center gap-2 transition-colors"
+          >
+            <Bot className="h-4 w-4 shrink-0" aria-hidden="true" />
+            <span className="truncate">Open Workout &amp; Diet Builder</span>
+            <ArrowRight className="h-4 w-4 shrink-0" aria-hidden="true" />
+          </Link>
         </div>
-
-        <Link
-          to="/trainer/ai-coach"
-          className="w-full h-10 rounded-xl bg-[#82cb15] hover:bg-[#75b812] text-[#0a0c10] text-xs sm:text-sm font-semibold flex items-center justify-center gap-2 transition-colors"
-        >
-          <Bot className="h-4 w-4" aria-hidden="true" />
-          <span>Open Workout &amp; Diet Builder</span>
-          <ArrowRight className="h-4 w-4" aria-hidden="true" />
-        </Link>
       </section>
 
       {/* PT Session List */}
@@ -181,71 +180,75 @@ export function TrainerSessionsPage() {
             </p>
           </div>
         ) : (
-          sortedSessions.map((session) => {
-            const split = calculatePtSplitAmounts(
-              session.sessionFee ?? 0,
-              session.trainerSplitPct ?? 60,
-            );
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+            {sortedSessions.map((session) => {
+              const split = calculatePtSplitAmounts(
+                session.sessionFee ?? 0,
+                session.trainerSplitPct ?? 60,
+              );
 
-            return (
-              <div
-                key={session.id}
-                className="rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#12151c] p-4 space-y-3"
-              >
-                <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <p className="font-bold text-sm">{session.memberName}</p>
-                    <p className="text-xs text-zinc-500">{session.focus}</p>
+              return (
+                <div
+                  key={session.id}
+                  className="rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#12151c] p-4 flex flex-col justify-between gap-3"
+                >
+                  <div className="space-y-3">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="font-bold text-sm truncate">{session.memberName}</p>
+                        <p className="text-xs text-zinc-500 truncate">{session.focus}</p>
+                      </div>
+                      <span
+                        className={[
+                          'px-2 py-0.5 rounded-full text-[11px] font-semibold capitalize shrink-0',
+                          session.status === 'completed'
+                            ? 'bg-[#82cb15]/15 text-[#4d7c0f] dark:text-[#82cb15]'
+                            : session.status === 'cancelled'
+                              ? 'bg-red-500/15 text-red-600'
+                              : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300',
+                        ].join(' ')}
+                      >
+                        {session.status}
+                      </span>
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs font-mono text-zinc-600 dark:text-zinc-400">
+                      <span>
+                        {session.sessionDate} · {session.startTime} ({session.durationMin}m)
+                      </span>
+                      <span>
+                        Fee {formatCurrency(session.sessionFee ?? 0, currency)} · Coach{' '}
+                        <strong className="text-zinc-950 dark:text-white">
+                          {formatCurrency(split.trainerShare, currency)}
+                        </strong>
+                      </span>
+                    </div>
                   </div>
-                  <span
-                    className={[
-                      'px-2 py-0.5 rounded-full text-[11px] font-semibold capitalize',
-                      session.status === 'completed'
-                        ? 'bg-[#82cb15]/15 text-[#4d7c0f] dark:text-[#82cb15]'
-                        : session.status === 'cancelled'
-                          ? 'bg-red-500/15 text-red-600'
-                          : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300',
-                    ].join(' ')}
-                  >
-                    {session.status}
-                  </span>
-                </div>
 
-                <div className="flex items-center justify-between text-xs font-mono text-zinc-600 dark:text-zinc-400">
-                  <span>
-                    {session.sessionDate} · {session.startTime} ({session.durationMin}m)
-                  </span>
-                  <span>
-                    Fee {formatCurrency(session.sessionFee ?? 0, currency)} · Coach{' '}
-                    <strong className="text-zinc-950 dark:text-white">
-                      {formatCurrency(split.trainerShare, currency)}
-                    </strong>
-                  </span>
+                  {session.status === 'scheduled' && (
+                    <div className="flex items-center gap-2 pt-2 border-t border-zinc-100 dark:border-zinc-800">
+                      <button
+                        type="button"
+                        onClick={() => void handleStatusUpdate(session.id, 'completed')}
+                        className="flex-1 h-8 rounded-lg bg-[#82cb15] text-[#0a0c10] text-xs font-semibold inline-flex items-center justify-center gap-1 cursor-pointer"
+                      >
+                        <CheckCircle2 className="h-3.5 w-3.5" />
+                        Mark Completed
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleStatusUpdate(session.id, 'cancelled')}
+                        className="h-8 px-3 rounded-lg border border-zinc-200 dark:border-zinc-700 text-red-500 text-xs font-medium inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <XCircle className="h-3.5 w-3.5" />
+                        Cancel
+                      </button>
+                    </div>
+                  )}
                 </div>
-
-                {session.status === 'scheduled' && (
-                  <div className="flex items-center gap-2 pt-1 border-t border-zinc-100 dark:border-zinc-800">
-                    <button
-                      type="button"
-                      onClick={() => void handleStatusUpdate(session.id, 'completed')}
-                      className="flex-1 h-8 rounded-lg bg-[#82cb15] text-[#0a0c10] text-xs font-semibold inline-flex items-center justify-center gap-1 cursor-pointer"
-                    >
-                      <CheckCircle2 className="h-3.5 w-3.5" />
-                      Mark Completed
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => void handleStatusUpdate(session.id, 'cancelled')}
-                      className="h-8 px-3 rounded-lg border border-zinc-200 dark:border-zinc-700 text-red-500 text-xs font-medium inline-flex items-center gap-1 cursor-pointer"
-                    >
-                      <XCircle className="h-3.5 w-3.5" />
-                      Cancel
-                    </button>
-                  </div>
-                )}
-              </div>
-            );
-          })
+              );
+            })}
+          </div>
         )}
       </div>
 
@@ -258,7 +261,7 @@ export function TrainerSessionsPage() {
           onClick={() => setModalOpen(false)}
         >
           <div
-            className="w-full max-w-sm rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#12151c] p-5 space-y-4 shadow-2xl"
+            className="w-full max-w-sm max-h-[90vh] overflow-y-auto rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#12151c] p-5 space-y-4 shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between">
@@ -374,7 +377,7 @@ export function TrainerProfilePage() {
   const { profile, tenant, logout } = useAuth();
 
   return (
-    <div className="space-y-5">
+    <div className="max-w-2xl space-y-5">
       <div>
         <h2 className="text-xl font-bold tracking-tight">Trainer Profile</h2>
         <p className="text-xs text-zinc-600 dark:text-zinc-400 mt-0.5">

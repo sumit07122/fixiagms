@@ -44,44 +44,46 @@ export function ClientsPage() {
         </p>
       </div>
 
-      {/* Compact Trainer Roster Summary */}
-      <div className="grid grid-cols-2 gap-3">
-        <div className="rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-3.5">
-          <p className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400">
-            Total Members
-          </p>
-          <p className="mt-1 text-2xl font-bold font-mono tabular-nums text-zinc-950 dark:text-zinc-50">
-            {members.length}
-          </p>
+      {/* Compact Trainer Roster Summary & Search */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-stretch">
+        <div className="lg:col-span-5 grid grid-cols-2 gap-3">
+          <div className="rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-3.5">
+            <p className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400">
+              Total Members
+            </p>
+            <p className="mt-1 text-2xl font-bold font-mono tabular-nums text-zinc-950 dark:text-zinc-50">
+              {members.length}
+            </p>
+          </div>
+          <div className="rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-3.5">
+            <p className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400">
+              Active AI Plans
+            </p>
+            <p className="mt-1 text-2xl font-bold font-mono tabular-nums text-emerald-600 dark:text-lime-400">
+              {activeAssignedCount}
+            </p>
+          </div>
         </div>
-        <div className="rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-3.5">
-          <p className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400">
-            Active AI Plans
-          </p>
-          <p className="mt-1 text-2xl font-bold font-mono tabular-nums text-emerald-600 dark:text-lime-400">
-            {activeAssignedCount}
-          </p>
-        </div>
-      </div>
 
-      {/* Search Bar */}
-      <div className="relative">
-        <Search
-          className="h-4 w-4 text-zinc-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
-          aria-hidden="true"
-        />
-        <input
-          type="search"
-          value={searchQuery}
-          onChange={(e) => setSearchQuery(e.target.value)}
-          placeholder="Search client by name, phone, or plan..."
-          aria-label="Search clients"
-          className="w-full h-11 pl-10 pr-3.5 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 text-sm text-zinc-950 dark:text-zinc-50 placeholder:text-zinc-400 focus:outline-none focus:ring-2 focus:ring-emerald-500 dark:focus:ring-lime-400"
-        />
+        {/* Search Bar */}
+        <div className="lg:col-span-7 relative flex items-center">
+          <Search
+            className="h-4 w-4 text-zinc-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
+            aria-hidden="true"
+          />
+          <input
+            type="search"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="Search client by name, phone, or plan..."
+            aria-label="Search clients"
+            className="w-full h-11 lg:h-full rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 pl-10 pr-3.5 text-sm text-zinc-950 dark:text-zinc-50 placeholder:text-zinc-400 focus:outline-none focus:ring-2 focus:ring-emerald-500 dark:focus:ring-lime-400"
+          />
+        </div>
       </div>
 
       {loading ? (
-        <div className="space-y-3">
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
           {[1, 2, 3].map((idx) => (
             <div
               key={idx}
@@ -102,7 +104,7 @@ export function ClientsPage() {
           nextStepHint="Head to AI Coach to explore split and nutrition programming."
         />
       ) : (
-        <div className="space-y-3">
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
           {filteredMembers.map((member) => {
             const activePlan = getActiveWorkoutForMember(workouts, member.id);
             const validity = computeMemberValidity(member.expiryDate, member.status);

@@ -213,7 +213,7 @@ export function WorkoutsPage() {
           </h3>
         </div>
 
-        <div className="grid grid-cols-4 gap-2">
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 sm:gap-3">
           <div className="rounded-xl bg-zinc-900 border border-zinc-800 p-2.5 text-center">
             <p className="text-[10px] text-zinc-400 flex items-center justify-center gap-1">
               <Flame className="h-3 w-3 text-lime-400" aria-hidden="true" />
@@ -391,7 +391,7 @@ export function WorkoutsPage() {
       {/* Diet Plan View */}
       {viewMode === 'diet' && (
         <div className="space-y-4">
-          <div className="space-y-3">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
             {activeWorkout.dietMeals.map((meal, idx) => (
               <div
                 key={`${meal.mealTime}-${idx}`}
