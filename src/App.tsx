@@ -99,6 +99,9 @@ const ClassesPage = lazy(() =>
 const SubscriptionPage = lazy(() =>
   import('./pages/owner/SubscriptionPage').then((m) => ({ default: m.SubscriptionPage })),
 );
+const OwnerStorePage = lazy(() =>
+  import('./pages/owner/OwnerStorePage').then((m) => ({ default: m.OwnerStorePage })),
+);
 
 const TrainerLayout = lazy(() =>
   import('./pages/trainer/TrainerLayout').then((m) => ({ default: m.TrainerLayout })),
@@ -133,6 +136,12 @@ const MemberPlansPage = lazy(() =>
 );
 const MemberProfilePage = lazy(() =>
   import('./pages/member/MemberPages').then((m) => ({ default: m.MemberProfilePage })),
+);
+const MemberNutritionPage = lazy(() =>
+  import('./pages/member/MemberNutritionPage').then((m) => ({ default: m.MemberNutritionPage })),
+);
+const MemberStorePage = lazy(() =>
+  import('./pages/member/MemberStorePage').then((m) => ({ default: m.MemberStorePage })),
 );
 
 function RouteFallback() {
@@ -331,6 +340,7 @@ function AppRoutes() {
           <Route path="finance" element={<OwnerFinancePage />} />
           <Route path="operations" element={<OwnerOperationsPage />} />
           <Route path="leads" element={<LeadsPage />} />
+          <Route path="store" element={<OwnerStorePage />} />
           <Route path="subscription" element={<SubscriptionPage />} />
           <Route path="settings" element={<SettingsPage />} />
         </Route>
@@ -352,6 +362,8 @@ function AppRoutes() {
           <Route path="pass" element={<MemberPassPage />} />
           <Route path="classes" element={<MemberClassesPage />} />
           <Route path="workouts" element={<WorkoutsPage />} />
+          <Route path="nutrition" element={<MemberNutritionPage />} />
+          <Route path="store" element={<MemberStorePage />} />
           <Route path="plans" element={<MemberPlansPage />} />
           <Route path="profile" element={<MemberProfilePage />} />
         </Route>

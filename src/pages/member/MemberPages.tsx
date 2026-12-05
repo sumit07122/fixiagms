@@ -1,164 +1,531 @@
-import { useState, type FormEvent } from 'react';
+import { useMemo, useState, type FormEvent } from 'react';
 import { Link, useOutletContext } from 'react-router-dom';
-import { QRCodeCanvas } from 'qrcode.react';
 import {
+  Activity,
   AlertTriangle,
   ArrowRight,
+  Award,
+  CalendarClock,
   CheckCircle2,
   Clock,
   Copy,
+  CreditCard,
+  Flame,
   Layers,
   Loader2,
+  LogIn,
   LogOut,
+  MapPin,
+  Megaphone,
+  PauseCircle,
   QrCode,
+  Share2,
   ShieldCheck,
-  X,
+  ShoppingBag,
+  Snowflake,
+  Trophy,
+  Utensils,
+  Wallet,
+  Wrench,
 } from 'lucide-react';
+import { doc, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
+import QRCode from 'qrcode';
 import { useAuth } from '../../context/AuthContext';
+import { db } from '../../lib/firebase';
 import { EmptyStateCard } from '../../components/EmptyStateCard';
+import { MemberClubDirectionsMap } from '../../components/maps/MemberClubDirectionsMap';
 import type { MemberOutletContext } from './MemberLayout';
 import type { Plan } from '../../types/schema';
 import { formatCurrency } from '../../utils/tenant';
-import { computeMemberValidity } from '../../utils/gymOperations';
+import { computeMemberValidity, formatLocalDateIso } from '../../utils/gymOperations';
+import {
+  computeCheckInStreak,
+  computeGstTaxSplit,
+  formatAttendanceMethodLabel,
+} from '../../utils/gstReports';
+import { computeNutritionTotals } from '../../utils/storeNutrition';
+import {
+  Badge,
+  Dialog,
+  GlassCard,
+  MetricCard,
+  PageHeader,
+  SolidPanel,
+} from '../../components/ui/LiquidGlass';
+import { MiniSparkline, RadialProgressRing } from '../../components/ui/AnimatedCharts';
+import { useToast } from '../../components/ui/ToastProvider';
 
 export function MemberPassPage() {
   const { profile, tenant } = useAuth();
-  const { memberRecord, isPreviewFallbackMember, loading } =
-    useOutletContext<MemberOutletContext>();
+  const { pushToast } = useToast();
+  const {
+    memberRecord,
+    attendanceRecords,
+    classes,
+    nutritionLogs,
+    storeOrders,
+    storeItems,
+    isPreviewFallbackMember,
+    loading,
+    recordPassCheckIn,
+    recordPassCheckOut,
+    toggleLeaderboardOptIn,
+  } = useOutletContext<MemberOutletContext>();
 
-  const gymName = tenant?.name || 'Fixia GMS';
+  const [checkBusy, setCheckBusy] = useState(false);
+  const [bannerError, setBannerError] = useState<string | null>(null);
+
+  const gymName = tenant?.name || 'Fixia GymOS';
   const memberName = memberRecord?.name || profile?.name || 'Member';
   const expiryDate = memberRecord?.expiryDate || '';
   const planName = memberRecord?.planName || 'Membership';
-  const passToken =
-    memberRecord?.qrCodeToken ||
-    memberRecord?.id ||
-    `${tenant?.slug || 'gym'}-${(profile?.uid || 'member').slice(0, 8)}`.toUpperCase();
+  const todayIso = formatLocalDateIso();
 
-  const validity = expiryDate
-    ? computeMemberValidity(expiryDate, memberRecord?.status)
-    : null;
+  const validity = expiryDate ? computeMemberValidity(expiryDate, memberRecord?.status) : null;
+  const membershipActive =
+    !validity || (!validity.isExpired && validity.category !== 'paused' && validity.category !== 'pending');
 
   const statusLabel =
     validity?.category === 'pending'
       ? 'Pending Activation'
       : validity?.category === 'paused'
-        ? 'Paused'
+        ? 'Paused / Frozen'
         : validity?.isExpired
           ? 'Expired'
           : validity?.isExpiringSoon
             ? 'Expiring Soon'
             : 'Active';
 
+  const statusTone =
+    validity?.isExpired
+      ? 'danger'
+      : validity?.isExpiringSoon || validity?.category === 'pending' || validity?.category === 'paused'
+        ? 'warning'
+        : 'lime';
+
+  const daysRemainingPct = useMemo(() => {
+    if (!validity) return 100;
+    if (validity.isExpired) return 0;
+    return Math.max(8, Math.min(100, Math.round((validity.daysRemaining / 30) * 100)));
+  }, [validity]);
+
+  const sortedAttendance = useMemo(
+    () =>
+      [...attendanceRecords].sort((a, b) =>
+        String(b.checkInTime || b.createdAt || '').localeCompare(
+          String(a.checkInTime || a.createdAt || ''),
+        ),
+      ),
+    [attendanceRecords],
+  );
+
+  const activeSession = useMemo(
+    () =>
+      sortedAttendance.find(
+        (r) =>
+          r.status !== 'checked_out' &&
+          (r.dateIso === todayIso || String(r.checkInTime || '').startsWith(todayIso)),
+      ) ?? null,
+    [sortedAttendance, todayIso],
+  );
+
+  const streakDays = useMemo(() => computeCheckInStreak(attendanceRecords), [attendanceRecords]);
+
+  const handleCheckIn = async () => {
+    if (!membershipActive) {
+      setBannerError('Your membership is inactive. Renew your plan to check in.');
+      return;
+    }
+    setCheckBusy(true);
+    setBannerError(null);
+    try {
+      const res = await recordPassCheckIn();
+      pushToast({
+        tone: 'success',
+        title: res.alreadyActive ? 'Already checked in' : `Checked in at ${gymName}`,
+        detail: 'Tap Check Out when you finish your workout.',
+      });
+    } catch (err) {
+      setBannerError(err instanceof Error ? err.message : 'Unable to record check-in.');
+    } finally {
+      setCheckBusy(false);
+    }
+  };
+
+  const handleCheckOut = async () => {
+    if (!activeSession) return;
+    setCheckBusy(true);
+    setBannerError(null);
+    try {
+      const res = await recordPassCheckOut(activeSession.id);
+      pushToast({
+        tone: 'success',
+        title: 'Checked out cleanly',
+        detail: `Session logged (${res.durationMinutes} min). Great work today!`,
+      });
+    } catch (err) {
+      setBannerError(err instanceof Error ? err.message : 'Unable to record check-out.');
+    } finally {
+      setCheckBusy(false);
+    }
+  };
+
+  const memberCode = memberRecord?.id ? memberRecord.id.slice(-8).toUpperCase() : 'MEMBER';
+
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 lg:gap-6 items-start">
-      {/* Hero Membership Card */}
-      <section className="lg:col-span-6 rounded-2xl bg-[#0a0c10] text-zinc-50 border border-zinc-800 p-5 sm:p-6 space-y-5">
-        <div className="flex items-start justify-between gap-3">
-          <div className="min-w-0">
-            <p className="text-xs font-medium text-[#82cb15] truncate">{gymName}</p>
-            <h2 className="text-xl font-bold tracking-tight mt-0.5 truncate">{memberName}</h2>
-            <p className="text-xs text-zinc-400 mt-0.5">{planName}</p>
+    <div className="space-y-5">
+      {/* Flagship Liquid Glass Digital Member Pass */}
+      <GlassCard
+        strong
+        glow
+        padding="lg"
+        className="space-y-5 relative overflow-hidden"
+      >
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute -top-20 -right-16 h-48 w-48 rounded-full bg-[#82CB15]/20 blur-3xl"
+        />
+
+        <div className="relative flex items-start justify-between gap-4">
+          <div className="min-w-0 space-y-1">
+            <div className="flex items-center gap-2">
+              <CreditCard className="h-3.5 w-3.5 text-[#4D7C0F] dark:text-[#82CB15]" />
+              <p className="text-[11px] font-bold uppercase tracking-widest text-[#4D7C0F] dark:text-[#82CB15] truncate">
+                {gymName}
+              </p>
+            </div>
+            <h2 className="font-display text-2xl font-bold tracking-tight truncate">
+              {memberName}
+            </h2>
+            <p className="text-xs text-[#525E56] dark:text-[#9AA39C] flex items-center gap-2">
+              <span>{planName}</span>
+              <span>·</span>
+              <span className="font-mono">ID {memberCode}</span>
+            </p>
+            <div className="pt-1 flex flex-wrap items-center gap-2">
+              <Badge tone={statusTone}>{statusLabel}</Badge>
+              <Badge tone="warning">
+                <Flame className="h-3 w-3 mr-1 inline" />
+                {streakDays}d Streak
+              </Badge>
+            </div>
           </div>
 
-          <span
-            className={[
-              'inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-semibold shrink-0 border',
-              validity?.isExpired
-                ? 'bg-red-500/20 text-red-300 border-red-500/30'
-                : validity?.isExpiringSoon ||
-                    validity?.category === 'pending' ||
-                    validity?.category === 'paused'
-                  ? 'bg-amber-500/20 text-amber-300 border-amber-500/30'
-                  : 'bg-[#82cb15]/20 text-[#82cb15] border-[#82cb15]/30',
-            ].join(' ')}
-          >
-            {validity?.isExpired ||
-            validity?.isExpiringSoon ||
-            validity?.category === 'pending' ||
-            validity?.category === 'paused' ? (
-              <AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />
-            ) : (
-              <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
-            )}
-            {statusLabel}
-          </span>
+          <RadialProgressRing
+            value={daysRemainingPct}
+            size={84}
+            stroke={7}
+            label={
+              validity
+                ? validity.isExpired
+                  ? '0d'
+                  : `${validity.daysRemaining}d`
+                : 'Active'
+            }
+            sublabel="left"
+            color={validity?.isExpired ? '#ef4444' : '#82CB15'}
+          />
         </div>
 
-        {/* Real Scannable QR Check-in Code */}
-        <div className="rounded-xl bg-white text-zinc-950 p-5 flex flex-col items-center justify-center gap-3">
-          {loading ? (
-            <div className="w-[180px] h-[180px] rounded-lg bg-zinc-100 animate-pulse" />
-          ) : (
-            <div
-              data-testid="member-qr-code"
-              aria-label="Member QR Check-in Code"
-              className="p-2 rounded-lg bg-white"
-            >
-              <QRCodeCanvas
-                value={passToken}
-                size={172}
-                level="M"
-                bgColor="#ffffff"
-                fgColor="#09090b"
-              />
+        {/* Privacy-First 1-Tap Digital Pass Check-In / Check-Out */}
+        <div
+          data-testid="digital-pass-checkin-card"
+          className="relative rounded-2xl bg-black/[0.04] dark:bg-white/[0.05] border border-black/8 dark:border-white/10 p-4 space-y-3"
+        >
+          <div className="flex items-center justify-between gap-3">
+            <div>
+              <p className="text-sm font-bold">
+                {activeSession ? 'Checked In on Floor' : 'Digital Pass Check-In'}
+              </p>
+              <p className="text-[11px] text-[#525E56] dark:text-[#9AA39C] mt-0.5">
+                {loading
+                  ? 'Verifying membership...'
+                  : activeSession
+                    ? `Checked in at ${new Date(
+                        String(activeSession.checkInTime || activeSession.createdAt),
+                      ).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
+                    : 'Tap below when you arrive at the club, or check in at the front desk.'}
+              </p>
             </div>
+            <span
+              className={`h-2.5 w-2.5 rounded-full shrink-0 ${
+                activeSession
+                  ? 'bg-[#20D477] shadow-[0_0_10px_#20D477]'
+                  : 'bg-[#82CB15]/50'
+              }`}
+            />
+          </div>
+
+          {bannerError && (
+            <p className="text-xs text-rose-600 dark:text-rose-300 bg-rose-500/12 border border-rose-500/25 rounded-xl px-3 py-2">
+              {bannerError}
+            </p>
           )}
-          <p
-            data-testid="member-qr-token"
-            className="text-xs font-mono font-semibold text-zinc-700 tabular-nums"
-          >
-            {passToken}
-          </p>
-          <p className="text-[11px] text-zinc-500 text-center">
-            Show this QR pass at the front desk scanner for instant check-in.
-          </p>
+
+          {activeSession ? (
+            <button
+              type="button"
+              disabled={checkBusy}
+              onClick={() => void handleCheckOut()}
+              data-testid="pass-checkout-btn"
+              className="w-full h-11 rounded-xl bg-[#0A0C10] dark:bg-white text-white dark:text-[#0A0C10] text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+            >
+              {checkBusy ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <LogOut className="h-4 w-4" />
+              )}
+              Check Out Now
+            </button>
+          ) : (
+            <button
+              type="button"
+              disabled={checkBusy || !membershipActive || loading}
+              onClick={() => void handleCheckIn()}
+              data-testid="pass-checkin-btn"
+              className="w-full h-11 rounded-xl bg-[#82CB15] hover:bg-[#73b610] text-[#0A0C10] text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 shadow-sm shadow-[#82CB15]/30"
+            >
+              {checkBusy ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <LogIn className="h-4 w-4" />
+              )}
+              Tap to Check In
+            </button>
+          )}
         </div>
 
-        <div className="pt-3 border-t border-zinc-800 flex items-center justify-between text-xs">
+        <div className="pt-3 border-t border-black/8 dark:border-white/10 flex items-center justify-between text-xs">
           <div>
-            <p className="text-zinc-400">Valid Until</p>
-            <p className="font-mono font-semibold text-sm text-zinc-100 tabular-nums mt-0.5">
+            <p className="text-[#525E56] dark:text-[#9AA39C]">Valid Until</p>
+            <p className="font-mono font-bold text-sm tabular-nums mt-0.5">
               {expiryDate || 'Not set'}
             </p>
           </div>
           <div className="text-right">
-            <p className="text-zinc-400">Club Location</p>
-            <p className="font-medium text-sm text-zinc-100 mt-0.5">
-              {tenant?.city || 'Main Branch'}
+            <p className="text-[#525E56] dark:text-[#9AA39C]">Branch</p>
+            <p className="font-bold text-sm mt-0.5">{tenant?.city || 'Main Branch'}</p>
+          </div>
+        </div>
+      </GlassCard>
+
+      {tenant?.noticeBoard && (
+        <GlassCard padding="md" className="flex items-start gap-3">
+          <Megaphone className="h-4 w-4 text-[#4D7C0F] dark:text-[#82CB15] mt-0.5 shrink-0" />
+          <div className="text-xs space-y-1">
+            <p className="font-bold">Club Notice Board</p>
+            <p className="text-[#525E56] dark:text-[#9AA39C] leading-relaxed">
+              {tenant.noticeBoard}
+            </p>
+            {tenant.operatingHours && (
+              <p className="text-[11px] font-mono text-[#525E56] dark:text-[#9AA39C]">
+                Hours: {tenant.operatingHours}
+              </p>
+            )}
+          </div>
+        </GlassCard>
+      )}
+
+      {/* Unified Today Snapshot Hub — Nutrition, Store & Group Classes */}
+      {(() => {
+        const todayLog = nutritionLogs.find((l) => l.dateIso === todayIso);
+        const macroTotals = computeNutritionTotals(todayLog?.meals ?? []);
+        const targetProtein = todayLog?.proteinTargetG ?? 140;
+        const activeOrder = storeOrders.find(
+          (o) => o.fulfillmentStatus === 'ready_for_pickup' || o.fulfillmentStatus === 'placed',
+        );
+        const nextClass = classes.find((c) => c.dateIso >= todayIso && c.status === 'scheduled');
+        return (
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <Link
+              to="/member/nutrition"
+              className="solid-surface rounded-2xl p-3.5 hover:border-[#82CB15]/50 transition-colors flex items-center gap-3"
+            >
+              <span className="h-10 w-10 rounded-xl bg-[#82CB15]/15 text-[#4D7C0F] dark:text-[#82CB15] flex items-center justify-center shrink-0">
+                <Utensils className="h-4 w-4" aria-hidden="true" />
+              </span>
+              <div className="min-w-0">
+                <p className="text-[11px] font-bold uppercase tracking-wider text-[#525E56] dark:text-[#9AA39C]">
+                  Nutrition Today
+                </p>
+                <p className="text-sm font-bold font-mono tabular-nums truncate">
+                  {macroTotals.proteinG}g / {targetProtein}g P
+                </p>
+                <p className="text-[11px] text-[#525E56] dark:text-[#9AA39C] truncate">
+                  {macroTotals.calories} kcal logged
+                </p>
+              </div>
+            </Link>
+
+            <Link
+              to="/member/store"
+              className="solid-surface rounded-2xl p-3.5 hover:border-[#82CB15]/50 transition-colors flex items-center gap-3"
+            >
+              <span className="h-10 w-10 rounded-xl bg-[#20D477]/15 text-emerald-700 dark:text-[#20D477] flex items-center justify-center shrink-0">
+                <ShoppingBag className="h-4 w-4" aria-hidden="true" />
+              </span>
+              <div className="min-w-0">
+                <p className="text-[11px] font-bold uppercase tracking-wider text-[#525E56] dark:text-[#9AA39C]">
+                  Gym Store
+                </p>
+                <p className="text-sm font-bold truncate">
+                  {activeOrder ? activeOrder.orderCode : `${storeItems.filter((i) => i.isActive).length} Club Items`}
+                </p>
+                <p className="text-[11px] text-[#525E56] dark:text-[#9AA39C] truncate">
+                  {activeOrder
+                    ? activeOrder.fulfillmentStatus === 'ready_for_pickup'
+                      ? 'Ready at front desk'
+                      : 'Order placed'
+                    : 'Proteins, gear & shakes'}
+                </p>
+              </div>
+            </Link>
+
+            <Link
+              to="/member/classes"
+              className="solid-surface rounded-2xl p-3.5 hover:border-[#82CB15]/50 transition-colors flex items-center gap-3"
+            >
+              <span className="h-10 w-10 rounded-xl bg-sky-500/15 text-sky-600 dark:text-sky-400 flex items-center justify-center shrink-0">
+                <CalendarClock className="h-4 w-4" aria-hidden="true" />
+              </span>
+              <div className="min-w-0">
+                <p className="text-[11px] font-bold uppercase tracking-wider text-[#525E56] dark:text-[#9AA39C]">
+                  Next Class
+                </p>
+                <p className="text-sm font-bold truncate">
+                  {nextClass ? nextClass.title : 'Book a Class'}
+                </p>
+                <p className="text-[11px] text-[#525E56] dark:text-[#9AA39C] truncate">
+                  {nextClass ? `${nextClass.dateIso} · ${nextClass.startTime}` : 'View club schedule'}
+                </p>
+              </div>
+            </Link>
+          </div>
+        );
+      })()}
+
+      <Link
+        to="/member/plans"
+        className="w-full h-11 rounded-xl bg-[#82CB15] hover:bg-[#73b610] text-[#0A0C10] text-sm font-bold flex items-center justify-center gap-2 transition-colors shadow-sm shadow-[#82CB15]/25"
+      >
+        <Layers className="h-4 w-4" aria-hidden="true" />
+        <span>Plans, Self-Freeze &amp; Direct UPI</span>
+        <ArrowRight className="h-4 w-4" aria-hidden="true" />
+      </Link>
+
+      {/* Club Location & Google Maps Directions (Non-attendance map) */}
+      <SolidPanel padding="md" className="space-y-3">
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <h3 className="text-sm font-bold flex items-center gap-1.5">
+              <MapPin className="h-4 w-4 text-[#4D7C0F] dark:text-[#82CB15]" />
+              Club Location &amp; Directions
+            </h3>
+            <p className="text-[11px] text-[#525E56] dark:text-[#9AA39C] mt-0.5">
+              View your branch pin and open turn-by-turn directions in Google Maps.
             </p>
           </div>
         </div>
-      </section>
 
-      <div className="lg:col-span-6 space-y-4">
-        <Link
-          to="/member/plans"
-          className="w-full h-11 rounded-xl bg-[#82cb15] hover:bg-[#75b812] text-[#0a0c10] text-sm font-semibold flex items-center justify-center gap-2 transition-colors"
-        >
-          <Layers className="h-4 w-4" aria-hidden="true" />
-          <span>View Plans &amp; Pay Online</span>
-          <ArrowRight className="h-4 w-4" aria-hidden="true" />
-        </Link>
+        <MemberClubDirectionsMap
+          gymName={gymName}
+          gymAddress={tenant?.formattedAddress || tenant?.address}
+          gymLat={tenant?.lat}
+          gymLng={tenant?.lng}
+        />
+      </SolidPanel>
 
-        {validity?.category === 'pending' && (
-          <div className="rounded-xl border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 p-3.5 text-xs text-amber-900 dark:text-amber-200">
-            Your member profile is registered with <span className="font-semibold">{gymName}</span>.
-            Choose a membership plan or visit the front desk to activate QR check-ins.
+      {/* Consistency Leaderboard Opt-In & Recent Visits */}
+      <SolidPanel padding="md" className="space-y-3">
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <div className="h-9 w-9 rounded-xl bg-amber-500/15 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
+              <Trophy className="h-4 w-4" />
+            </div>
+            <div>
+              <p className="text-xs font-bold">Club Consistency Leaderboard</p>
+              <p className="text-[11px] text-[#525E56] dark:text-[#9AA39C]">
+                Current Streak: {streakDays} day{streakDays === 1 ? '' : 's'}
+              </p>
+            </div>
           </div>
-        )}
-
-        {isPreviewFallbackMember && (
-          <div className="rounded-xl border border-[#82cb15]/40 bg-[#82cb15]/10 p-3.5 text-xs text-zinc-800 dark:text-zinc-200">
-            Previewing pass for active gym member <span className="font-semibold">{memberName}</span>.
-          </div>
-        )}
-
-        <div className="rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#12151c] p-4 flex items-center gap-3 text-xs text-zinc-600 dark:text-zinc-400">
-          <ShieldCheck className="h-4 w-4 text-[#65a30d] dark:text-[#82cb15] shrink-0" />
-          <span>Your entry pass stays available even with weak gym Wi-Fi.</span>
+          <button
+            type="button"
+            onClick={() => {
+              void toggleLeaderboardOptIn(!memberRecord?.leaderboardOptIn);
+              pushToast({
+                tone: 'info',
+                title: memberRecord?.leaderboardOptIn ? 'Left leaderboard' : 'Joined club leaderboard',
+              });
+            }}
+            className={`h-8 px-3 rounded-xl text-[11px] font-bold cursor-pointer border transition-colors ${
+              memberRecord?.leaderboardOptIn
+                ? 'border-[#82CB15]/50 bg-[#82CB15]/15 text-[#4D7C0F] dark:text-[#82CB15]'
+                : 'border-black/10 dark:border-white/12'
+            }`}
+          >
+            {memberRecord?.leaderboardOptIn ? 'Joined' : 'Opt In'}
+          </button>
         </div>
-      </div>
+
+        {sortedAttendance.length > 0 && (
+          <div className="pt-3 border-t border-black/8 dark:border-white/10 space-y-2">
+            <p className="text-[11px] font-bold uppercase tracking-wider text-[#525E56] dark:text-[#9AA39C]">
+              Recent Visit History
+            </p>
+            {sortedAttendance.slice(0, 5).map((entry) => (
+              <div
+                key={entry.id}
+                className="flex items-center justify-between gap-2 text-xs py-2 border-b border-black/6 dark:border-white/8 last:border-0"
+              >
+                <div>
+                  <p className="font-bold">{formatAttendanceMethodLabel(entry.method)}</p>
+                  <p className="text-[11px] text-[#525E56] dark:text-[#9AA39C] font-mono">
+                    {entry.dateIso || String(entry.checkInTime || '').slice(0, 10)} · In{' '}
+                    {new Date(String(entry.checkInTime || entry.createdAt)).toLocaleTimeString([], {
+                      hour: '2-digit',
+                      minute: '2-digit',
+                    })}
+                    {entry.checkOutTime
+                      ? ` · Out ${new Date(entry.checkOutTime).toLocaleTimeString([], {
+                          hour: '2-digit',
+                          minute: '2-digit',
+                        })} (${entry.durationMinutes || 1}m)`
+                      : ' · Active'}
+                  </p>
+                </div>
+                <Badge tone={entry.status === 'checked_out' ? 'neutral' : 'lime'}>
+                  {entry.status === 'checked_out' ? 'Completed' : 'In Club'}
+                </Badge>
+              </div>
+            ))}
+          </div>
+        )}
+      </SolidPanel>
+
+      {validity?.category === 'pending' && (
+        <div className="rounded-2xl border border-amber-500/35 bg-amber-500/12 p-3.5 text-xs text-amber-800 dark:text-amber-200 flex items-start gap-2.5">
+          <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
+          <span>
+            Your member profile is registered with <span className="font-bold">{gymName}</span>.
+            Choose a membership plan or visit the front desk to activate your pass.
+          </span>
+        </div>
+      )}
+
+      {isPreviewFallbackMember && (
+        <div className="rounded-2xl border border-[#82CB15]/40 bg-[#82CB15]/10 p-3.5 text-xs">
+          Previewing pass for active gym member <span className="font-bold">{memberName}</span>.
+        </div>
+      )}
+
+      <SolidPanel padding="sm" className="flex items-center gap-3 text-xs text-[#525E56] dark:text-[#9AA39C]">
+        <ShieldCheck className="h-4 w-4 text-[#4D7C0F] dark:text-[#82CB15] shrink-0" />
+        <span>
+          Privacy-first attendance: zero background GPS or location tracking. Visits are logged only
+          when you tap Check In on your Digital Pass or verify at the front desk.
+        </span>
+      </SolidPanel>
     </div>
   );
 }
@@ -175,8 +542,17 @@ interface MemberUpiOrder {
 }
 
 export function MemberPlansPage() {
-  const { firebaseUser, tenant } = useAuth();
-  const { plans, memberPayments, loading } = useOutletContext<MemberOutletContext>();
+  const { firebaseUser, profile, tenant, tenantId, isDevPreviewSession } = useAuth();
+  const { pushToast } = useToast();
+  const {
+    plans,
+    memberRecord,
+    memberPayments,
+    walletBalanceInr,
+    installments,
+    loading,
+    requestSelfFreeze,
+  } = useOutletContext<MemberOutletContext>();
   const activePlans = plans.filter((p) => p.isActive);
 
   const [checkoutPlan, setCheckoutPlan] = useState<Plan | null>(null);
@@ -187,8 +563,14 @@ export function MemberPlansPage() {
   const [submittedNotice, setSubmittedNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  const [showFreezeModal, setShowFreezeModal] = useState(false);
+  const [freezeDays, setFreezeDays] = useState(7);
+  const [freezeReason, setFreezeReason] = useState('');
+  const [freezeSaving, setFreezeSaving] = useState(false);
+
   const gymHasUpi = Boolean(tenant?.gymUpiVpa && tenant.gymUpiVpa.includes('@'));
   const pendingVerifications = memberPayments.filter((p) => p.status === 'pending_verification');
+  const maxSelfFreeze = tenant?.selfFreezeMaxDays ?? 21;
 
   const startMemberUpiOrder = async (plan: Plan) => {
     setCheckoutPlan(plan);
@@ -197,27 +579,89 @@ export function MemberPlansPage() {
     setSubmittedNotice(null);
     setError(null);
 
-    if (!firebaseUser) {
+    if (!firebaseUser && !isDevPreviewSession) {
       setError('Sign in with your verified member account to generate a live UPI payment QR.');
       return;
     }
 
     setCreatingOrder(true);
     try {
-      const token = await firebaseUser.getIdToken();
-      const res = await fetch('/api/member-payments/upi/create-order', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify({ planId: plan.id }),
-      });
-      const data = (await res.json().catch(() => ({}))) as MemberUpiOrder & { error?: string };
-      if (!res.ok) {
-        throw new Error(data.error || 'Could not create UPI checkout order.');
+      if (firebaseUser) {
+        const token = await firebaseUser.getIdToken();
+        const res = await fetch('/api/member-payments/upi/create-order', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({ planId: plan.id }),
+        }).catch(() => null);
+        if (res?.ok) {
+          const data = (await res.json()) as MemberUpiOrder;
+          setUpiOrder(data);
+          return;
+        }
+        if (res && res.status < 500 && res.status !== 404) {
+          const errBody = (await res.json().catch(() => ({}))) as { error?: string };
+          throw new Error(errBody.error || 'Could not create UPI checkout order.');
+        }
       }
-      setUpiOrder(data);
+
+      if (!tenant?.gymUpiVpa) {
+        throw new Error('This gym has not configured a club UPI ID yet.');
+      }
+
+      const orderId = `MEMUPI_${Date.now().toString(36).toUpperCase()}`;
+      const payeeName = (tenant.gymPayeeName || tenant.name || 'Fixia Club').slice(0, 60);
+      const query = new URLSearchParams({
+        pa: tenant.gymUpiVpa,
+        pn: payeeName,
+        am: plan.price.toFixed(2),
+        cu: 'INR',
+        tn: `${plan.name}`.replace(/[^a-zA-Z0-9 ._-]/g, ' ').trim().slice(0, 50),
+        tr: orderId,
+      });
+      const qs = query.toString();
+      const upiLink = `upi://pay?${qs}`;
+      const qrDataUrl = await QRCode.toDataURL(upiLink, {
+        width: 300,
+        margin: 2,
+        errorCorrectionLevel: 'M',
+      });
+
+      if (firebaseUser && tenantId) {
+        const targetMemberId = memberRecord?.id || firebaseUser.uid;
+        await setDoc(doc(db, 'tenants', tenantId, 'payments', orderId), {
+          tenantId,
+          memberId: targetMemberId,
+          memberName: memberRecord?.name || profile?.name || 'Member',
+          planId: plan.id,
+          planName: plan.name,
+          amount: plan.price,
+          currency: plan.currency,
+          method: 'UPI',
+          status: 'pending',
+          gateway: 'direct_upi',
+          gatewayOrderId: orderId,
+          createdAt: serverTimestamp(),
+        });
+      }
+
+      setUpiOrder({
+        orderId,
+        planName: plan.name,
+        amountInr: plan.price,
+        vpa: tenant.gymUpiVpa,
+        payeeName,
+        upiLink,
+        deepLinks: {
+          gpay: `tez://upi/pay?${qs}`,
+          phonepe: `phonepe://pay?${qs}`,
+          paytm: `paytmmp://pay?${qs}`,
+          bhim: `bhim://upi/pay?${qs}`,
+        },
+        qrDataUrl,
+      });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to start UPI checkout.');
     } finally {
@@ -227,30 +671,51 @@ export function MemberPlansPage() {
 
   const handleSubmitUtr = async (e: FormEvent) => {
     e.preventDefault();
-    if (!upiOrder || !firebaseUser) return;
-    if (!/^\d{12}$/.test(utr.trim())) {
+    if (!upiOrder) return;
+    const cleaned = utr.trim();
+    if (!/^\d{12}$/.test(cleaned)) {
       setError('Please enter your exact 12-digit numeric UTR number.');
       return;
     }
     setSubmittingUtr(true);
     setError(null);
     try {
-      const token = await firebaseUser.getIdToken();
-      const res = await fetch('/api/member-payments/upi/verify-utr', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify({ orderId: upiOrder.orderId, utr: utr.trim() }),
-      });
-      const data = (await res.json().catch(() => ({}))) as { error?: string; message?: string };
-      if (!res.ok) {
-        throw new Error(data.error || 'Could not submit UTR.');
+      let submittedViaApi = false;
+      if (firebaseUser) {
+        const token = await firebaseUser.getIdToken();
+        const res = await fetch('/api/member-payments/upi/verify-utr', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({ orderId: upiOrder.orderId, utr: cleaned }),
+        }).catch(() => null);
+        if (res?.ok) {
+          const data = (await res.json().catch(() => ({}))) as { message?: string };
+          submittedViaApi = true;
+          setSubmittedNotice(
+            data.message ||
+              'UTR submitted! Your gym owner will approve and extend your pass shortly.',
+          );
+        } else if (res && res.status < 500 && res.status !== 404) {
+          const data = (await res.json().catch(() => ({}))) as { error?: string };
+          throw new Error(data.error || 'Could not submit UTR.');
+        }
       }
-      setSubmittedNotice(
-        data.message || 'UTR submitted! Your gym owner will approve and extend your pass shortly.',
-      );
+
+      if (!submittedViaApi) {
+        if (firebaseUser && tenantId) {
+          await updateDoc(doc(db, 'tenants', tenantId, 'payments', upiOrder.orderId), {
+            status: 'pending_verification',
+            gatewayPaymentId: cleaned,
+          });
+        }
+        setSubmittedNotice(
+          'UTR submitted! Your gym owner will approve and extend your pass shortly.',
+        );
+      }
+      pushToast({ tone: 'success', title: 'UTR submitted for owner approval' });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to submit UTR.');
     } finally {
@@ -258,70 +723,127 @@ export function MemberPlansPage() {
     }
   };
 
+  const handleFreezeSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    setFreezeSaving(true);
+    try {
+      const res = await requestSelfFreeze(freezeDays, freezeReason);
+      setShowFreezeModal(false);
+      setFreezeReason('');
+      pushToast({
+        tone: 'success',
+        title: `Membership frozen for ${freezeDays} days`,
+        detail: `New expiry shifted to ${res.nextExpiryDate}.`,
+      });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not freeze membership.');
+    } finally {
+      setFreezeSaving(false);
+    }
+  };
+
   return (
-    <div className="space-y-4">
-      <div>
-        <h2 className="text-xl font-bold tracking-tight">Membership Plans</h2>
-        <p className="text-xs text-zinc-600 dark:text-zinc-400 mt-0.5">
-          {gymHasUpi
+    <div className="space-y-5">
+      <PageHeader
+        eyebrow="Membership & Billing"
+        title="Plans & Direct UPI"
+        description={
+          gymHasUpi
             ? `Renew anytime directly via UPI to ${tenant?.gymPayeeName || tenant?.name}`
-            : 'Available subscription packages at your gym.'}
-        </p>
+            : 'Available club packages, wallet credits, and self-service membership freeze.'
+        }
+        actions={
+          memberRecord ? (
+            <button
+              type="button"
+              onClick={() => setShowFreezeModal(true)}
+              className="h-9 px-3.5 rounded-xl border border-black/10 dark:border-white/12 glass-chrome text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer shrink-0"
+            >
+              <Snowflake className="h-3.5 w-3.5 text-sky-500" />
+              Freeze Plan
+            </button>
+          ) : undefined
+        }
+      />
+
+      <div className="grid grid-cols-2 gap-3">
+        <MetricCard
+          label="Club Wallet"
+          value={formatCurrency(walletBalanceInr, tenant?.currency ?? 'INR')}
+          icon={Wallet}
+          accent="lime"
+        />
+        <MetricCard
+          label="Upcoming EMIs"
+          value={installments.filter((i) => i.status !== 'paid').length}
+          icon={PauseCircle}
+        />
       </div>
 
       {pendingVerifications.length > 0 && (
-        <div className="rounded-xl border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 p-3.5 space-y-1 text-xs text-amber-900 dark:text-amber-200">
-          <div className="flex items-center gap-2 font-semibold">
+        <GlassCard padding="md" className="border-amber-500/35 space-y-1.5 text-xs">
+          <div className="flex items-center gap-2 font-bold text-amber-700 dark:text-amber-300">
             <Clock className="h-4 w-4 shrink-0" />
             <span>Pending Owner Verification ({pendingVerifications.length})</span>
           </div>
           {pendingVerifications.map((p) => (
-            <p key={p.id} className="font-mono text-[11px]">
+            <p key={p.id} className="font-mono text-[11px] text-[#525E56] dark:text-[#9AA39C]">
               {p.planName} · UTR {p.gatewayPaymentId} · {formatCurrency(p.amount, p.currency)}
             </p>
           ))}
-        </div>
+        </GlassCard>
       )}
 
       {loading ? (
-        <div className="rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#12151c] p-6 text-center text-sm text-zinc-500">
+        <SolidPanel padding="lg" className="text-center text-sm text-[#525E56] dark:text-[#9AA39C]">
           Loading gym plans...
-        </div>
+        </SolidPanel>
       ) : activePlans.length > 0 ? (
-        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-          {activePlans.map((plan) => (
-            <div
-              key={plan.id}
-              className="rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#12151c] p-4 sm:p-5 flex flex-col justify-between gap-3"
-            >
-              <div className="space-y-3">
-                <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <h3 className="text-sm font-bold">{plan.name}</h3>
-                    <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5 font-mono tabular-nums">
-                      {plan.durationDays} days
-                    </p>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+          {activePlans.map((plan) => {
+            const gst = computeGstTaxSplit({
+              amount: plan.price,
+              taxRate: tenant?.taxRate ?? 0,
+              clubStateCode: tenant?.stateCode,
+            });
+            return (
+              <GlassCard
+                key={plan.id}
+                padding="md"
+                className="flex flex-col justify-between space-y-3"
+              >
+                <div className="space-y-2">
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <h3 className="text-sm font-bold">{plan.name}</h3>
+                      <p className="text-xs text-[#525E56] dark:text-[#9AA39C] mt-0.5 font-mono tabular-nums">
+                        {plan.durationDays} days
+                        {gst.taxRate > 0 &&
+                          ` · Incl. CGST ${formatCurrency(gst.cgst, plan.currency)} + SGST ${formatCurrency(gst.sgst, plan.currency)}`}
+                      </p>
+                    </div>
+                    <span className="text-base font-bold font-mono tabular-nums text-[#4D7C0F] dark:text-[#82CB15]">
+                      {formatCurrency(plan.price, plan.currency)}
+                    </span>
                   </div>
-                  <span className="text-base font-bold font-mono tabular-nums text-[#65a30d] dark:text-[#82cb15] shrink-0">
-                    {formatCurrency(plan.price, plan.currency)}
-                  </span>
+                  <p className="text-xs text-[#525E56] dark:text-[#9AA39C] leading-relaxed">
+                    {plan.description}
+                  </p>
                 </div>
-                <p className="text-xs text-zinc-600 dark:text-zinc-400 leading-relaxed">
-                  {plan.description}
-                </p>
-              </div>
-              {gymHasUpi && (
-                <button
-                  type="button"
-                  onClick={() => void startMemberUpiOrder(plan)}
-                  className="w-full h-9 rounded-lg bg-[#82cb15] hover:bg-[#75b812] text-[#0a0c10] text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer mt-1"
-                >
-                  <QrCode className="h-3.5 w-3.5" />
-                  Pay via UPI ({formatCurrency(plan.price, plan.currency)})
-                </button>
-              )}
-            </div>
-          ))}
+
+                {gymHasUpi && (
+                  <button
+                    type="button"
+                    onClick={() => void startMemberUpiOrder(plan)}
+                    className="w-full h-10 rounded-xl bg-[#82CB15] hover:bg-[#73b610] text-[#0A0C10] text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer shadow-sm shadow-[#82CB15]/20"
+                  >
+                    <QrCode className="h-3.5 w-3.5" />
+                    Pay via UPI ({formatCurrency(plan.price, plan.currency)})
+                  </button>
+                )}
+              </GlassCard>
+            );
+          })}
         </div>
       ) : (
         <EmptyStateCard
@@ -333,166 +855,525 @@ export function MemberPlansPage() {
         />
       )}
 
-      {/* Member UPI Checkout Modal */}
-      {checkoutPlan && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-xs"
-          onClick={() => setCheckoutPlan(null)}
-        >
-          <div
-            className="w-full max-w-sm max-h-[90vh] overflow-y-auto rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#12151c] p-5 space-y-4 shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-start justify-between gap-2">
-              <div>
-                <p className="text-xs font-semibold text-[#65a30d] dark:text-[#82cb15]">
-                  Direct Gym UPI Payment
-                </p>
-                <h3 className="text-base font-bold">{checkoutPlan.name}</h3>
+      {memberPayments.filter((p) => p.status === 'paid').length > 0 && (
+        <SolidPanel padding="md" className="space-y-2.5">
+          <h3 className="text-xs font-bold uppercase tracking-wider text-[#525E56] dark:text-[#9AA39C]">
+            Recent Receipts
+          </h3>
+          {memberPayments
+            .filter((p) => p.status === 'paid')
+            .slice(0, 5)
+            .map((p) => (
+              <div
+                key={p.id}
+                className="flex items-center justify-between text-xs py-2 border-b border-black/6 dark:border-white/8 last:border-0"
+              >
+                <div>
+                  <p className="font-bold">{p.planName || 'Membership'}</p>
+                  <p className="text-[11px] font-mono text-[#525E56] dark:text-[#9AA39C]">
+                    {p.invoiceNo || p.id} · {(p.paidAt || '').slice(0, 10)}
+                  </p>
+                </div>
+                <span className="font-mono font-bold text-[#4D7C0F] dark:text-[#82CB15]">
+                  {formatCurrency(p.amount, p.currency)}
+                </span>
               </div>
+            ))}
+        </SolidPanel>
+      )}
+
+      {/* Self-Service Membership Freeze Dialog */}
+      <Dialog
+        open={showFreezeModal}
+        onClose={() => setShowFreezeModal(false)}
+        title="Freeze Membership"
+        subtitle={`Pause access while travelling (up to ${maxSelfFreeze} days). Expiry shifts automatically.`}
+      >
+        <form onSubmit={(e) => void handleFreezeSubmit(e)} className="space-y-3">
+          <div>
+            <label className="block text-xs font-semibold mb-1">
+              Freeze Duration (Days, max {maxSelfFreeze})
+            </label>
+            <input
+              type="number"
+              min={1}
+              max={maxSelfFreeze}
+              required
+              value={freezeDays}
+              onChange={(e) => setFreezeDays(Number(e.target.value) || 1)}
+              className="w-full h-10 rounded-xl border border-black/10 dark:border-white/12 bg-white dark:bg-[#0A0C10] px-3 text-sm font-mono"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold mb-1">Reason</label>
+            <input
+              type="text"
+              required
+              minLength={2}
+              maxLength={200}
+              value={freezeReason}
+              onChange={(e) => setFreezeReason(e.target.value)}
+              placeholder="Out of station / business travel"
+              className="w-full h-10 rounded-xl border border-black/10 dark:border-white/12 bg-white dark:bg-[#0A0C10] px-3 text-sm"
+            />
+          </div>
+          <button
+            type="submit"
+            disabled={freezeSaving}
+            className="w-full h-11 rounded-xl bg-[#82CB15] hover:bg-[#73b610] text-[#0A0C10] text-xs font-bold cursor-pointer"
+          >
+            {freezeSaving ? 'Applying...' : 'Confirm Membership Freeze'}
+          </button>
+        </form>
+      </Dialog>
+
+      {/* Member Direct UPI Checkout Dialog */}
+      <Dialog
+        open={Boolean(checkoutPlan)}
+        onClose={() => setCheckoutPlan(null)}
+        title={checkoutPlan?.name || 'Direct Gym UPI Payment'}
+        subtitle="Direct Gym UPI Payment · Zero gateway fee"
+      >
+        <div className="space-y-4">
+          {error && (
+            <div className="rounded-xl bg-rose-500/12 border border-rose-500/30 px-3 py-2 text-xs text-rose-700 dark:text-rose-300">
+              {error}
+            </div>
+          )}
+
+          {submittedNotice ? (
+            <div className="space-y-3 text-center py-4">
+              <CheckCircle2 className="h-10 w-10 text-[#82CB15] mx-auto" />
+              <p className="text-sm font-bold">{submittedNotice}</p>
               <button
                 type="button"
                 onClick={() => setCheckoutPlan(null)}
-                className="h-8 w-8 rounded-lg flex items-center justify-center text-zinc-500 cursor-pointer"
+                className="w-full h-10 rounded-xl bg-[#82CB15] text-[#0A0C10] text-sm font-bold cursor-pointer"
               >
-                <X className="h-4 w-4" />
+                Done
               </button>
             </div>
-
-            {error && (
-              <div className="rounded-lg bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 px-3 py-2 text-xs text-red-600">
-                {error}
+          ) : creatingOrder ? (
+            <div className="py-10 flex flex-col items-center gap-2 text-xs text-[#525E56] dark:text-[#9AA39C]">
+              <Loader2 className="h-5 w-5 animate-spin text-[#82CB15]" />
+              <span>Generating UPI QR...</span>
+            </div>
+          ) : upiOrder ? (
+            <div className="space-y-3">
+              <div className="flex flex-col items-center gap-2 rounded-2xl bg-white p-3.5 border border-black/10">
+                <img src={upiOrder.qrDataUrl} alt="Gym UPI Payment QR" className="h-36 w-36" />
+                <div className="flex items-center gap-2 text-xs font-mono text-zinc-900">
+                  <span>{upiOrder.vpa}</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void navigator.clipboard.writeText(upiOrder.vpa);
+                      pushToast({ tone: 'info', title: 'UPI ID copied' });
+                    }}
+                    className="text-[#4D7C0F] inline-flex items-center gap-0.5 cursor-pointer font-bold"
+                  >
+                    <Copy className="h-3 w-3" />
+                    Copy
+                  </button>
+                </div>
               </div>
-            )}
 
-            {submittedNotice ? (
-              <div className="space-y-3 text-center py-4">
-                <CheckCircle2 className="h-10 w-10 text-[#82cb15] mx-auto" />
-                <p className="text-sm font-semibold">{submittedNotice}</p>
-                <button
-                  type="button"
-                  onClick={() => setCheckoutPlan(null)}
-                  className="w-full h-10 rounded-xl bg-[#82cb15] text-[#0a0c10] text-sm font-semibold cursor-pointer"
+              <div className="grid grid-cols-2 gap-2 text-xs">
+                <a
+                  href={upiOrder.deepLinks.gpay}
+                  className="h-9 rounded-xl border border-black/10 dark:border-white/12 flex items-center justify-center font-semibold"
                 >
-                  Done
-                </button>
+                  Google Pay
+                </a>
+                <a
+                  href={upiOrder.deepLinks.phonepe}
+                  className="h-9 rounded-xl border border-black/10 dark:border-white/12 flex items-center justify-center font-semibold"
+                >
+                  PhonePe
+                </a>
               </div>
-            ) : creatingOrder ? (
-              <div className="py-10 flex flex-col items-center gap-2 text-xs text-zinc-500">
-                <Loader2 className="h-5 w-5 animate-spin text-[#82cb15]" />
-                <span>Generating UPI QR...</span>
-              </div>
-            ) : upiOrder ? (
-              <div className="space-y-3">
-                <div className="flex flex-col items-center gap-2 rounded-xl bg-white p-3 border border-zinc-200">
-                  <img src={upiOrder.qrDataUrl} alt="Gym UPI QR" className="h-36 w-36" />
-                  <div className="flex items-center gap-2 text-xs font-mono text-zinc-800">
-                    <span>{upiOrder.vpa}</span>
-                    <button
-                      type="button"
-                      onClick={() => void navigator.clipboard.writeText(upiOrder.vpa)}
-                      className="text-[#65a30d] inline-flex items-center gap-0.5 cursor-pointer"
-                    >
-                      <Copy className="h-3 w-3" />
-                      Copy
-                    </button>
-                  </div>
-                </div>
 
-                <div className="grid grid-cols-2 gap-2 text-xs">
-                  <a
-                    href={upiOrder.deepLinks.gpay}
-                    className="h-8 rounded-lg border border-zinc-200 dark:border-zinc-700 flex items-center justify-center font-medium"
+              <form onSubmit={(e) => void handleSubmitUtr(e)} className="space-y-2 pt-1">
+                <label className="block text-[11px] font-bold">
+                  12-Digit UTR Number after paying{' '}
+                  {formatCurrency(upiOrder.amountInr, tenant?.currency ?? 'INR')}
+                </label>
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    maxLength={12}
+                    required
+                    value={utr}
+                    onChange={(e) => setUtr(e.target.value.replace(/\D/g, ''))}
+                    placeholder="432198765432"
+                    className="flex-1 h-10 rounded-xl border border-black/10 dark:border-white/12 bg-white dark:bg-[#0A0C10] px-3 text-xs font-mono"
+                  />
+                  <button
+                    type="submit"
+                    disabled={submittingUtr}
+                    className="h-10 px-4 rounded-xl bg-[#82CB15] text-[#0A0C10] text-xs font-bold cursor-pointer"
                   >
-                    Google Pay
-                  </a>
-                  <a
-                    href={upiOrder.deepLinks.phonepe}
-                    className="h-8 rounded-lg border border-zinc-200 dark:border-zinc-700 flex items-center justify-center font-medium"
-                  >
-                    PhonePe
-                  </a>
+                    {submittingUtr ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Submit'}
+                  </button>
                 </div>
-
-                <form onSubmit={(e) => void handleSubmitUtr(e)} className="space-y-2 pt-1">
-                  <label className="block text-[11px] font-semibold">
-                    12-Digit UTR Number after paying{' '}
-                    {formatCurrency(upiOrder.amountInr, tenant?.currency ?? 'INR')}
-                  </label>
-                  <div className="flex gap-2">
-                    <input
-                      type="text"
-                      inputMode="numeric"
-                      maxLength={12}
-                      required
-                      value={utr}
-                      onChange={(e) => setUtr(e.target.value.replace(/\D/g, ''))}
-                      placeholder="432198765432"
-                      className="flex-1 h-10 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-[#0a0c10] px-3 text-xs font-mono"
-                    />
-                    <button
-                      type="submit"
-                      disabled={submittingUtr}
-                      className="h-10 px-4 rounded-lg bg-[#82cb15] text-[#0a0c10] text-xs font-semibold cursor-pointer"
-                    >
-                      {submittingUtr ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Submit'}
-                    </button>
-                  </div>
-                </form>
-              </div>
-            ) : null}
-          </div>
+              </form>
+            </div>
+          ) : null}
         </div>
-      )}
+      </Dialog>
     </div>
   );
 }
 
 export function MemberProfilePage() {
   const { profile, tenant, logout } = useAuth();
+  const { pushToast } = useToast();
+  const {
+    memberRecord,
+    bodyMetrics,
+    dailyHabits,
+    saveBodyMetric,
+    saveDailyHabit,
+    signWaiver,
+    reportEquipmentIssue,
+  } = useOutletContext<MemberOutletContext>();
+
+  const todayIso = formatLocalDateIso();
+  const todayHabit = dailyHabits.find((h) => h.dateIso === todayIso);
+
+  const [waterLitres, setWaterLitres] = useState(todayHabit?.waterLitres ?? 2.5);
+  const [stepsCount, setStepsCount] = useState(todayHabit?.stepsCount ?? 7500);
+  const [sleepHours, setSleepHours] = useState(todayHabit?.sleepHours ?? 7);
+  const [workoutDone, setWorkoutDone] = useState(todayHabit?.workoutDone ?? true);
+
+  const [weightKg, setWeightKg] = useState('');
+  const [bodyFatPct, setBodyFatPct] = useState('');
+  const [squat1RmKg, setSquat1RmKg] = useState('');
+  const [bench1RmKg, setBench1RmKg] = useState('');
+  const [deadlift1RmKg, setDeadlift1RmKg] = useState('');
+
+  const [equipName, setEquipName] = useState('');
+  const [equipIssue, setEquipIssue] = useState('');
+
+  const referralCode =
+    memberRecord?.referralCode ||
+    `${(tenant?.slug || 'GYM').slice(0, 4).toUpperCase()}-${(memberRecord?.id || 'MEM').slice(-5).toUpperCase()}`;
+
+  const weightTrend = useMemo(
+    () =>
+      [...bodyMetrics]
+        .sort((a, b) => String(a.recordedAt).localeCompare(String(b.recordedAt)))
+        .map((m) => m.weightKg)
+        .filter((v): v is number => typeof v === 'number' && v > 0),
+    [bodyMetrics],
+  );
+
+  const handleSaveHabit = async (e: FormEvent) => {
+    e.preventDefault();
+    await saveDailyHabit({ waterLitres, stepsCount, sleepHours, workoutDone });
+    pushToast({ tone: 'success', title: 'Daily habits saved' });
+  };
+
+  const handleSaveMetric = async (e: FormEvent) => {
+    e.preventDefault();
+    await saveBodyMetric({
+      weightKg: weightKg ? Number(weightKg) : null,
+      bodyFatPct: bodyFatPct ? Number(bodyFatPct) : null,
+      squat1RmKg: squat1RmKg ? Number(squat1RmKg) : null,
+      bench1RmKg: bench1RmKg ? Number(bench1RmKg) : null,
+      deadlift1RmKg: deadlift1RmKg ? Number(deadlift1RmKg) : null,
+    });
+    setWeightKg('');
+    setBodyFatPct('');
+    setSquat1RmKg('');
+    setBench1RmKg('');
+    setDeadlift1RmKg('');
+    pushToast({ tone: 'success', title: 'Body stats & 1RM PR logged' });
+  };
+
+  const handleEquipReport = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!equipName.trim() || !equipIssue.trim()) return;
+    await reportEquipmentIssue({ equipmentName: equipName, issueSummary: equipIssue });
+    setEquipName('');
+    setEquipIssue('');
+    pushToast({
+      tone: 'success',
+      title: 'Maintenance ticket sent',
+      detail: 'Club staff will inspect this equipment shortly.',
+    });
+  };
 
   return (
-    <div className="max-w-2xl space-y-5">
-      <div>
-        <h2 className="text-xl font-bold tracking-tight">Profile</h2>
-        <p className="text-xs text-zinc-600 dark:text-zinc-400 mt-0.5">
-          Personal details and connected gym account.
-        </p>
-      </div>
+    <div className="space-y-5">
+      <PageHeader
+        eyebrow="Member Account"
+        title="Profile & Progress"
+        description="Personal details, daily habits, 1RM records, referral pass, and safety waiver."
+      />
 
-      <div className="rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#12151c] divide-y divide-zinc-200 dark:divide-zinc-800 text-sm">
+      <SolidPanel padding="none" className="divide-y divide-black/8 dark:divide-white/10 text-sm">
         <div className="p-4 flex items-center justify-between gap-3">
-          <span className="text-zinc-500 dark:text-zinc-400">Name</span>
-          <span className="font-semibold truncate">{profile?.name || 'Member'}</span>
+          <span className="text-[#525E56] dark:text-[#9AA39C]">Name</span>
+          <span className="font-bold truncate">{profile?.name || 'Member'}</span>
         </div>
         <div className="p-4 flex items-center justify-between gap-3">
-          <span className="text-zinc-500 dark:text-zinc-400">Email</span>
+          <span className="text-[#525E56] dark:text-[#9AA39C]">Email</span>
           <span className="font-mono text-xs truncate">{profile?.email || '—'}</span>
         </div>
         <div className="p-4 flex items-center justify-between gap-3">
-          <span className="text-zinc-500 dark:text-zinc-400">Gym</span>
-          <span className="font-semibold truncate">{tenant?.name || '—'}</span>
+          <span className="text-[#525E56] dark:text-[#9AA39C]">Gym</span>
+          <span className="font-bold truncate">{tenant?.name || '—'}</span>
         </div>
-        <div className="p-4 flex items-center justify-between gap-3">
-          <span className="text-zinc-500 dark:text-zinc-400">Currency</span>
-          <span className="font-mono text-xs">{tenant?.currency || 'INR'}</span>
+      </SolidPanel>
+
+      {/* Referral Glass Card */}
+      <GlassCard padding="md" className="space-y-2.5">
+        <div className="flex items-center justify-between">
+          <h3 className="text-xs font-bold uppercase tracking-wider flex items-center gap-1.5">
+            <Share2 className="h-3.5 w-3.5 text-[#4D7C0F] dark:text-[#82CB15]" />
+            Refer a Friend
+          </h3>
+          <span className="font-mono text-xs font-bold text-[#4D7C0F] dark:text-[#82CB15]">
+            {referralCode}
+          </span>
         </div>
+        <p className="text-xs text-[#525E56] dark:text-[#9AA39C]">
+          Invite friends to join {tenant?.name || 'the club'} and earn buddy perks.
+        </p>
+        <div className="flex gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              void navigator.clipboard.writeText(referralCode);
+              pushToast({ tone: 'info', title: `Copied ${referralCode}` });
+            }}
+            className="flex-1 h-9 rounded-xl border border-black/10 dark:border-white/12 text-xs font-semibold cursor-pointer"
+          >
+            Copy Code
+          </button>
+          <a
+            href={`https://wa.me/?text=${encodeURIComponent(
+              `Train with me at ${tenant?.name || 'our gym'}! Use my referral code ${referralCode} when signing up on Fixia GymOS.`,
+            )}`}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="flex-1 h-9 rounded-xl bg-[#82CB15] text-[#0A0C10] text-xs font-bold inline-flex items-center justify-center"
+          >
+            Share on WhatsApp
+          </a>
+        </div>
+      </GlassCard>
+
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        {/* Daily Habits */}
+        <SolidPanel padding="md">
+          <form onSubmit={(e) => void handleSaveHabit(e)} className="space-y-3">
+            <h3 className="text-xs font-bold uppercase tracking-wider flex items-center gap-1.5">
+              <Activity className="h-3.5 w-3.5 text-[#4D7C0F] dark:text-[#82CB15]" />
+              Today&apos;s Habits
+            </h3>
+            <div className="grid grid-cols-3 gap-2 text-xs">
+              <div>
+                <label className="block text-[11px] text-[#525E56] dark:text-[#9AA39C] mb-1">
+                  Water (L)
+                </label>
+                <input
+                  type="number"
+                  step="0.5"
+                  value={waterLitres}
+                  onChange={(e) => setWaterLitres(Number(e.target.value) || 0)}
+                  className="w-full h-9 rounded-xl border border-black/10 dark:border-white/12 bg-black/[0.02] dark:bg-[#0A0C10] px-2 font-mono"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] text-[#525E56] dark:text-[#9AA39C] mb-1">
+                  Steps
+                </label>
+                <input
+                  type="number"
+                  step="500"
+                  value={stepsCount}
+                  onChange={(e) => setStepsCount(Number(e.target.value) || 0)}
+                  className="w-full h-9 rounded-xl border border-black/10 dark:border-white/12 bg-black/[0.02] dark:bg-[#0A0C10] px-2 font-mono"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] text-[#525E56] dark:text-[#9AA39C] mb-1">
+                  Sleep (hrs)
+                </label>
+                <input
+                  type="number"
+                  step="0.5"
+                  value={sleepHours}
+                  onChange={(e) => setSleepHours(Number(e.target.value) || 0)}
+                  className="w-full h-9 rounded-xl border border-black/10 dark:border-white/12 bg-black/[0.02] dark:bg-[#0A0C10] px-2 font-mono"
+                />
+              </div>
+            </div>
+            <div className="flex items-center justify-between pt-1">
+              <label className="inline-flex items-center gap-2 text-xs font-medium cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={workoutDone}
+                  onChange={(e) => setWorkoutDone(e.target.checked)}
+                  className="rounded accent-[#82CB15]"
+                />
+                Workout done
+              </label>
+              <button
+                type="submit"
+                className="h-9 px-3.5 rounded-xl bg-[#82CB15] text-[#0A0C10] text-xs font-bold cursor-pointer"
+              >
+                Save Habits
+              </button>
+            </div>
+          </form>
+        </SolidPanel>
+
+        {/* Body Stats & 1RM PRs */}
+        <SolidPanel padding="md" className="space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="text-xs font-bold uppercase tracking-wider flex items-center gap-1.5">
+              <Award className="h-3.5 w-3.5 text-[#4D7C0F] dark:text-[#82CB15]" />
+              Body Stats &amp; 1RM PRs
+            </h3>
+            {weightTrend.length >= 2 && (
+              <MiniSparkline values={weightTrend} width={76} height={22} />
+            )}
+          </div>
+          <form onSubmit={(e) => void handleSaveMetric(e)} className="grid grid-cols-2 gap-2 text-xs">
+            <input
+              type="number"
+              step="0.1"
+              placeholder="Weight (kg)"
+              value={weightKg}
+              onChange={(e) => setWeightKg(e.target.value)}
+              className="h-9 rounded-xl border border-black/10 dark:border-white/12 bg-black/[0.02] dark:bg-[#0A0C10] px-2.5 font-mono"
+            />
+            <input
+              type="number"
+              step="0.1"
+              placeholder="Body Fat %"
+              value={bodyFatPct}
+              onChange={(e) => setBodyFatPct(e.target.value)}
+              className="h-9 rounded-xl border border-black/10 dark:border-white/12 bg-black/[0.02] dark:bg-[#0A0C10] px-2.5 font-mono"
+            />
+            <input
+              type="number"
+              placeholder="Squat 1RM (kg)"
+              value={squat1RmKg}
+              onChange={(e) => setSquat1RmKg(e.target.value)}
+              className="h-9 rounded-xl border border-black/10 dark:border-white/12 bg-black/[0.02] dark:bg-[#0A0C10] px-2.5 font-mono"
+            />
+            <input
+              type="number"
+              placeholder="Bench 1RM (kg)"
+              value={bench1RmKg}
+              onChange={(e) => setBench1RmKg(e.target.value)}
+              className="h-9 rounded-xl border border-black/10 dark:border-white/12 bg-black/[0.02] dark:bg-[#0A0C10] px-2.5 font-mono"
+            />
+            <input
+              type="number"
+              placeholder="Deadlift 1RM (kg)"
+              value={deadlift1RmKg}
+              onChange={(e) => setDeadlift1RmKg(e.target.value)}
+              className="h-9 rounded-xl border border-black/10 dark:border-white/12 bg-black/[0.02] dark:bg-[#0A0C10] px-2.5 font-mono"
+            />
+            <button
+              type="submit"
+              className="h-9 rounded-xl bg-[#0A0C10] dark:bg-[#82CB15] text-white dark:text-[#0A0C10] font-bold cursor-pointer"
+            >
+              Log PR
+            </button>
+          </form>
+
+          {bodyMetrics.length > 0 && (
+            <div className="space-y-1.5 pt-2 border-t border-black/8 dark:border-white/10 text-xs">
+              {bodyMetrics.slice(0, 3).map((m) => (
+                <div key={m.id} className="flex items-center justify-between font-mono text-[11px]">
+                  <span className="text-[#525E56] dark:text-[#9AA39C]">{m.recordedAt}</span>
+                  <span>
+                    {m.weightKg ? `${m.weightKg}kg` : ''}
+                    {m.squat1RmKg ? ` · SQ ${m.squat1RmKg}` : ''}
+                    {m.bench1RmKg ? ` · BP ${m.bench1RmKg}` : ''}
+                    {m.deadlift1RmKg ? ` · DL ${m.deadlift1RmKg}` : ''}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+        </SolidPanel>
       </div>
+
+      {/* PAR-Q Digital Waiver */}
+      <SolidPanel padding="md" className="flex items-center justify-between gap-3">
+        <div>
+          <p className="text-xs font-bold">PAR-Q Health &amp; Safety Waiver</p>
+          <p className="text-[11px] text-[#525E56] dark:text-[#9AA39C]">
+            {memberRecord?.waiverSignedAt
+              ? `Signed on ${memberRecord.waiverSignedAt.slice(0, 10)}`
+              : 'Tap to acknowledge club safety guidelines'}
+          </p>
+        </div>
+        <button
+          type="button"
+          disabled={Boolean(memberRecord?.waiverSignedAt)}
+          onClick={() => {
+            void signWaiver();
+            pushToast({ tone: 'success', title: 'Digital safety waiver signed' });
+          }}
+          className="h-9 px-3.5 rounded-xl bg-[#82CB15] text-[#0A0C10] text-xs font-bold cursor-pointer disabled:opacity-60"
+        >
+          {memberRecord?.waiverSignedAt ? 'Signed' : 'Sign Waiver'}
+        </button>
+      </SolidPanel>
+
+      {/* Equipment Issue Reporter */}
+      <SolidPanel padding="md">
+        <form onSubmit={(e) => void handleEquipReport(e)} className="space-y-2.5">
+          <h3 className="text-xs font-bold uppercase tracking-wider flex items-center gap-1.5">
+            <Wrench className="h-3.5 w-3.5 text-amber-500" />
+            Report Equipment Maintenance
+          </h3>
+          <input
+            type="text"
+            placeholder="Machine name (e.g. Cable Crossover #2)"
+            value={equipName}
+            onChange={(e) => setEquipName(e.target.value)}
+            className="w-full h-9 rounded-xl border border-black/10 dark:border-white/12 bg-black/[0.02] dark:bg-[#0A0C10] px-3 text-xs"
+          />
+          <div className="flex gap-2">
+            <input
+              type="text"
+              placeholder="Issue (e.g. Frayed pulley cable)"
+              value={equipIssue}
+              onChange={(e) => setEquipIssue(e.target.value)}
+              className="flex-1 h-9 rounded-xl border border-black/10 dark:border-white/12 bg-black/[0.02] dark:bg-[#0A0C10] px-3 text-xs"
+            />
+            <button
+              type="submit"
+              className="h-9 px-4 rounded-xl border border-black/10 dark:border-white/12 text-xs font-bold cursor-pointer"
+            >
+              Report
+            </button>
+          </div>
+        </form>
+      </SolidPanel>
 
       <Link
         to="/member/plans"
-        className="w-full h-11 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#12151c] hover:bg-zinc-50 dark:hover:bg-zinc-800 text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors"
+        className="w-full h-11 rounded-xl solid-surface hover:border-[#82CB15]/50 text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors"
       >
-        <Layers className="h-4 w-4 text-[#82cb15]" />
-        View Plans &amp; Renewals
+        <Layers className="h-4 w-4 text-[#4D7C0F] dark:text-[#82CB15]" />
+        View Plans, Freeze &amp; Renewals
       </Link>
 
       <button
         type="button"
         onClick={() => void logout()}
-        className="w-full h-11 rounded-xl border border-red-200 dark:border-red-900/60 text-red-700 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+        className="w-full h-11 rounded-xl border border-rose-500/30 bg-rose-500/8 text-rose-700 dark:text-rose-400 hover:bg-rose-500/15 text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
       >
         <LogOut className="h-4 w-4" aria-hidden="true" />
         Sign Out

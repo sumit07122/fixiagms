@@ -1,7 +1,8 @@
-import { useMemo, useState, type FormEvent } from 'react';
-import { Link, useOutletContext } from 'react-router-dom';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { Link, useOutletContext, useSearchParams } from 'react-router-dom';
 import {
   ArrowRight,
+  BookOpen,
   Bot,
   Calendar,
   CheckCircle2,
@@ -10,22 +11,46 @@ import {
   Loader2,
   LogOut,
   Plus,
-  X,
+  Users,
   XCircle,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
+import type { GeneratedWorkoutPlan, GymClass } from '../../types/schema';
 import { formatLocalDateIso } from '../../utils/gymOperations';
 import { calculatePtSplitAmounts, formatCurrency } from '../../utils/tenant';
 import type { TrainerOutletContext } from './TrainerLayout';
+import {
+  Badge,
+  Dialog,
+  GlassCard,
+  PageHeader,
+  SolidPanel,
+} from '../../components/ui/LiquidGlass';
+import { useToast } from '../../components/ui/ToastProvider';
 
 export function TrainerSessionsPage() {
   const { profile, tenant } = useAuth();
-  const { members, ptSessions, createPtSession, updatePtSessionStatus } =
-    useOutletContext<TrainerOutletContext>();
+  const { pushToast } = useToast();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const {
+    members,
+    workouts,
+    ptSessions,
+    gymClasses,
+    classBookings,
+    workoutTemplates,
+    createPtSession,
+    updatePtSessionStatus,
+    saveWorkoutTemplate,
+    assignWorkoutPlan,
+    recordClassCheckIn,
+  } = useOutletContext<TrainerOutletContext>();
 
   const currency = tenant?.currency ?? 'INR';
   const todayIso = formatLocalDateIso();
+  const defaultSplitPct = tenant?.defaultPtSplitPct ?? 60;
 
+  const [sectionTab, setSectionTab] = useState<'pt' | 'classes' | 'templates'>('pt');
   const [modalOpen, setModalOpen] = useState(false);
   const [memberId, setMemberId] = useState('');
   const [sessionDate, setSessionDate] = useState(todayIso);
@@ -37,6 +62,23 @@ export function TrainerSessionsPage() {
   const [error, setError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
 
+  // Class Roster Modal State
+  const [rosterClass, setRosterClass] = useState<GymClass | null>(null);
+  const [checkedInMemberIds, setCheckedInMemberIds] = useState<Record<string, boolean>>({});
+
+  // Workout Template Save / Assign State
+  const [templateTitle, setTemplateTitle] = useState('');
+  const [templateTargetMemberId, setTemplateTargetMemberId] = useState('');
+
+  useEffect(() => {
+    if (searchParams.get('action') === 'schedule') {
+      if (!memberId && members.length > 0) setMemberId(members[0]!.id);
+      setModalOpen(true);
+      searchParams.delete('action');
+      setSearchParams(searchParams, { replace: true });
+    }
+  }, [searchParams, setSearchParams, memberId, members]);
+
   const todaysSessions = useMemo(
     () => ptSessions.filter((s) => s.sessionDate === todayIso && s.status !== 'cancelled'),
     [ptSessions, todayIso],
@@ -45,16 +87,28 @@ export function TrainerSessionsPage() {
   const completedMonthlyEarnings = useMemo(() => {
     const monthPrefix = todayIso.slice(0, 7);
     let trainerTotal = 0;
+    let scheduledTotal = 0;
     let completedCount = 0;
+    let scheduledCount = 0;
     for (const s of ptSessions) {
-      if (s.status === 'completed' && s.sessionDate.startsWith(monthPrefix)) {
-        const split = calculatePtSplitAmounts(s.sessionFee ?? 0, s.trainerSplitPct ?? 60);
+      if (!(s.sessionDate || '').startsWith(monthPrefix)) continue;
+      const split = calculatePtSplitAmounts(s.sessionFee ?? 0, s.trainerSplitPct ?? defaultSplitPct);
+      if (s.status === 'completed') {
         trainerTotal += split.trainerShare;
         completedCount += 1;
+      } else if (s.status === 'scheduled') {
+        scheduledTotal += split.trainerShare;
+        scheduledCount += 1;
       }
     }
-    return { trainerTotal, completedCount };
-  }, [ptSessions, todayIso]);
+    return {
+      trainerTotal,
+      scheduledTotal,
+      projectedTotal: trainerTotal + scheduledTotal,
+      completedCount,
+      scheduledCount,
+    };
+  }, [ptSessions, todayIso, defaultSplitPct]);
 
   const sortedSessions = useMemo(
     () =>
@@ -90,9 +144,14 @@ export function TrainerSessionsPage() {
         durationMin,
         focus,
         sessionFee: Number(sessionFee) || 0,
-        trainerSplitPct: 60,
+        trainerSplitPct: defaultSplitPct,
       });
       setModalOpen(false);
+      pushToast({
+        tone: 'success',
+        title: 'PT session scheduled',
+        detail: `${targetMember.name} · ${sessionDate} at ${startTime}`,
+      });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to schedule session.');
     } finally {
@@ -104,271 +163,505 @@ export function TrainerSessionsPage() {
     setActionError(null);
     try {
       await updatePtSessionStatus(sessionId, status);
+      pushToast({
+        tone: status === 'completed' ? 'success' : 'info',
+        title: status === 'completed' ? 'PT session completed' : 'PT session cancelled',
+      });
     } catch (err) {
       setActionError(err instanceof Error ? err.message : 'Unable to update PT session.');
     }
   };
 
+  const handleCreateTemplateFromActive = async (e: FormEvent) => {
+    e.preventDefault();
+    const sourcePlan = workouts[0];
+    if (!sourcePlan || !templateTitle.trim()) return;
+    await saveWorkoutTemplate({
+      title: templateTitle.trim(),
+      goal: sourcePlan.goal || 'Body Recomp',
+      daysPerWeek: sourcePlan.workoutDays.length,
+      summary: `${sourcePlan.dailyCalories} kcal · ${sourcePlan.macros.proteinG}g protein`,
+      planPayload: {
+        planTitle: templateTitle.trim(),
+        dailyCalories: sourcePlan.dailyCalories,
+        macros: sourcePlan.macros,
+        workoutDays: sourcePlan.workoutDays,
+        dietMeals: sourcePlan.dietMeals,
+        coachTips: sourcePlan.coachTips,
+      },
+    });
+    setTemplateTitle('');
+    pushToast({ tone: 'success', title: 'Reusable workout template saved' });
+  };
+
+  const handleAssignTemplate = async (planJson: string) => {
+    const target = members.find((m) => m.id === (templateTargetMemberId || members[0]?.id));
+    if (!target) return;
+    const parsed = JSON.parse(planJson) as GeneratedWorkoutPlan;
+    await assignWorkoutPlan({
+      member: target,
+      plan: parsed,
+      meta: {
+        goal: 'Body Recomp',
+        experienceLevel: 'Intermediate',
+        daysPerWeek: parsed.workoutDays.length || 4,
+        dietPreference: 'Indian Non-Vegetarian',
+      },
+    });
+    pushToast({
+      tone: 'success',
+      title: 'Template assigned',
+      detail: `Assigned "${parsed.planTitle}" to ${target.name}.`,
+    });
+  };
+
+  const rosterBookings = useMemo(() => {
+    if (!rosterClass) return [];
+    return classBookings.filter(
+      (b) => b.classId === rosterClass.id && b.status !== 'cancelled',
+    );
+  }, [classBookings, rosterClass]);
+
   return (
     <div className="space-y-5">
-      <div className="flex items-start justify-between gap-3">
-        <div>
-          <p className="text-xs font-medium text-[#65a30d] dark:text-[#82cb15]">
-            {tenant?.name || 'Personal Training'}
-          </p>
-          <h2 className="text-xl font-bold tracking-tight mt-0.5">
-            Welcome, {profile?.name?.split(' ')[0] || 'Coach'}
-          </h2>
-        </div>
+      <PageHeader
+        eyebrow={tenant?.name || 'Personal Training'}
+        title={`Welcome, ${profile?.name?.split(' ')[0] || 'Coach'}`}
+        description="Manage 1-on-1 PT schedules, commission payouts, group class rosters, and reusable splits."
+        actions={
+          <button
+            type="button"
+            onClick={openModal}
+            className="h-9 px-3.5 rounded-xl bg-[#82CB15] hover:bg-[#73b610] text-[#0A0C10] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer shadow-sm shadow-[#82CB15]/25 shrink-0"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            Schedule PT
+          </button>
+        }
+      />
 
-        <button
-          type="button"
-          onClick={openModal}
-          className="h-9 px-3.5 rounded-xl bg-[#82cb15] hover:bg-[#75b812] text-[#0a0c10] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer shrink-0"
-        >
-          <Plus className="h-3.5 w-3.5" />
-          Schedule PT
-        </button>
-      </div>
-
-      {/* Summary Hero Card */}
-      <section className="rounded-2xl bg-[#0a0c10] border border-zinc-800 text-white p-5 space-y-4">
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 items-center">
+      {/* Liquid Glass Hero Earnings & Session Summary */}
+      <GlassCard strong glow padding="lg" className="space-y-4">
+        <div className="grid grid-cols-3 gap-3 sm:gap-4">
           <div>
-            <p className="text-[11px] font-medium text-zinc-400 flex items-center gap-1">
-              <Clock className="h-3.5 w-3.5 text-[#82cb15]" />
-              Today&apos;s PT Sessions
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-[#525E56] dark:text-[#9AA39C] flex items-center gap-1">
+              <Clock className="h-3.5 w-3.5 text-[#4D7C0F] dark:text-[#82CB15]" />
+              Today&apos;s PT
             </p>
-            <p className="mt-1 text-3xl font-bold font-mono tabular-nums text-[#82cb15]">
+            <p className="mt-1 text-2xl sm:text-3xl font-bold font-mono tabular-nums text-[#4D7C0F] dark:text-[#82CB15]">
               {todaysSessions.length}
             </p>
-          </div>
-          <div className="sm:border-l sm:border-zinc-800 sm:pl-4">
-            <p className="text-[11px] font-medium text-zinc-400 flex items-center gap-1">
-              <IndianRupee className="h-3.5 w-3.5 text-[#82cb15]" />
-              Your Month Earnings (60%)
+            <p className="text-[10px] text-[#525E56] dark:text-[#9AA39C] mt-0.5">
+              {completedMonthlyEarnings.completedCount} done this mo
             </p>
-            <p className="mt-1 text-2xl font-bold font-mono tabular-nums text-white">
+          </div>
+          <div className="border-l border-black/10 dark:border-white/10 pl-3 sm:pl-4">
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-[#525E56] dark:text-[#9AA39C] flex items-center gap-1">
+              <IndianRupee className="h-3.5 w-3.5 text-[#4D7C0F] dark:text-[#82CB15]" />
+              Earned ({defaultSplitPct}%)
+            </p>
+            <p className="mt-1 text-xl sm:text-2xl font-bold font-mono tabular-nums">
               {formatCurrency(completedMonthlyEarnings.trainerTotal, currency)}
             </p>
-          </div>
-          <Link
-            to="/trainer/ai-coach"
-            className="sm:col-span-2 lg:col-span-1 w-full h-10 px-4 rounded-xl bg-[#82cb15] hover:bg-[#75b812] text-[#0a0c10] text-xs sm:text-sm font-semibold flex items-center justify-center gap-2 transition-colors"
-          >
-            <Bot className="h-4 w-4 shrink-0" aria-hidden="true" />
-            <span className="truncate">Open Workout &amp; Diet Builder</span>
-            <ArrowRight className="h-4 w-4 shrink-0" aria-hidden="true" />
-          </Link>
-        </div>
-      </section>
-
-      {/* PT Session List */}
-      <div className="space-y-3">
-        <h3 className="text-sm font-bold">Upcoming &amp; Recent PT Sessions</h3>
-        {actionError && (
-          <div className="rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 px-3.5 py-2 text-xs text-red-600 dark:text-red-300">
-            {actionError}
-          </div>
-        )}
-        {sortedSessions.length === 0 ? (
-          <div className="rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#12151c] p-8 text-center space-y-2">
-            <Calendar className="h-7 w-7 mx-auto text-[#82cb15]" />
-            <p className="text-sm font-semibold">No PT sessions scheduled yet</p>
-            <p className="text-xs text-zinc-500">
-              Tap &ldquo;Schedule PT&rdquo; above to log a personal training session with automatic 60/40 commission tracking.
+            <p className="text-[10px] text-[#525E56] dark:text-[#9AA39C] mt-0.5">
+              Completed sessions
             </p>
           </div>
-        ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-            {sortedSessions.map((session) => {
-              const split = calculatePtSplitAmounts(
-                session.sessionFee ?? 0,
-                session.trainerSplitPct ?? 60,
-              );
+          <div className="border-l border-black/10 dark:border-white/10 pl-3 sm:pl-4">
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-[#525E56] dark:text-[#9AA39C]">
+              Projected Mo
+            </p>
+            <p className="mt-1 text-xl sm:text-2xl font-bold font-mono tabular-nums text-emerald-700 dark:text-[#20D477]">
+              {formatCurrency(completedMonthlyEarnings.projectedTotal, currency)}
+            </p>
+            <p className="text-[10px] text-[#525E56] dark:text-[#9AA39C] mt-0.5">
+              +{completedMonthlyEarnings.scheduledCount} booked
+            </p>
+          </div>
+        </div>
 
-              return (
-                <div
-                  key={session.id}
-                  className="rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#12151c] p-4 flex flex-col justify-between gap-3"
-                >
-                  <div className="space-y-3">
+        <Link
+          to="/trainer/ai-coach"
+          className="w-full h-11 rounded-xl bg-[#82CB15] hover:bg-[#73b610] text-[#0A0C10] text-xs sm:text-sm font-bold flex items-center justify-center gap-2 transition-colors shadow-sm shadow-[#82CB15]/25"
+        >
+          <Bot className="h-4 w-4" aria-hidden="true" />
+          <span>Open AI Workout &amp; Diet Builder</span>
+          <ArrowRight className="h-4 w-4" aria-hidden="true" />
+        </Link>
+      </GlassCard>
+
+      {/* Glass Segmented Section Switcher */}
+      <div
+        role="tablist"
+        aria-label="Trainer session sections"
+        className="grid grid-cols-3 gap-1 glass-chrome rounded-2xl p-1"
+      >
+        {(
+          [
+            { id: 'pt', label: `PT Log (${ptSessions.length})` },
+            { id: 'classes', label: `Rosters (${gymClasses.length})` },
+            { id: 'templates', label: `Templates (${workoutTemplates.length})` },
+          ] as const
+        ).map((tab) => (
+          <button
+            key={tab.id}
+            type="button"
+            role="tab"
+            aria-selected={sectionTab === tab.id}
+            onClick={() => setSectionTab(tab.id)}
+            className={[
+              'h-9 rounded-xl text-xs font-bold cursor-pointer transition-all',
+              sectionTab === tab.id
+                ? 'bg-[#82CB15] text-[#0A0C10] shadow-sm shadow-[#82CB15]/25'
+                : 'text-[#525E56] dark:text-[#9AA39C] hover:text-[#0A0C10] dark:hover:text-[#F5F7F5]',
+            ].join(' ')}
+          >
+            {tab.label}
+          </button>
+        ))}
+      </div>
+
+      {actionError && (
+        <div className="rounded-xl bg-rose-500/12 border border-rose-500/30 px-3.5 py-2.5 text-xs text-rose-700 dark:text-rose-300">
+          {actionError}
+        </div>
+      )}
+
+      {sectionTab === 'pt' && (
+        <div className="space-y-3">
+          {sortedSessions.length === 0 ? (
+            <SolidPanel padding="lg" className="text-center space-y-2">
+              <Calendar className="h-7 w-7 mx-auto text-[#82CB15]" />
+              <p className="text-sm font-bold">No PT sessions scheduled yet</p>
+              <p className="text-xs text-[#525E56] dark:text-[#9AA39C]">
+                Tap &ldquo;Schedule PT&rdquo; above to log a personal training session with automatic commission tracking.
+              </p>
+            </SolidPanel>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {sortedSessions.map((session) => {
+                const split = calculatePtSplitAmounts(
+                  session.sessionFee ?? 0,
+                  session.trainerSplitPct ?? defaultSplitPct,
+                );
+
+                return (
+                  <SolidPanel key={session.id} padding="md" className="space-y-3">
                     <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0">
-                        <p className="font-bold text-sm truncate">{session.memberName}</p>
-                        <p className="text-xs text-zinc-500 truncate">{session.focus}</p>
+                      <div>
+                        <p className="font-bold text-sm">{session.memberName}</p>
+                        <p className="text-xs text-[#525E56] dark:text-[#9AA39C]">{session.focus}</p>
                       </div>
-                      <span
-                        className={[
-                          'px-2 py-0.5 rounded-full text-[11px] font-semibold capitalize shrink-0',
+                      <Badge
+                        tone={
                           session.status === 'completed'
-                            ? 'bg-[#82cb15]/15 text-[#4d7c0f] dark:text-[#82cb15]'
+                            ? 'lime'
                             : session.status === 'cancelled'
-                              ? 'bg-red-500/15 text-red-600'
-                              : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300',
-                        ].join(' ')}
+                              ? 'danger'
+                              : 'neutral'
+                        }
                       >
                         {session.status}
-                      </span>
+                      </Badge>
                     </div>
 
-                    <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs font-mono text-zinc-600 dark:text-zinc-400">
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-mono text-[#525E56] dark:text-[#9AA39C]">
                       <span>
                         {session.sessionDate} · {session.startTime} ({session.durationMin}m)
                       </span>
                       <span>
                         Fee {formatCurrency(session.sessionFee ?? 0, currency)} · Coach{' '}
-                        <strong className="text-zinc-950 dark:text-white">
+                        <strong className="text-[#0A0C10] dark:text-[#F5F7F5]">
                           {formatCurrency(split.trainerShare, currency)}
                         </strong>
                       </span>
                     </div>
-                  </div>
 
-                  {session.status === 'scheduled' && (
-                    <div className="flex items-center gap-2 pt-2 border-t border-zinc-100 dark:border-zinc-800">
-                      <button
-                        type="button"
-                        onClick={() => void handleStatusUpdate(session.id, 'completed')}
-                        className="flex-1 h-8 rounded-lg bg-[#82cb15] text-[#0a0c10] text-xs font-semibold inline-flex items-center justify-center gap-1 cursor-pointer"
-                      >
-                        <CheckCircle2 className="h-3.5 w-3.5" />
-                        Mark Completed
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void handleStatusUpdate(session.id, 'cancelled')}
-                        className="h-8 px-3 rounded-lg border border-zinc-200 dark:border-zinc-700 text-red-500 text-xs font-medium inline-flex items-center gap-1 cursor-pointer"
-                      >
-                        <XCircle className="h-3.5 w-3.5" />
-                        Cancel
-                      </button>
-                    </div>
+                    {session.status === 'scheduled' && (
+                      <div className="flex items-center gap-2 pt-2 border-t border-black/8 dark:border-white/10">
+                        <button
+                          type="button"
+                          onClick={() => void handleStatusUpdate(session.id, 'completed')}
+                          className="flex-1 h-9 rounded-xl bg-[#82CB15] hover:bg-[#73b610] text-[#0A0C10] text-xs font-bold inline-flex items-center justify-center gap-1 cursor-pointer"
+                        >
+                          <CheckCircle2 className="h-3.5 w-3.5" />
+                          Mark Completed
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleStatusUpdate(session.id, 'cancelled')}
+                          className="h-9 px-3 rounded-xl border border-black/10 dark:border-white/12 text-rose-600 dark:text-rose-400 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <XCircle className="h-3.5 w-3.5" />
+                          Cancel
+                        </button>
+                      </div>
+                    )}
+                  </SolidPanel>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {sectionTab === 'classes' && (
+        <div className="space-y-3">
+          {gymClasses.length === 0 ? (
+            <SolidPanel padding="lg" className="text-center text-xs text-[#525E56] dark:text-[#9AA39C]">
+              No group classes scheduled by the club yet.
+            </SolidPanel>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {gymClasses.map((cls) => (
+                <SolidPanel key={cls.id} padding="md" className="flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="font-bold text-sm truncate">{cls.title}</p>
+                    <p className="text-xs text-[#525E56] dark:text-[#9AA39C] font-mono">
+                      {cls.dateIso} · {cls.startTime} · {cls.bookedCount}/{cls.capacity} booked
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setRosterClass(cls)}
+                    className="h-9 px-3 rounded-xl bg-[#82CB15] text-[#0A0C10] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer shrink-0"
+                  >
+                    <Users className="h-3.5 w-3.5" />
+                    Check-Off
+                  </button>
+                </SolidPanel>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {sectionTab === 'templates' && (
+        <div className="space-y-4">
+          {workouts.length > 0 && (
+            <SolidPanel padding="md">
+              <form onSubmit={(e) => void handleCreateTemplateFromActive(e)} className="space-y-2.5">
+                <label className="text-xs font-bold flex items-center gap-1.5">
+                  <BookOpen className="h-3.5 w-3.5 text-[#4D7C0F] dark:text-[#82CB15]" />
+                  Save Latest Plan as Reusable Template
+                </label>
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    required
+                    value={templateTitle}
+                    onChange={(e) => setTemplateTitle(e.target.value)}
+                    placeholder="e.g. 4-Day Fat Loss Split"
+                    className="flex-1 h-10 rounded-xl border border-black/10 dark:border-white/12 bg-white dark:bg-[#0A0C10] px-3 text-xs"
+                  />
+                  <button
+                    type="submit"
+                    className="h-10 px-4 rounded-xl bg-[#82CB15] text-[#0A0C10] text-xs font-bold cursor-pointer"
+                  >
+                    Save
+                  </button>
+                </div>
+              </form>
+            </SolidPanel>
+          )}
+
+          {members.length > 0 && workoutTemplates.length > 0 && (
+            <div className="space-y-1">
+              <label className="text-xs font-semibold text-[#525E56] dark:text-[#9AA39C]">
+                Target Member for Quick-Assign
+              </label>
+              <select
+                value={templateTargetMemberId || members[0]!.id}
+                onChange={(e) => setTemplateTargetMemberId(e.target.value)}
+                className="w-full h-10 rounded-xl solid-surface px-3 text-xs font-medium"
+              >
+                {members.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            {workoutTemplates.map((tpl) => (
+              <SolidPanel key={tpl.id} padding="md" className="flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="font-bold text-sm truncate">{tpl.title}</p>
+                  <p className="text-xs text-[#525E56] dark:text-[#9AA39C] truncate">
+                    {tpl.goal} · {tpl.daysPerWeek}-Day · {tpl.summary}
+                  </p>
+                </div>
+                {members.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => void handleAssignTemplate(tpl.planPayloadJson)}
+                    className="h-9 px-3.5 rounded-xl border border-[#82CB15]/60 text-[#4D7C0F] dark:text-[#82CB15] text-xs font-bold cursor-pointer shrink-0 hover:bg-[#82CB15]/10"
+                  >
+                    Assign
+                  </button>
+                )}
+              </SolidPanel>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Group Class Roster Dialog */}
+      <Dialog
+        open={Boolean(rosterClass)}
+        onClose={() => setRosterClass(null)}
+        title={rosterClass?.title || 'Class Roster'}
+        subtitle={rosterClass ? `${rosterClass.dateIso} · ${rosterClass.startTime}` : undefined}
+      >
+        {rosterBookings.length === 0 ? (
+          <p className="text-xs text-[#525E56] dark:text-[#9AA39C] py-6 text-center">
+            No members booked yet.
+          </p>
+        ) : (
+          <div className="divide-y divide-black/8 dark:divide-white/10">
+            {rosterBookings.map((booking) => {
+              const isAttended =
+                booking.status === 'attended' || checkedInMemberIds[booking.memberId];
+              return (
+                <div
+                  key={booking.id}
+                  className="py-3 flex items-center justify-between gap-2 text-xs"
+                >
+                  <span className="font-bold">{booking.memberName}</span>
+                  {isAttended ? (
+                    <Badge tone="lime">Checked In</Badge>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void recordClassCheckIn({
+                          memberId: booking.memberId,
+                          memberName: booking.memberName,
+                        });
+                        setCheckedInMemberIds((prev) => ({
+                          ...prev,
+                          [booking.memberId]: true,
+                        }));
+                        pushToast({
+                          tone: 'success',
+                          title: `${booking.memberName} checked in`,
+                        });
+                      }}
+                      className="h-8 px-3 rounded-lg bg-[#82CB15] text-[#0A0C10] font-bold cursor-pointer"
+                    >
+                      Check In
+                    </button>
                   )}
                 </div>
               );
             })}
           </div>
         )}
-      </div>
+      </Dialog>
 
-      {/* Schedule PT Modal */}
-      {modalOpen && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-xs"
-          onClick={() => setModalOpen(false)}
-        >
-          <div
-            className="w-full max-w-sm max-h-[90vh] overflow-y-auto rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#12151c] p-5 space-y-4 shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between">
-              <h3 className="text-base font-bold">Schedule PT Session</h3>
-              <button
-                type="button"
-                onClick={() => setModalOpen(false)}
-                className="h-8 w-8 rounded-lg flex items-center justify-center text-zinc-500 cursor-pointer"
+      {/* Schedule PT Dialog */}
+      <Dialog
+        open={modalOpen}
+        onClose={() => setModalOpen(false)}
+        title="Schedule PT Session"
+        subtitle={`Automatic ${defaultSplitPct}% coach commission split`}
+      >
+        <div className="space-y-4">
+          {error && (
+            <div className="rounded-xl bg-rose-500/12 border border-rose-500/30 px-3 py-2 text-xs text-rose-700 dark:text-rose-300">
+              {error}
+            </div>
+          )}
+
+          <form onSubmit={(e) => void handleSchedule(e)} className="space-y-3">
+            <div className="space-y-1">
+              <label className="text-xs font-semibold">Member</label>
+              <select
+                value={memberId}
+                onChange={(e) => setMemberId(e.target.value)}
+                className="w-full h-10 rounded-xl border border-black/10 dark:border-white/12 bg-white dark:bg-[#0A0C10] px-3 text-sm"
               >
-                <X className="h-4 w-4" />
-              </button>
+                {members.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.name}
+                  </option>
+                ))}
+              </select>
             </div>
 
-            {error && (
-              <div className="rounded-lg bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 px-3 py-2 text-xs text-red-600">
-                {error}
-              </div>
-            )}
-
-            <form onSubmit={(e) => void handleSchedule(e)} className="space-y-3">
+            <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1">
-                <label className="text-xs font-medium">Member</label>
-                <select
-                  value={memberId}
-                  onChange={(e) => setMemberId(e.target.value)}
-                  className="w-full h-10 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-[#0a0c10] px-3 text-sm"
-                >
-                  {members.map((m) => (
-                    <option key={m.id} value={m.id}>
-                      {m.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div className="space-y-1">
-                  <label className="text-xs font-medium">Date</label>
-                  <input
-                    type="date"
-                    required
-                    value={sessionDate}
-                    onChange={(e) => setSessionDate(e.target.value)}
-                    className="w-full h-10 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-[#0a0c10] px-3 text-xs font-mono"
-                  />
-                </div>
-                <div className="space-y-1">
-                  <label className="text-xs font-medium">Start Time</label>
-                  <input
-                    type="time"
-                    required
-                    value={startTime}
-                    onChange={(e) => setStartTime(e.target.value)}
-                    className="w-full h-10 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-[#0a0c10] px-3 text-xs font-mono"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div className="space-y-1">
-                  <label className="text-xs font-medium">Fee ({currency})</label>
-                  <input
-                    type="number"
-                    min={0}
-                    required
-                    value={sessionFee}
-                    onChange={(e) => setSessionFee(e.target.value)}
-                    className="w-full h-10 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-[#0a0c10] px-3 text-sm font-mono"
-                  />
-                </div>
-                <div className="space-y-1">
-                  <label className="text-xs font-medium">Duration (min)</label>
-                  <input
-                    type="number"
-                    min={15}
-                    max={180}
-                    required
-                    value={durationMin}
-                    onChange={(e) => setDurationMin(Number(e.target.value))}
-                    className="w-full h-10 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-[#0a0c10] px-3 text-sm font-mono"
-                  />
-                </div>
-              </div>
-
-              <div className="space-y-1">
-                <label className="text-xs font-medium">Session Focus</label>
+                <label className="text-xs font-semibold">Date</label>
                 <input
-                  type="text"
+                  type="date"
                   required
-                  value={focus}
-                  onChange={(e) => setFocus(e.target.value)}
-                  placeholder="Upper Body Strength & Core"
-                  className="w-full h-10 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-[#0a0c10] px-3 text-sm"
+                  value={sessionDate}
+                  onChange={(e) => setSessionDate(e.target.value)}
+                  className="w-full h-10 rounded-xl border border-black/10 dark:border-white/12 bg-white dark:bg-[#0A0C10] px-3 text-xs font-mono"
                 />
               </div>
+              <div className="space-y-1">
+                <label className="text-xs font-semibold">Start Time</label>
+                <input
+                  type="time"
+                  required
+                  value={startTime}
+                  onChange={(e) => setStartTime(e.target.value)}
+                  className="w-full h-10 rounded-xl border border-black/10 dark:border-white/12 bg-white dark:bg-[#0A0C10] px-3 text-xs font-mono"
+                />
+              </div>
+            </div>
 
-              <button
-                type="submit"
-                disabled={saving}
-                className="w-full h-10 rounded-xl bg-[#82cb15] hover:bg-[#75b812] text-[#0a0c10] text-sm font-semibold inline-flex items-center justify-center gap-2 cursor-pointer"
-              >
-                {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Confirm PT Session'}
-              </button>
-            </form>
-          </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1">
+                <label className="text-xs font-semibold">Fee ({currency})</label>
+                <input
+                  type="number"
+                  min={0}
+                  required
+                  value={sessionFee}
+                  onChange={(e) => setSessionFee(e.target.value)}
+                  className="w-full h-10 rounded-xl border border-black/10 dark:border-white/12 bg-white dark:bg-[#0A0C10] px-3 text-sm font-mono"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="text-xs font-semibold">Duration (min)</label>
+                <input
+                  type="number"
+                  min={15}
+                  max={180}
+                  required
+                  value={durationMin}
+                  onChange={(e) => setDurationMin(Number(e.target.value))}
+                  className="w-full h-10 rounded-xl border border-black/10 dark:border-white/12 bg-white dark:bg-[#0A0C10] px-3 text-sm font-mono"
+                />
+              </div>
+            </div>
+
+            <div className="space-y-1">
+              <label className="text-xs font-semibold">Session Focus</label>
+              <input
+                type="text"
+                required
+                value={focus}
+                onChange={(e) => setFocus(e.target.value)}
+                placeholder="Upper Body Strength & Core"
+                className="w-full h-10 rounded-xl border border-black/10 dark:border-white/12 bg-white dark:bg-[#0A0C10] px-3 text-sm"
+              />
+            </div>
+
+            <button
+              type="submit"
+              disabled={saving}
+              className="w-full h-11 rounded-xl bg-[#82CB15] hover:bg-[#73b610] text-[#0A0C10] text-sm font-bold inline-flex items-center justify-center gap-2 cursor-pointer"
+            >
+              {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Confirm PT Session'}
+            </button>
+          </form>
         </div>
-      )}
+      </Dialog>
     </div>
   );
 }
@@ -377,37 +670,40 @@ export function TrainerProfilePage() {
   const { profile, tenant, logout } = useAuth();
 
   return (
-    <div className="max-w-2xl space-y-5">
-      <div>
-        <h2 className="text-xl font-bold tracking-tight">Trainer Profile</h2>
-        <p className="text-xs text-zinc-600 dark:text-zinc-400 mt-0.5">
-          Account details and linked gym workspace.
-        </p>
-      </div>
+    <div className="space-y-5">
+      <PageHeader
+        eyebrow="Coach Account"
+        title="Trainer Profile"
+        description="Account details, club code, and PT commission split."
+      />
 
-      <div className="rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#12151c] divide-y divide-zinc-200 dark:divide-zinc-800 text-sm">
+      <SolidPanel padding="none" className="divide-y divide-black/8 dark:divide-white/10 text-sm">
         <div className="p-4 flex items-center justify-between gap-3">
-          <span className="text-zinc-500 dark:text-zinc-400">Name</span>
-          <span className="font-semibold truncate">{profile?.name || 'Trainer'}</span>
+          <span className="text-[#525E56] dark:text-[#9AA39C]">Name</span>
+          <span className="font-bold truncate">{profile?.name || 'Trainer'}</span>
         </div>
         <div className="p-4 flex items-center justify-between gap-3">
-          <span className="text-zinc-500 dark:text-zinc-400">Email</span>
+          <span className="text-[#525E56] dark:text-[#9AA39C]">Email</span>
           <span className="font-mono text-xs truncate">{profile?.email || '—'}</span>
         </div>
         <div className="p-4 flex items-center justify-between gap-3">
-          <span className="text-zinc-500 dark:text-zinc-400">Gym</span>
-          <span className="font-semibold truncate">{tenant?.name || '—'}</span>
+          <span className="text-[#525E56] dark:text-[#9AA39C]">Gym</span>
+          <span className="font-bold truncate">{tenant?.name || '—'}</span>
         </div>
         <div className="p-4 flex items-center justify-between gap-3">
-          <span className="text-zinc-500 dark:text-zinc-400">Gym Code</span>
+          <span className="text-[#525E56] dark:text-[#9AA39C]">Gym Code</span>
           <span className="font-mono text-xs">{tenant?.slug || '—'}</span>
         </div>
-      </div>
+        <div className="p-4 flex items-center justify-between gap-3">
+          <span className="text-[#525E56] dark:text-[#9AA39C]">PT Commission Split</span>
+          <Badge tone="lime">{tenant?.defaultPtSplitPct ?? 60}% Coach</Badge>
+        </div>
+      </SolidPanel>
 
       <button
         type="button"
         onClick={() => void logout()}
-        className="w-full h-11 rounded-xl border border-red-200 dark:border-red-900/60 text-red-700 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+        className="w-full h-11 rounded-xl border border-rose-500/30 bg-rose-500/8 text-rose-700 dark:text-rose-400 hover:bg-rose-500/15 text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
       >
         <LogOut className="h-4 w-4" aria-hidden="true" />
         Sign Out

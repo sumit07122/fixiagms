@@ -217,6 +217,99 @@ export function SuperAdminOverview() {
         </div>
       </div>
 
+      {/* Trial-to-Paid Conversion Funnel */}
+      {(() => {
+        const totalInquiries = inquiries.length;
+        const paidActiveCount = tenants.filter((t) => t.status === 'active' && t.onboardingFeePaid).length;
+        const trialActiveCount = tenants.filter((t) => t.status === 'active' && !t.onboardingFeePaid).length;
+        const suspendedCount = tenants.filter((t) => t.status !== 'active').length;
+        const baseMax = Math.max(totalInquiries, tenants.length, 1);
+        const stages = [
+          {
+            id: 'inquiries',
+            label: 'Demo Inquiries',
+            count: totalInquiries,
+            sub: `${newInquiries} new awaiting outreach`,
+            pct: Math.round((totalInquiries / baseMax) * 100),
+            barClass: 'bg-sky-500',
+            to: '/super-admin/tenants',
+          },
+          {
+            id: 'trials',
+            label: '14-Day Free Trials',
+            count: trialActiveCount,
+            sub: 'Active clubs evaluating Fixia GymOS',
+            pct: Math.round((trialActiveCount / baseMax) * 100),
+            barClass: 'bg-[#20D477]',
+            to: '/super-admin/tenants',
+          },
+          {
+            id: 'paid',
+            label: 'Paid Active Clubs',
+            count: paidActiveCount,
+            sub:
+              tenants.length > 0
+                ? `${Math.round((paidActiveCount / tenants.length) * 100)}% of provisioned gyms converted`
+                : 'Setup fee + monthly SaaS active',
+            pct: Math.round((paidActiveCount / baseMax) * 100),
+            barClass: 'bg-[#82CB15]',
+            to: '/super-admin/billing',
+          },
+          {
+            id: 'suspended',
+            label: 'Suspended / Churned',
+            count: suspendedCount,
+            sub: 'Require renewal follow-up or reactivation',
+            pct: Math.round((suspendedCount / baseMax) * 100),
+            barClass: 'bg-amber-500',
+            to: '/super-admin/tenants',
+          },
+        ];
+        return (
+          <SolidPanel
+            title="Trial-to-Paid Conversion Funnel"
+            subtitle="Live acquisition pipeline from website demo inquiries to recurring SaaS clubs"
+            action={
+              <Link
+                to="/super-admin/billing"
+                className="inline-flex items-center gap-1 text-xs font-semibold text-[#4D7C0F] dark:text-[#82CB15] hover:underline"
+              >
+                Review Billing Queue
+                <ArrowUpRight className="h-3.5 w-3.5" />
+              </Link>
+            }
+          >
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+              {stages.map((stage) => (
+                <Link
+                  key={stage.id}
+                  to={stage.to}
+                  className="rounded-xl border border-black/8 dark:border-white/8 bg-black/[0.02] dark:bg-white/[0.02] hover:border-[#82CB15]/45 p-3.5 transition-colors flex flex-col justify-between gap-2.5"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-zinc-600 dark:text-[#9AA39C]">
+                      {stage.label}
+                    </span>
+                    <span className="font-mono text-lg font-bold tabular-nums text-zinc-950 dark:text-[#F5F7F5]">
+                      {loading ? '—' : stage.count}
+                    </span>
+                  </div>
+                  <div className="h-2 rounded-full bg-black/8 dark:bg-white/10 overflow-hidden">
+                    <div
+                      className={`h-full rounded-full ${stage.barClass} transition-all duration-300`}
+                      style={{ width: `${Math.max(stage.count > 0 ? 10 : 0, Math.min(100, stage.pct))}%` }}
+                    />
+                  </div>
+                  <p className="text-[11px] text-zinc-500 dark:text-[#9AA39C] leading-snug">
+                    {stage.sub}
+                  </p>
+                </Link>
+              ))}
+            </div>
+          </SolidPanel>
+        );
+      })()}
+
       {/* Registered Gyms Solid Operational List */}
       <SolidPanel
         title="Registered Gym Workspaces"

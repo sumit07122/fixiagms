@@ -400,6 +400,111 @@ export interface DailyHabit {
   updatedAt: Timestamp | string;
 }
 
+export type StoreImagePreset = 'whey' | 'creatine' | 'gear' | 'apparel';
+export type StoreOrderPaymentMethod = 'direct_upi' | 'pay_at_desk';
+export type StoreOrderPaymentStatus =
+  | 'pending_verification'
+  | 'pay_at_desk'
+  | 'paid'
+  | 'rejected';
+export type StoreOrderFulfillmentStatus =
+  | 'placed'
+  | 'ready_for_pickup'
+  | 'completed'
+  | 'cancelled';
+
+export interface StoreCategory {
+  id: string;
+  tenantId: string;
+  name: string;
+  slug: string;
+  description?: string | null;
+  iconKey?: StoreImagePreset | string | null;
+  sortOrder: number;
+  isActive: boolean;
+  createdAt: Timestamp | string;
+  updatedAt?: Timestamp | string | null;
+}
+
+export interface StoreItem {
+  id: string;
+  tenantId: string;
+  categoryId: string;
+  categoryName: string;
+  name: string;
+  brand?: string | null;
+  sku?: string | null;
+  variantLabel?: string | null;
+  description?: string | null;
+  nutritionHighlight?: string | null;
+  priceInr: number;
+  mrpInr?: number | null;
+  stockQty: number;
+  lowStockThreshold: number;
+  imagePreset?: StoreImagePreset | null;
+  imageUrl?: string | null;
+  isFeatured: boolean;
+  isActive: boolean;
+  createdAt: Timestamp | string;
+  updatedAt?: Timestamp | string | null;
+}
+
+export interface StoreOrderItem {
+  itemId: string;
+  name: string;
+  variantLabel?: string | null;
+  qty: number;
+  unitPriceInr: number;
+}
+
+export interface StoreOrder {
+  id: string;
+  tenantId: string;
+  orderCode: string;
+  memberId: string;
+  memberUid: string;
+  memberName: string;
+  memberPhone?: string | null;
+  items: StoreOrderItem[];
+  subtotalInr: number;
+  paymentMethod: StoreOrderPaymentMethod;
+  utrReference?: string | null;
+  paymentStatus: StoreOrderPaymentStatus;
+  fulfillmentStatus: StoreOrderFulfillmentStatus;
+  notes?: string | null;
+  createdAt: Timestamp | string;
+  updatedAt?: Timestamp | string | null;
+}
+
+export interface NutritionMealEntry {
+  id: string;
+  mealSlot: 'Breakfast' | 'Lunch' | 'Pre-Workout' | 'Post-Workout' | 'Dinner' | 'Snack';
+  title: string;
+  calories: number;
+  proteinG: number;
+  carbsG: number;
+  fatsG: number;
+  completed: boolean;
+  source?: 'coach' | 'quick_add' | 'custom';
+}
+
+export interface NutritionLog {
+  id: string;
+  tenantId: string;
+  memberId: string;
+  memberUid: string;
+  dateIso: string;
+  calorieTarget: number;
+  proteinTargetG: number;
+  carbsTargetG: number;
+  fatsTargetG: number;
+  waterTargetL: number;
+  waterLoggedL: number;
+  meals: NutritionMealEntry[];
+  supplementsTaken: string[];
+  updatedAt: Timestamp | string;
+}
+
 export interface SaasPayment {
   id: string;
   orderId: string;

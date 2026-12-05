@@ -9,16 +9,14 @@ import {
   Dumbbell,
   Receipt,
   ShieldCheck,
-  TrendingUp,
   Users,
-  Zap,
 } from 'lucide-react';
 import { motion, MotionConfig } from 'motion/react';
 import { Link, useOutletContext } from 'react-router-dom';
-import heroShowcaseImg from '../../assets/images/fixia_marketing_glass_hero_1796480926318.jpg';
 import heroDarkStudioBg from '../../assets/images/hero_dark_studio_bg.webp';
 import { WhatsAppIcon } from '../../components/WhatsAppIcon';
 import { FeeLeakageCalculator } from '../../components/marketing/FeeLeakageCalculator';
+import { HeroLiquidShowcase } from '../../components/marketing/HeroLiquidShowcase';
 import type { MarketingOutletContext } from '../../components/marketing/MarketingLayout';
 
 const LAUNCH_STEPS = [
@@ -89,14 +87,14 @@ const SHOWCASE_TABS: Array<{
   },
   {
     id: 'coaching',
-    label: 'Trainer & Member App',
-    title: 'Equip coaches with PT commission tracking & smart meal plans',
+    label: 'Coaching, Nutrition & Store',
+    title: 'Equip coaches & members with daily macro tracking and an in-club gym store',
     subtitle:
-      'Personal trainers log 1-on-1 sessions with automatic 60/40 commission splits and publish Indian Vegetarian, Eggetarian, or Non-Veg workout plans straight to the member app.',
+      'Personal trainers log 1-on-1 sessions with 60/40 commission splits while members track Indian meals, hydration, and order whey protein, creatine, and gear directly from your club store via UPI or front-desk pickup.',
     points: [
-      'Trainer join protected by private single-use invite codes',
-      'Members check off daily sets & exercises live in-app',
-      'Clear monthly payout summary per personal trainer',
+      'Daily Indian meal, macro rings, hydration & supplement timing hub',
+      'In-club Gym Store with custom categories, inventory & Direct UPI checkout',
+      'Clear monthly payout & at-risk client radar per personal trainer',
     ],
   },
 ];
@@ -146,12 +144,11 @@ export function HomePage() {
                 transition={{ duration: 0.25, ease: [0.22, 1, 0.36, 1] }}
                 className="lg:col-span-6 space-y-6 text-center lg:text-left"
               >
-                <div className="inline-flex items-center gap-2.5 rounded-full border border-[#82CB15]/35 bg-[#151A18]/80 backdrop-blur-md px-4 py-1.5 text-xs font-semibold text-[#9EF01A] shadow-sm">
-                  <span className="h-2 w-2 rounded-full bg-[#82CB15] animate-pulse" aria-hidden="true" />
-                  <span>Gym Operating System for India · 14-Day Free Trial</span>
-                </div>
+                <p className="text-xs font-semibold uppercase tracking-[0.18em] text-[#82CB15]">
+                  Gym Operating System for India · 14-Day Free Trial
+                </p>
 
-                <h1 className="text-4xl sm:text-5xl lg:text-[3.45rem] font-extrabold tracking-tight leading-[1.06] text-[#F5F7F5]">
+                <h1 className="text-4xl sm:text-5xl lg:text-[3.45rem] font-extrabold tracking-tight leading-[1.06] text-[#F5F7F5] [text-wrap:balance]">
                   Stop fee leakage.{' '}
                   <span className="bg-gradient-to-r from-[#9EF01A] via-[#82CB15] to-[#20D477] bg-clip-text text-transparent">
                     Run your entire gym in one sleek OS.
@@ -160,8 +157,8 @@ export function HomePage() {
 
                 <p className="text-base sm:text-lg text-[#9AA39C] max-w-xl mx-auto lg:mx-0 leading-relaxed">
                   Ditch paper registers and messy spreadsheets. Run privacy-first Digital Pass &amp;
-                  front-desk check-ins, monitor Gym Pulse &amp; Renewal Radar, collect direct bank
-                  UPI renewals at 0% cut, and track group classes &amp; trainer PT splits.
+                  front-desk check-ins, collect direct bank UPI renewals at 0% cut, run an in-club
+                  supplement store, and give every member daily macro &amp; workout tracking.
                 </p>
 
                 <div className="flex flex-col sm:flex-row items-center justify-center lg:justify-start gap-3 pt-1">
@@ -200,70 +197,14 @@ export function HomePage() {
                 </div>
               </motion.div>
 
-              {/* Hero Right Showcase */}
+              {/* Hero Right Interactive Liquid Glass Showcase */}
               <motion.div
-                initial={{ opacity: 0, y: 18 }}
+                initial={{ opacity: 0, y: 16 }}
                 animate={{ opacity: 1, y: 0 }}
-                transition={{ duration: 0.55, delay: 0.08, ease: 'easeOut' }}
+                transition={{ duration: 0.35, delay: 0.06, ease: [0.22, 1, 0.36, 1] }}
                 className="lg:col-span-6 relative"
               >
-                <div
-                  aria-hidden="true"
-                  className="absolute -inset-2 rounded-[28px] bg-gradient-to-tr from-[#82cb15]/25 via-transparent to-[#25d366]/20 blur-2xl opacity-75 pointer-events-none"
-                />
-                <div className="relative rounded-2xl border border-white/15 bg-[#0c0f15]/90 backdrop-blur-xl shadow-[0_28px_80px_-15px_rgba(0,0,0,0.85)]">
-                  {/* Slim App Stage Bar */}
-                  <div className="flex items-center justify-between px-4 py-2.5 border-b border-white/10 text-[11px]">
-                    <div className="flex items-center gap-2 text-zinc-400">
-                      <span className="flex items-center gap-1" aria-hidden="true">
-                        <span className="h-2 w-2 rounded-full bg-zinc-600" />
-                        <span className="h-2 w-2 rounded-full bg-zinc-600" />
-                        <span className="h-2 w-2 rounded-full bg-zinc-600" />
-                      </span>
-                      <span className="font-medium text-zinc-300">Fixia GMS · Live Club Workspace</span>
-                    </div>
-                    <span className="inline-flex items-center gap-1 rounded-full bg-[#82cb15]/15 border border-[#82cb15]/30 px-2.5 py-0.5 font-semibold text-[#9ef01a]">
-                      <Zap className="h-3 w-3" aria-hidden="true" />
-                      0% UPI Fee
-                    </span>
-                  </div>
-
-                  <div className="p-2 sm:p-3">
-                    <img
-                      src={heroShowcaseImg}
-                      alt="Fixia GymOS Liquid Glass owner dashboard, Renewal Radar, and mobile digital pass showcase"
-                      fetchPriority="high"
-                      decoding="async"
-                      className="w-full h-auto rounded-xl object-cover"
-                    />
-                  </div>
-
-                  {/* Floating Stat Pill Top Left */}
-                  <div className="hidden sm:flex items-center gap-3 rounded-xl border border-white/15 bg-[#080B0A]/90 backdrop-blur-md px-3.5 py-2.5 shadow-2xl absolute -top-11 left-3">
-                    <span className="h-9 w-9 rounded-lg bg-[#82CB15]/15 text-[#82CB15] flex items-center justify-center shrink-0">
-                      <TrendingUp className="h-4 w-4" />
-                    </span>
-                    <div>
-                      <p className="text-[11px] text-[#9AA39C]">Monthly Fee Collection</p>
-                      <p className="text-sm font-bold font-mono tabular-nums text-[#F5F7F5]">
-                        ₹1,84,500 collected
-                      </p>
-                    </div>
-                  </div>
-
-                  {/* Floating Stat Pill Bottom Left */}
-                  <div className="hidden sm:flex items-center gap-2.5 rounded-xl border border-[#20D477]/40 bg-[#080B0A]/90 backdrop-blur-md px-3.5 py-2.5 shadow-2xl absolute -bottom-4 -left-3">
-                    <span className="h-8 w-8 rounded-lg bg-[#20D477]/15 text-[#20D477] flex items-center justify-center shrink-0">
-                      <WhatsAppIcon className="h-4 w-4" />
-                    </span>
-                    <div>
-                      <p className="text-[11px] text-[#9AA39C]">Renewal Radar</p>
-                      <p className="text-xs font-semibold text-[#F5F7F5]">
-                        12 expiring members alerted
-                      </p>
-                    </div>
-                  </div>
-                </div>
+                <HeroLiquidShowcase />
               </motion.div>
             </div>
 

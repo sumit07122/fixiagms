@@ -1247,6 +1247,273 @@ service cloud.firestore {
           );
         allow delete: if isSuperAdmin();
       }
+
+      // --- Gym Store & Member Nutrition Subcollections ---
+      function isValidStoreCategory(data, tId) {
+        return data.keys().hasAll(['tenantId', 'name', 'slug', 'sortOrder', 'isActive', 'createdAt'])
+          && data.keys().hasOnly([
+            'tenantId', 'name', 'slug', 'description', 'iconKey', 'sortOrder', 'isActive', 'createdAt', 'updatedAt'
+          ])
+          && data.tenantId is string && data.tenantId == tId && isValidId(data.tenantId)
+          && data.name is string && data.name.size() >= 2 && data.name.size() <= 60
+          && data.slug is string && data.slug.size() >= 2 && data.slug.size() <= 60 && data.slug.matches('^[a-z0-9\\-]+$')
+          && (!('description' in data) || data.description == null || (data.description is string && data.description.size() <= 240))
+          && (!('iconKey' in data) || data.iconKey == null || (data.iconKey is string && data.iconKey.size() <= 32))
+          && data.sortOrder is number && data.sortOrder >= 0 && data.sortOrder <= 1000
+          && data.isActive is bool
+          && data.createdAt is timestamp
+          && (!('updatedAt' in data) || data.updatedAt == null || data.updatedAt is timestamp);
+      }
+
+      function isValidStoreItem(data, tId) {
+        return data.keys().hasAll([
+            'tenantId', 'categoryId', 'categoryName', 'name', 'priceInr',
+            'stockQty', 'lowStockThreshold', 'isFeatured', 'isActive', 'createdAt'
+          ])
+          && data.keys().hasOnly([
+            'tenantId', 'categoryId', 'categoryName', 'name', 'brand', 'sku',
+            'variantLabel', 'description', 'nutritionHighlight', 'priceInr', 'mrpInr',
+            'stockQty', 'lowStockThreshold', 'imagePreset', 'imageUrl',
+            'isFeatured', 'isActive', 'createdAt', 'updatedAt'
+          ])
+          && data.tenantId is string && data.tenantId == tId && isValidId(data.tenantId)
+          && isValidId(data.categoryId)
+          && data.categoryName is string && data.categoryName.size() >= 2 && data.categoryName.size() <= 60
+          && data.name is string && data.name.size() >= 2 && data.name.size() <= 120
+          && (!('brand' in data) || data.brand == null || (data.brand is string && data.brand.size() <= 80))
+          && (!('sku' in data) || data.sku == null || (data.sku is string && data.sku.size() <= 40))
+          && (!('variantLabel' in data) || data.variantLabel == null || (data.variantLabel is string && data.variantLabel.size() <= 80))
+          && (!('description' in data) || data.description == null || (data.description is string && data.description.size() <= 500))
+          && (!('nutritionHighlight' in data) || data.nutritionHighlight == null || (data.nutritionHighlight is string && data.nutritionHighlight.size() <= 120))
+          && data.priceInr is number && data.priceInr >= 1 && data.priceInr <= 500000
+          && (!('mrpInr' in data) || data.mrpInr == null || (data.mrpInr is number && data.mrpInr >= 0 && data.mrpInr <= 500000))
+          && data.stockQty is int && data.stockQty >= 0 && data.stockQty <= 100000
+          && data.lowStockThreshold is int && data.lowStockThreshold >= 0 && data.lowStockThreshold <= 10000
+          && (!('imagePreset' in data) || data.imagePreset == null || data.imagePreset in ['whey', 'creatine', 'gear', 'apparel'])
+          && (!('imageUrl' in data) || data.imageUrl == null || (data.imageUrl is string && data.imageUrl.size() <= 500))
+          && data.isFeatured is bool
+          && data.isActive is bool
+          && data.createdAt is timestamp
+          && (!('updatedAt' in data) || data.updatedAt == null || data.updatedAt is timestamp);
+      }
+
+      function isValidStoreOrder(data, tId) {
+        return data.keys().hasAll([
+            'tenantId', 'orderCode', 'memberId', 'memberUid', 'memberName',
+            'items', 'subtotalInr', 'paymentMethod', 'paymentStatus', 'fulfillmentStatus', 'createdAt'
+          ])
+          && data.keys().hasOnly([
+            'tenantId', 'orderCode', 'memberId', 'memberUid', 'memberName', 'memberPhone',
+            'items', 'subtotalInr', 'paymentMethod', 'utrReference', 'paymentStatus',
+            'fulfillmentStatus', 'notes', 'createdAt', 'updatedAt'
+          ])
+          && data.tenantId is string && data.tenantId == tId && isValidId(data.tenantId)
+          && data.orderCode is string && data.orderCode.size() >= 4 && data.orderCode.size() <= 32
+          && isValidId(data.memberId)
+          && isValidId(data.memberUid)
+          && data.memberName is string && data.memberName.size() >= 1 && data.memberName.size() <= 120
+          && (!('memberPhone' in data) || data.memberPhone == null || (data.memberPhone is string && data.memberPhone.size() <= 30))
+          && data.items is list && data.items.size() >= 1 && data.items.size() <= 20
+          && data.items[0] is map
+          && data.subtotalInr is number && data.subtotalInr >= 1 && data.subtotalInr <= 2000000
+          && data.paymentMethod in ['direct_upi', 'pay_at_desk']
+          && (!('utrReference' in data) || data.utrReference == null || (data.utrReference is string && data.utrReference.size() <= 40))
+          && data.paymentStatus in ['pending_verification', 'pay_at_desk', 'paid', 'rejected']
+          && data.fulfillmentStatus in ['placed', 'ready_for_pickup', 'completed', 'cancelled']
+          && (!('notes' in data) || data.notes == null || (data.notes is string && data.notes.size() <= 300))
+          && data.createdAt is timestamp
+          && (!('updatedAt' in data) || data.updatedAt == null || data.updatedAt is timestamp);
+      }
+
+      function isValidNutritionLog(data, tId) {
+        return data.keys().hasAll([
+            'tenantId', 'memberId', 'memberUid', 'dateIso', 'calorieTarget',
+            'proteinTargetG', 'carbsTargetG', 'fatsTargetG', 'waterTargetL',
+            'waterLoggedL', 'meals', 'supplementsTaken', 'updatedAt'
+          ])
+          && data.keys().hasOnly([
+            'tenantId', 'memberId', 'memberUid', 'dateIso', 'calorieTarget',
+            'proteinTargetG', 'carbsTargetG', 'fatsTargetG', 'waterTargetL',
+            'waterLoggedL', 'meals', 'supplementsTaken', 'updatedAt'
+          ])
+          && data.tenantId is string && data.tenantId == tId && isValidId(data.tenantId)
+          && isValidId(data.memberId)
+          && isValidId(data.memberUid)
+          && data.dateIso is string && data.dateIso.size() == 10
+          && data.calorieTarget is number && data.calorieTarget >= 500 && data.calorieTarget <= 10000
+          && data.proteinTargetG is number && data.proteinTargetG >= 10 && data.proteinTargetG <= 500
+          && data.carbsTargetG is number && data.carbsTargetG >= 10 && data.carbsTargetG <= 1000
+          && data.fatsTargetG is number && data.fatsTargetG >= 10 && data.fatsTargetG <= 400
+          && data.waterTargetL is number && data.waterTargetL >= 0.5 && data.waterTargetL <= 12
+          && data.waterLoggedL is number && data.waterLoggedL >= 0 && data.waterLoggedL <= 15
+          && data.meals is list && data.meals.size() <= 25
+          && (data.meals.size() == 0 || data.meals[0] is map)
+          && data.supplementsTaken is list && data.supplementsTaken.size() <= 15
+          && (data.supplementsTaken.size() == 0 || data.supplementsTaken[0] is string)
+          && data.updatedAt is timestamp;
+      }
+
+      match /storeCategories/{categoryId} {
+        allow get: if isSignedIn() && isValidId(tenantId) && isValidId(categoryId) && (
+          isSuperAdmin() || isTenantStaff(tenantId) || isTenantMember(tenantId)
+        );
+        allow list: if isSignedIn() && isValidId(tenantId) && (
+          isSuperAdmin() || isTenantStaff(tenantId) || isTenantMember(tenantId)
+        );
+        allow create: if isVerifiedUser() && isValidId(tenantId) && isValidId(categoryId)
+          && isValidStoreCategory(incoming(), tenantId)
+          && incoming().createdAt == request.time
+          && (isSuperAdmin() || (isTenantOwnerOrManager(tenantId) && isTenantActive(tenantId)));
+        allow update: if isVerifiedUser() && isValidId(tenantId) && isValidId(categoryId)
+          && isValidStoreCategory(incoming(), tenantId)
+          && incoming().tenantId == existing().tenantId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (isSuperAdmin() || (isTenantOwnerOrManager(tenantId) && isTenantActive(tenantId)))
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'slug', 'description', 'iconKey', 'sortOrder', 'isActive', 'updatedAt'
+          ]);
+        allow delete: if isVerifiedUser() && isValidId(tenantId) && isValidId(categoryId)
+          && (isSuperAdmin() || (isTenantOwnerOrManager(tenantId) && isTenantActive(tenantId)));
+      }
+
+      match /storeItems/{itemId} {
+        allow get: if isSignedIn() && isValidId(tenantId) && isValidId(itemId) && (
+          isSuperAdmin() || isTenantStaff(tenantId) || isTenantMember(tenantId)
+        );
+        allow list: if isSignedIn() && isValidId(tenantId) && (
+          isSuperAdmin() || isTenantStaff(tenantId) || isTenantMember(tenantId)
+        );
+        allow create: if isVerifiedUser() && isValidId(tenantId) && isValidId(itemId)
+          && isValidStoreItem(incoming(), tenantId)
+          && incoming().createdAt == request.time
+          && (isSuperAdmin() || (isTenantOwnerOrManager(tenantId) && isTenantActive(tenantId)));
+        allow update: if isVerifiedUser() && isValidId(tenantId) && isValidId(itemId)
+          && isValidStoreItem(incoming(), tenantId)
+          && incoming().tenantId == existing().tenantId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            (
+              (isSuperAdmin() || (isTenantOwnerOrManager(tenantId) && isTenantActive(tenantId)))
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'categoryId', 'categoryName', 'name', 'brand', 'sku', 'variantLabel',
+                'description', 'nutritionHighlight', 'priceInr', 'mrpInr', 'stockQty',
+                'lowStockThreshold', 'imagePreset', 'imageUrl', 'isFeatured', 'isActive', 'updatedAt'
+              ])
+            )
+            || (
+              isTenantStaff(tenantId)
+              && isTenantActive(tenantId)
+              && incoming().diff(existing()).affectedKeys().hasOnly(['stockQty', 'updatedAt'])
+            )
+          );
+        allow delete: if isVerifiedUser() && isValidId(tenantId) && isValidId(itemId)
+          && (isSuperAdmin() || (isTenantOwnerOrManager(tenantId) && isTenantActive(tenantId)));
+      }
+
+      match /storeOrders/{orderId} {
+        allow get: if isSignedIn() && isValidId(tenantId) && isValidId(orderId) && (
+          isSuperAdmin() || isTenantStaff(tenantId)
+          || (isTenantMember(tenantId) && (existing().memberUid == request.auth.uid || hasLinkedMemberId(existing().memberId)))
+        );
+        allow list: if isSignedIn() && isValidId(tenantId) && (
+          isSuperAdmin() || isTenantStaff(tenantId)
+          || existing().memberUid == request.auth.uid
+        );
+        allow create: if isVerifiedUser() && isValidId(tenantId) && isValidId(orderId)
+          && isValidStoreOrder(incoming(), tenantId)
+          && incoming().createdAt == request.time
+          && (
+            isSuperAdmin()
+            || (
+              isTenantActive(tenantId) && (
+                isTenantStaff(tenantId)
+                || (
+                  isTenantMember(tenantId)
+                  && incoming().memberUid == request.auth.uid
+                  && incoming().fulfillmentStatus == 'placed'
+                  && (
+                    (incoming().paymentMethod == 'pay_at_desk' && incoming().paymentStatus == 'pay_at_desk')
+                    || (incoming().paymentMethod == 'direct_upi' && incoming().paymentStatus == 'pending_verification')
+                  )
+                )
+              )
+            )
+          );
+        allow update: if isVerifiedUser() && isValidId(tenantId) && isValidId(orderId)
+          && isValidStoreOrder(incoming(), tenantId)
+          && incoming().tenantId == existing().tenantId
+          && incoming().orderCode == existing().orderCode
+          && incoming().memberId == existing().memberId
+          && incoming().memberUid == existing().memberUid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            isSuperAdmin()
+            || (
+              isTenantStaff(tenantId)
+              && isTenantActive(tenantId)
+              && existing().fulfillmentStatus != 'completed'
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'paymentStatus', 'fulfillmentStatus', 'utrReference', 'notes', 'updatedAt'
+              ])
+            )
+            || (
+              isTenantMember(tenantId)
+              && isTenantActive(tenantId)
+              && existing().memberUid == request.auth.uid
+              && existing().fulfillmentStatus == 'placed'
+              && incoming().fulfillmentStatus == 'cancelled'
+              && incoming().diff(existing()).affectedKeys().hasOnly(['fulfillmentStatus', 'updatedAt'])
+            )
+          );
+        allow delete: if isSuperAdmin();
+      }
+
+      match /nutritionLogs/{logId} {
+        allow get: if isSignedIn() && isValidId(tenantId) && isValidId(logId) && (
+          isSuperAdmin() || isTenantStaff(tenantId)
+          || (isTenantMember(tenantId) && (existing().memberUid == request.auth.uid || hasLinkedMemberId(existing().memberId)))
+        );
+        allow list: if isSignedIn() && isValidId(tenantId) && (
+          isSuperAdmin() || isTenantStaff(tenantId)
+          || existing().memberUid == request.auth.uid
+        );
+        allow create: if isVerifiedUser() && isValidId(tenantId) && isValidId(logId)
+          && isValidNutritionLog(incoming(), tenantId)
+          && incoming().updatedAt == request.time
+          && (
+            isSuperAdmin()
+            || (
+              isTenantActive(tenantId) && (
+                isTenantStaff(tenantId)
+                || (isTenantMember(tenantId) && incoming().memberUid == request.auth.uid)
+              )
+            )
+          );
+        allow update: if isVerifiedUser() && isValidId(tenantId) && isValidId(logId)
+          && isValidNutritionLog(incoming(), tenantId)
+          && incoming().tenantId == existing().tenantId
+          && incoming().memberId == existing().memberId
+          && incoming().memberUid == existing().memberUid
+          && incoming().dateIso == existing().dateIso
+          && incoming().updatedAt == request.time
+          && (
+            isSuperAdmin()
+            || (
+              isTenantActive(tenantId) && (
+                isTenantStaff(tenantId)
+                || (isTenantMember(tenantId) && existing().memberUid == request.auth.uid)
+              )
+            )
+          )
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'calorieTarget', 'proteinTargetG', 'carbsTargetG', 'fatsTargetG',
+            'waterTargetL', 'waterLoggedL', 'meals', 'supplementsTaken', 'updatedAt'
+          ]);
+        allow delete: if isSuperAdmin();
+      }
     }
 
     // --- /ownerClaimInvites/{inviteId} ---

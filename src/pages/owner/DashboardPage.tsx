@@ -11,9 +11,11 @@ import {
   Layers,
   MessageCircle,
   RefreshCw,
+  ShoppingBag,
   SlidersHorizontal,
   UserPlus,
   Users,
+  UserX,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import type { Member, Payment } from '../../types/schema';
@@ -59,6 +61,7 @@ import {
 } from '../../utils/gymOperations';
 import { formatCurrency } from '../../utils/tenant';
 import { buildWhatsAppUrl, renderWhatsAppMessage } from '../../utils/billing';
+import { buildMemberInactivityAlerts } from '../../utils/storeNutrition';
 
 type WidgetKey =
   | 'gym_pulse'
@@ -98,6 +101,8 @@ export function DashboardPage() {
     payments,
     attendance,
     leads,
+    storeItems,
+    storeOrders,
     loading,
     updateMember,
     freezeMember,
@@ -154,6 +159,10 @@ export function DashboardPage() {
   const gymPulse = useMemo(() => buildGymPulse(attendance), [attendance]);
   const renewalRadar = useMemo(() => buildRenewalRadar(members), [members]);
   const churnRisks = useMemo(() => computeChurnRiskMembers(members, attendance), [members, attendance]);
+  const inactivityAlerts = useMemo(
+    () => buildMemberInactivityAlerts(members, attendance, new Date(), 10),
+    [members, attendance],
+  );
   const revenueTrend = useMemo(
     () => buildRevenueTrendSeries(payments, revenueRange),
     [payments, revenueRange],
@@ -180,7 +189,21 @@ export function DashboardPage() {
       })
       .reduce((sum, p) => sum + (Number(p.amount) || 0), 0);
 
+    const monthlyStoreRevenue = storeOrders
+      .filter((o) => {
+        if (o.paymentStatus !== 'paid') return false;
+        const dt = extractTimestampDate(o.updatedAt ?? o.createdAt);
+        return dt ? dt.getTime() >= thisMonthStart : false;
+      })
+      .reduce((sum, o) => sum + (Number(o.subtotalInr) || 0), 0);
+
     const pendingUpiCount = payments.filter((p) => p.status === 'pending_verification').length;
+    const pendingStoreOrders = storeOrders.filter(
+      (o) => o.fulfillmentStatus === 'placed' || o.fulfillmentStatus === 'ready_for_pickup',
+    ).length;
+    const lowStockStoreItems = storeItems.filter(
+      (it) => it.isActive && it.stockQty <= (it.lowStockThreshold ?? 4),
+    ).length;
     const totalPaidVolume = payments
       .filter((p) => p.status === 'paid')
       .reduce((sum, p) => sum + (Number(p.amount) || 0), 0);
@@ -189,10 +212,76 @@ export function DashboardPage() {
       activeCount,
       expiringCount,
       monthlyRevenue,
+      monthlyStoreRevenue,
       pendingUpiCount,
+      pendingStoreOrders,
+      lowStockStoreItems,
       totalPaidVolume,
     };
-  }, [members, payments]);
+  }, [members, payments, storeOrders, storeItems]);
+
+  const pendingInboxItems = useMemo(() => {
+    const items: Array<{
+      id: string;
+      label: string;
+      count: number;
+      detail: string;
+      tone: 'amber' | 'rose' | 'lime';
+      to: string;
+    }> = [];
+    if (!isReceptionist && kpis.pendingUpiCount > 0) {
+      items.push({
+        id: 'pending-upi',
+        label: 'Membership UTRs',
+        count: kpis.pendingUpiCount,
+        detail: 'Verify 12-digit UPI proofs',
+        tone: 'amber',
+        to: '/owner/payments',
+      });
+    }
+    if (kpis.pendingStoreOrders > 0) {
+      items.push({
+        id: 'store-orders',
+        label: 'Store Pickup Orders',
+        count: kpis.pendingStoreOrders,
+        detail: 'Approve UPI or hand over at desk',
+        tone: 'lime',
+        to: '/owner/store?tab=orders',
+      });
+    }
+    if (renewalRadar.expiringToday.length > 0) {
+      items.push({
+        id: 'expiring-today',
+        label: 'Expiring Today',
+        count: renewalRadar.expiringToday.length,
+        detail: 'Send WhatsApp renewal nudge',
+        tone: 'rose',
+        to: '/owner/members?filter=expiring',
+      });
+    }
+    if (kpis.lowStockStoreItems > 0) {
+      items.push({
+        id: 'low-stock',
+        label: 'Low Store Stock',
+        count: kpis.lowStockStoreItems,
+        detail: 'Supplements or gear running low',
+        tone: 'amber',
+        to: '/owner/store',
+      });
+    }
+    const openLeads = leads.filter((l) => l.status !== 'Converted').length;
+    if (openLeads > 0) {
+      items.push({
+        id: 'open-leads',
+        label: 'Open Walk-In Leads',
+        count: openLeads,
+        detail: 'Schedule trials & convert',
+        tone: 'lime',
+        to: '/owner/leads',
+      });
+    }
+    return items;
+  }, [isReceptionist, kpis, renewalRadar.expiringToday.length, leads]);
 
   const quickActions = useMemo<QuickActionItem[]>(() => {
     const list: QuickActionItem[] = [
@@ -210,6 +299,16 @@ export function DashboardPage() {
         hint: `${gymPulse.todayCheckIns} visits today`,
         icon: CalendarCheck2,
         onClick: () => navigate('/owner/attendance'),
+      },
+      {
+        id: 'gym-store',
+        label: 'Gym Store & Orders',
+        hint:
+          kpis.pendingStoreOrders > 0
+            ? `${kpis.pendingStoreOrders} pickup orders open`
+            : `${storeItems.length} store items`,
+        icon: ShoppingBag,
+        onClick: () => navigate('/owner/store'),
       },
     ];
     if (!isReceptionist) {
@@ -238,7 +337,16 @@ export function DashboardPage() {
       },
     );
     return list;
-  }, [navigate, gymPulse.todayCheckIns, isReceptionist, kpis.pendingUpiCount, plans, leads]);
+  }, [
+    navigate,
+    gymPulse.todayCheckIns,
+    isReceptionist,
+    kpis.pendingUpiCount,
+    kpis.pendingStoreOrders,
+    storeItems.length,
+    plans,
+    leads,
+  ]);
 
   const radarItems = useMemo(() => {
     if (radarTab === 'today') return renewalRadar.expiringToday;
@@ -316,11 +424,13 @@ export function DashboardPage() {
         {!isReceptionist ? (
           <MetricCard
             label="Revenue This Month"
-            value={formatCurrency(kpis.monthlyRevenue, currency)}
+            value={formatCurrency(kpis.monthlyRevenue + kpis.monthlyStoreRevenue, currency)}
             hint={
-              kpis.pendingUpiCount > 0
-                ? `${kpis.pendingUpiCount} UPI awaiting verification`
-                : 'Paid collections'
+              kpis.monthlyStoreRevenue > 0
+                ? `Includes ${formatCurrency(kpis.monthlyStoreRevenue, currency)} store sales`
+                : kpis.pendingUpiCount > 0
+                  ? `${kpis.pendingUpiCount} UPI awaiting verification`
+                  : 'Paid collections'
             }
             delta={kpis.pendingUpiCount > 0 ? 'Review UPI' : 'Live'}
             deltaTone={kpis.pendingUpiCount > 0 ? 'amber' : 'lime'}
@@ -330,11 +440,11 @@ export function DashboardPage() {
           />
         ) : (
           <MetricCard
-            label="Open Walk-In Leads"
-            value={leads.filter((l) => l.status !== 'Converted').length}
-            hint={`${leads.filter((l) => l.status === 'Trial Scheduled').length} trials scheduled`}
-            icon={UserPlus}
-            onClick={() => navigate('/owner/leads')}
+            label="Open Store Pickups"
+            value={kpis.pendingStoreOrders}
+            hint={`${storeItems.length} products in club catalog`}
+            icon={ShoppingBag}
+            onClick={() => navigate('/owner/store?tab=orders')}
           />
         )}
         <MetricCard
@@ -362,30 +472,37 @@ export function DashboardPage() {
         />
       </div>
 
-      {/* Pending UPI Verification Callout (Only if real pending UTRs exist) */}
-      {!isReceptionist && kpis.pendingUpiCount > 0 && (
-        <GlassCard className="p-4 border-[#82CB15]/40 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="flex items-center gap-3 min-w-0">
-            <div className="h-10 w-10 rounded-xl bg-[#82CB15]/15 text-[#4D7C0F] dark:text-[#82CB15] flex items-center justify-center shrink-0">
-              <CreditCard className="h-5 w-5" />
-            </div>
-            <div className="min-w-0">
-              <p className="text-sm font-bold text-[#0A0C10] dark:text-[#F5F7F5]">
-                {kpis.pendingUpiCount} Member UPI Payment{kpis.pendingUpiCount === 1 ? '' : 's'} Pending Approval
-              </p>
-              <p className="text-xs text-[#525E56] dark:text-[#9AA39C]">
-                Verify submitted 12-digit UTR references to extend memberships immediately.
-              </p>
-            </div>
+      {/* Unified Pending Actions Inbox */}
+      {pendingInboxItems.length > 0 && (
+        <section aria-label="Pending Actions Inbox" className="space-y-2">
+          <div className="flex items-center justify-between">
+            <h2 className="text-[11px] font-bold uppercase tracking-[0.14em] text-[#525E56] dark:text-[#9AA39C]">
+              Pending Actions Inbox
+            </h2>
+            <span className="text-[11px] text-[#525E56] dark:text-[#9AA39C]">
+              Tap any queue to resolve
+            </span>
           </div>
-          <ActionButton
-            variant="primary"
-            size="sm"
-            onClick={() => navigate('/owner/payments')}
-          >
-            Review Queue
-          </ActionButton>
-        </GlassCard>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+            {pendingInboxItems.slice(0, 4).map((item) => (
+              <Link
+                key={item.id}
+                to={item.to}
+                className="glass-card rounded-2xl p-3.5 flex items-center justify-between gap-3 hover:border-[#82CB15]/50 transition-colors"
+              >
+                <div className="min-w-0">
+                  <p className="text-xs font-bold text-[#0A0C10] dark:text-[#F5F7F5] truncate">
+                    {item.label}
+                  </p>
+                  <p className="text-[11px] text-[#525E56] dark:text-[#9AA39C] truncate mt-0.5">
+                    {item.detail}
+                  </p>
+                </div>
+                <StatusBadge label={String(item.count)} tone={item.tone} />
+              </Link>
+            ))}
+          </div>
+        </section>
       )}
 
       {/* Smart Quick Actions */}
@@ -756,6 +873,75 @@ export function DashboardPage() {
             </SolidPanel>
           </div>
         </div>
+      )}
+
+      {/* Silent Churn / Inactivity Radar */}
+      {inactivityAlerts.length > 0 && (
+        <SolidPanel className="p-4 sm:p-5 space-y-3.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5">
+              <div className="h-9 w-9 rounded-xl bg-amber-500/15 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
+                <UserX className="h-4 w-4" />
+              </div>
+              <div>
+                <h3 className="font-display text-sm sm:text-base font-bold">
+                  Silent Churn &amp; Inactivity Radar
+                </h3>
+                <p className="text-xs text-[#525E56] dark:text-[#9AA39C]">
+                  Active members with no check-in for 10+ days — check in early before they drop off
+                </p>
+              </div>
+            </div>
+            <StatusBadge
+              label={`${inactivityAlerts.length} member${inactivityAlerts.length === 1 ? '' : 's'}`}
+              tone="amber"
+            />
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2.5">
+            {inactivityAlerts.slice(0, 6).map((alert) => {
+              const wa = alert.member.phone
+                ? buildWhatsAppUrl(
+                    alert.member.phone,
+                    `Hi ${alert.member.name}, we missed seeing you at ${tenant?.name || 'the gym'}! Everything okay? Reply if you'd like a quick coach check-in or updated training split this week.`,
+                  )
+                : null;
+              return (
+                <div
+                  key={alert.member.id}
+                  className="rounded-xl border border-black/8 dark:border-white/8 bg-black/[0.02] dark:bg-white/[0.02] p-3 flex items-center justify-between gap-2.5"
+                >
+                  <button
+                    type="button"
+                    onClick={() => setSelectedMemberId(alert.member.id)}
+                    className="min-w-0 text-left flex-1 cursor-pointer"
+                  >
+                    <p className="text-xs sm:text-sm font-bold truncate hover:text-[#4D7C0F] dark:hover:text-[#82CB15]">
+                      {alert.member.name}
+                    </p>
+                    <p className="text-[11px] font-mono text-[#525E56] dark:text-[#9AA39C] truncate mt-0.5">
+                      {alert.daysSinceLastVisit === null
+                        ? 'No visits logged yet'
+                        : `${alert.daysSinceLastVisit} days since last visit`}
+                    </p>
+                  </button>
+                  {wa && (
+                    <a
+                      href={wa}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      onClick={() => void markReminderSent(alert.member.id)}
+                      className="h-8 px-2.5 rounded-lg bg-[#20D477]/15 text-[#15803D] dark:text-[#20D477] hover:bg-[#20D477]/25 inline-flex items-center gap-1 text-[11px] font-semibold shrink-0"
+                    >
+                      <MessageCircle className="h-3.5 w-3.5" />
+                      Check In
+                    </a>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </SolidPanel>
       )}
 
       {/* Configurable Widget Customizer Modal */}

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Outlet } from 'react-router-dom';
-import { CalendarClock, CreditCard, Dumbbell, Layers, User } from 'lucide-react';
+import { CalendarClock, CreditCard, Dumbbell, Layers, ShoppingBag, User, Utensils } from 'lucide-react';
 import {
   addDoc,
   collection,
@@ -27,9 +27,15 @@ import type {
   GymClass,
   InstallmentRecord,
   Member,
+  NutritionLog,
+  NutritionMealEntry,
   Payment,
   Plan,
   PtSession,
+  StoreCategory,
+  StoreItem,
+  StoreOrder,
+  StoreOrderPaymentMethod,
   WalletTxRecord,
   WorkoutPlan,
 } from '../../types/schema';
@@ -38,6 +44,13 @@ import { addDaysToIsoDate, computeMemberValidity, formatLocalDateIso } from '../
 import { loadLocalErpSnapshot, patchLocalErpSnapshot } from '../../utils/erpLocalStore';
 import { shiftExpiryByFreezeDays } from '../../utils/gstReports';
 import { buildDevPreviewWorkout, getActiveWorkoutForMember } from '../../utils/aiCoach';
+import {
+  buildStarterStoreCategories,
+  buildStarterStoreItems,
+  calculateCartSubtotal,
+  generateStoreOrderCode,
+  validateStoreCartAgainstStock,
+} from '../../utils/storeNutrition';
 import type { AppNotificationItem, CommandPaletteEntry } from '../../utils/dashboardAnalytics';
 
 export interface PassCheckInResult {
@@ -65,6 +78,29 @@ export interface SaveDailyHabitInput {
   workoutDone: boolean;
 }
 
+export interface SaveNutritionLogInput {
+  dateIso: string;
+  calorieTarget: number;
+  proteinTargetG: number;
+  carbsTargetG: number;
+  fatsTargetG: number;
+  waterTargetL: number;
+  waterLoggedL: number;
+  meals: NutritionMealEntry[];
+  supplementsTaken: string[];
+}
+
+export interface PlaceStoreOrderInput {
+  paymentMethod: StoreOrderPaymentMethod;
+  utrReference?: string;
+  notes?: string;
+}
+
+export interface MemberCartEntry {
+  itemId: string;
+  quantity: number;
+}
+
 export interface MemberOutletContext {
   plans: Plan[];
   memberRecord: Member | null;
@@ -80,6 +116,17 @@ export interface MemberOutletContext {
   walletTransactions: WalletTxRecord[];
   walletBalanceInr: number;
   installments: InstallmentRecord[];
+  storeCategories: StoreCategory[];
+  storeItems: StoreItem[];
+  storeOrders: StoreOrder[];
+  nutritionLogs: NutritionLog[];
+  cart: MemberCartEntry[];
+  addToCart: (itemId: string, delta?: number) => void;
+  setCartQty: (itemId: string, quantity: number) => void;
+  clearCart: () => void;
+  placeStoreOrder: (input: PlaceStoreOrderInput) => Promise<StoreOrder>;
+  cancelStoreOrder: (orderId: string) => Promise<void>;
+  saveNutritionLog: (input: SaveNutritionLogInput) => Promise<void>;
   isPreviewFallbackMember: boolean;
   loading: boolean;
   workoutsLoading: boolean;
@@ -95,13 +142,6 @@ export interface MemberOutletContext {
   reportEquipmentIssue: (input: { equipmentName: string; issueSummary: string }) => Promise<void>;
 }
 
-const MEMBER_TABS: MobileTabItem[] = [
-  { to: '/member/pass', label: 'Pass', icon: CreditCard },
-  { to: '/member/classes', label: 'Classes', icon: CalendarClock },
-  { to: '/member/workouts', label: 'Workouts', icon: Dumbbell },
-  { to: '/member/profile', label: 'Profile', icon: User },
-];
-
 const MEMBER_QUICK_ACTIONS: ShellQuickAction[] = [
   {
     id: 'member-pass',
@@ -111,18 +151,25 @@ const MEMBER_QUICK_ACTIONS: ShellQuickAction[] = [
     to: '/member/pass',
   },
   {
+    id: 'member-nutrition',
+    label: 'Log Meal & Hydration',
+    hint: 'Track macros, Indian foods, water & supplements',
+    icon: Utensils,
+    to: '/member/nutrition',
+  },
+  {
+    id: 'member-store',
+    label: 'Shop Gym Store',
+    hint: 'Order whey protein, creatine & gear via UPI or Desk',
+    icon: ShoppingBag,
+    to: '/member/store',
+  },
+  {
     id: 'member-classes',
     label: 'Book Group Class',
     hint: 'Reserve spots or join waitlist',
     icon: CalendarClock,
     to: '/member/classes',
-  },
-  {
-    id: 'member-workouts',
-    label: 'Start Today’s Workout',
-    hint: 'Check off sets and view daily macros',
-    icon: Dumbbell,
-    to: '/member/workouts',
   },
   {
     id: 'member-plans',
@@ -155,6 +202,11 @@ export function MemberLayout() {
   const [dailyHabits, setDailyHabits] = useState<DailyHabit[]>([]);
   const [walletTransactions, setWalletTransactions] = useState<WalletTxRecord[]>([]);
   const [installments, setInstallments] = useState<InstallmentRecord[]>([]);
+  const [storeCategories, setStoreCategories] = useState<StoreCategory[]>([]);
+  const [storeItems, setStoreItems] = useState<StoreItem[]>([]);
+  const [storeOrders, setStoreOrders] = useState<StoreOrder[]>([]);
+  const [nutritionLogs, setNutritionLogs] = useState<NutritionLog[]>([]);
+  const [cart, setCart] = useState<MemberCartEntry[]>([]);
   const [isPreviewFallbackMember, setIsPreviewFallbackMember] = useState(false);
   const [loading, setLoading] = useState(true);
   const [workoutsLoading, setWorkoutsLoading] = useState(true);
@@ -349,6 +401,91 @@ export function MemberLayout() {
         },
       ]);
       setInstallments([]);
+      const nowIso = new Date().toISOString();
+      const seedCats: StoreCategory[] = buildStarterStoreCategories().map((c) => ({
+        ...c,
+        tenantId,
+        isActive: true,
+        createdAt: nowIso,
+      }));
+      const seedItems: StoreItem[] = buildStarterStoreItems().map((it) => ({
+        ...it,
+        tenantId,
+        imageUrl: null,
+        isActive: true,
+        createdAt: nowIso,
+      }));
+      setStoreCategories(seedCats);
+      setStoreItems(seedItems);
+      setStoreOrders([
+        {
+          id: 'ord_prev_1',
+          tenantId,
+          orderCode: 'ORD-IF8241',
+          memberId: 'mem_rohan',
+          memberUid: 'dev-preview-user',
+          memberName: 'Rohan Sharma',
+          memberPhone: '+91 98765 43210',
+          items: [
+            {
+              itemId: seedItems[0]!.id,
+              name: seedItems[0]!.name,
+              variantLabel: seedItems[0]!.variantLabel ?? null,
+              qty: 1,
+              unitPriceInr: seedItems[0]!.priceInr,
+            },
+          ],
+          subtotalInr: seedItems[0]!.priceInr,
+          paymentMethod: 'pay_at_desk',
+          paymentStatus: 'pay_at_desk',
+          fulfillmentStatus: 'ready_for_pickup',
+          utrReference: null,
+          notes: 'Hold at reception after 7 PM workout',
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        },
+      ]);
+      setNutritionLogs([
+        {
+          id: `mem_rohan_${todayIso}`,
+          tenantId,
+          memberId: 'mem_rohan',
+          memberUid: 'dev-preview-user',
+          dateIso: todayIso,
+          calorieTarget: 2300,
+          proteinTargetG: 145,
+          carbsTargetG: 245,
+          fatsTargetG: 65,
+          waterTargetL: 3.5,
+          waterLoggedL: 2.5,
+          meals: [
+            {
+              id: 'meal_prev_1',
+              mealSlot: 'Breakfast',
+              title: 'Paneer Bhurji + 2 Multigrain Rotis',
+              calories: 480,
+              proteinG: 32,
+              carbsG: 46,
+              fatsG: 18,
+              completed: true,
+              source: 'quick_add',
+            },
+            {
+              id: 'meal_prev_2',
+              mealSlot: 'Post-Workout',
+              title: '1 Scoop Whey Isolate (Water)',
+              calories: 120,
+              proteinG: 25,
+              carbsG: 2,
+              fatsG: 1,
+              completed: true,
+              source: 'quick_add',
+            },
+          ],
+          supplementsTaken: ['sup-whey', 'sup-creatine'],
+          updatedAt: nowIso,
+        },
+      ]);
       setIsPreviewFallbackMember(false);
       setLoading(false);
       setWorkoutsLoading(false);
@@ -369,6 +506,10 @@ export function MemberLayout() {
       setDailyHabits([]);
       setWalletTransactions([]);
       setInstallments([]);
+      setStoreCategories([]);
+      setStoreItems([]);
+      setStoreOrders([]);
+      setNutritionLogs([]);
       setIsPreviewFallbackMember(false);
       setLoading(false);
       setWorkoutsLoading(false);
@@ -633,6 +774,63 @@ export function MemberLayout() {
         hydrateLocalWalletAndEmis();
       });
 
+    const unsubStoreCategories = onSnapshot(
+      collection(db, 'tenants', tenantId, 'storeCategories'),
+      (snap) => {
+        setStoreCategories(
+          snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<StoreCategory, 'id'>) })),
+        );
+      },
+      () => {},
+    );
+
+    const unsubStoreItems = onSnapshot(
+      collection(db, 'tenants', tenantId, 'storeItems'),
+      (snap) => {
+        setStoreItems(
+          snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<StoreItem, 'id'>) })),
+        );
+      },
+      () => {},
+    );
+
+    const storeOrdersSource = canListTenantMembers
+      ? collection(db, 'tenants', tenantId, 'storeOrders')
+      : query(
+          collection(db, 'tenants', tenantId, 'storeOrders'),
+          where('memberUid', '==', firebaseUser.uid),
+        );
+
+    const unsubStoreOrders = onSnapshot(
+      storeOrdersSource,
+      (snap) => {
+        setStoreOrders(
+          snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<StoreOrder, 'id'>) })),
+        );
+      },
+      () => {},
+    );
+
+    const nutritionSource = canListTenantMembers
+      ? query(
+          collection(db, 'tenants', tenantId, 'nutritionLogs'),
+          where('memberId', '==', targetPayMemberId),
+        )
+      : query(
+          collection(db, 'tenants', tenantId, 'nutritionLogs'),
+          where('memberUid', '==', firebaseUser.uid),
+        );
+
+    const unsubNutritionLogs = onSnapshot(
+      nutritionSource,
+      (snap) => {
+        setNutritionLogs(
+          snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<NutritionLog, 'id'>) })),
+        );
+      },
+      () => {},
+    );
+
     return () => {
       unsubWorkouts();
       unsubClasses();
@@ -643,6 +841,10 @@ export function MemberLayout() {
       unsubMetrics();
       unsubHabits();
       unsubPt();
+      unsubStoreCategories();
+      unsubStoreItems();
+      unsubStoreOrders();
+      unsubNutritionLogs();
     };
   }, [firebaseUser, tenantId, canListTenantMembers, effectiveMemberId, isDevPreviewSession]);
 
@@ -1200,6 +1402,203 @@ export function MemberLayout() {
     [isDevPreviewSession, firebaseUser, tenantId, memberRecord?.name, profile?.name],
   );
 
+  const addToCart = useCallback((itemId: string, delta = 1) => {
+    setCart((prev) => {
+      const existing = prev.find((c) => c.itemId === itemId);
+      if (!existing) {
+        return delta > 0 ? [...prev, { itemId, quantity: delta }] : prev;
+      }
+      const nextQty = existing.quantity + delta;
+      if (nextQty <= 0) return prev.filter((c) => c.itemId !== itemId);
+      return prev.map((c) => (c.itemId === itemId ? { ...c, quantity: nextQty } : c));
+    });
+  }, []);
+
+  const setCartQty = useCallback((itemId: string, quantity: number) => {
+    setCart((prev) => {
+      if (quantity <= 0) return prev.filter((c) => c.itemId !== itemId);
+      const existing = prev.find((c) => c.itemId === itemId);
+      if (!existing) return [...prev, { itemId, quantity }];
+      return prev.map((c) => (c.itemId === itemId ? { ...c, quantity } : c));
+    });
+  }, []);
+
+  const clearCart = useCallback(() => {
+    setCart([]);
+  }, []);
+
+  const placeStoreOrder = useCallback(
+    async (input: PlaceStoreOrderInput): Promise<StoreOrder> => {
+      if (!tenantId) throw new Error('Active gym workspace is missing.');
+      const resolvedLines = cart
+        .map((entry) => {
+          const item = storeItems.find((i) => i.id === entry.itemId);
+          if (!item) return null;
+          return { item, quantity: entry.quantity };
+        })
+        .filter((x): x is { item: StoreItem; quantity: number } => x !== null);
+
+      const orderItems = resolvedLines.map(({ item, quantity }) => ({
+        itemId: item.id,
+        name: item.name,
+        variantLabel: item.variantLabel ?? null,
+        qty: quantity,
+        unitPriceInr: item.priceInr,
+      }));
+
+      const validation = validateStoreCartAgainstStock(orderItems, storeItems);
+      if (!validation.valid) {
+        throw new Error(validation.error || 'One or more items in your bag are out of stock.');
+      }
+
+      const subtotalInr = calculateCartSubtotal(orderItems);
+      const orderCode = generateStoreOrderCode();
+      const targetMemberId = memberRecord?.id || firebaseUser?.uid || 'mem_rohan';
+      const targetMemberName = memberRecord?.name || profile?.name || 'Member';
+      const paymentStatus =
+        input.paymentMethod === 'direct_upi'
+          ? ('pending_verification' as const)
+          : ('pay_at_desk' as const);
+      const nowIso = new Date().toISOString();
+
+      if (isDevPreviewSession) {
+        const created: StoreOrder = {
+          id: `ord_${Date.now().toString(36)}`,
+          tenantId,
+          orderCode,
+          memberId: targetMemberId,
+          memberUid: 'dev-preview-user',
+          memberName: targetMemberName,
+          memberPhone: memberRecord?.phone ?? null,
+          items: orderItems,
+          subtotalInr,
+          paymentMethod: input.paymentMethod,
+          paymentStatus,
+          fulfillmentStatus: 'placed',
+          utrReference: input.utrReference ?? null,
+          notes: input.notes ?? null,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        };
+        setStoreOrders((prev) => [created, ...prev]);
+        setCart([]);
+        return created;
+      }
+
+      if (!firebaseUser) {
+        throw new Error('Sign in with your verified member account to place a store order.');
+      }
+
+      const payload = {
+        tenantId,
+        orderCode,
+        memberId: targetMemberId,
+        memberUid: firebaseUser.uid,
+        memberName: targetMemberName,
+        memberPhone: memberRecord?.phone ?? null,
+        items: orderItems,
+        subtotalInr,
+        paymentMethod: input.paymentMethod,
+        paymentStatus,
+        fulfillmentStatus: 'placed' as const,
+        utrReference: input.utrReference ?? null,
+        notes: input.notes ?? null,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      };
+      const ref = await addDoc(collection(db, 'tenants', tenantId, 'storeOrders'), payload);
+      setCart([]);
+      return {
+        id: ref.id,
+        ...payload,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
+    },
+    [cart, storeItems, tenantId, memberRecord, firebaseUser, profile?.name, isDevPreviewSession],
+  );
+
+  const cancelStoreOrder = useCallback(
+    async (orderId: string) => {
+      if (!tenantId) return;
+      if (isDevPreviewSession) {
+        setStoreOrders((prev) =>
+          prev.map((o) => (o.id === orderId ? { ...o, fulfillmentStatus: 'cancelled' } : o)),
+        );
+        return;
+      }
+      await updateDoc(doc(db, 'tenants', tenantId, 'storeOrders', orderId), {
+        fulfillmentStatus: 'cancelled',
+        updatedAt: serverTimestamp(),
+      });
+    },
+    [tenantId, isDevPreviewSession],
+  );
+
+  const saveNutritionLog = useCallback(
+    async (input: SaveNutritionLogInput) => {
+      if (!tenantId) throw new Error('Active gym workspace is missing.');
+      const targetMemberId = memberRecord?.id || firebaseUser?.uid || 'mem_rohan';
+      const targetMemberUid = firebaseUser?.uid || 'dev-preview-user';
+      const docId = `${targetMemberId}_${input.dateIso}`;
+      const nowIso = new Date().toISOString();
+
+      if (isDevPreviewSession) {
+        const entry: NutritionLog = {
+          id: docId,
+          tenantId,
+          memberId: targetMemberId,
+          memberUid: targetMemberUid,
+          ...input,
+          updatedAt: nowIso,
+        };
+        setNutritionLogs((prev) => [entry, ...prev.filter((l) => l.id !== docId)]);
+        return;
+      }
+
+      if (!firebaseUser) {
+        throw new Error('Sign in with your verified member account to save nutrition logs.');
+      }
+
+      await setDoc(
+        doc(db, 'tenants', tenantId, 'nutritionLogs', docId),
+        {
+          tenantId,
+          memberId: targetMemberId,
+          memberUid: firebaseUser.uid,
+          dateIso: input.dateIso,
+          calorieTarget: input.calorieTarget,
+          proteinTargetG: input.proteinTargetG,
+          carbsTargetG: input.carbsTargetG,
+          fatsTargetG: input.fatsTargetG,
+          waterTargetL: input.waterTargetL,
+          waterLoggedL: input.waterLoggedL,
+          meals: input.meals,
+          supplementsTaken: input.supplementsTaken,
+          updatedAt: serverTimestamp(),
+        },
+        { merge: true },
+      );
+    },
+    [tenantId, memberRecord?.id, firebaseUser, isDevPreviewSession],
+  );
+
+  const cartItemCount = useMemo(
+    () => cart.reduce((sum, entry) => sum + entry.quantity, 0),
+    [cart],
+  );
+
+  const memberTabs = useMemo<MobileTabItem[]>(
+    () => [
+      { to: '/member/pass', label: 'Pass', icon: CreditCard },
+      { to: '/member/workouts', label: 'Train', icon: Dumbbell },
+      { to: '/member/nutrition', label: 'Nutrition', icon: Utensils },
+      { to: '/member/store', label: 'Store', icon: ShoppingBag, badgeCount: cartItemCount },
+      { to: '/member/profile', label: 'Profile', icon: User },
+    ],
+    [cartItemCount],
+  );
+
   const commandEntries = useMemo<CommandPaletteEntry[]>(
     () => [
       {
@@ -1210,18 +1609,32 @@ export function MemberLayout() {
         to: '/member/pass',
       },
       {
+        id: 'mem-nav-workouts',
+        group: 'Navigation',
+        title: 'Workouts, Rest Timer & 1RM',
+        subtitle: activeWorkout ? activeWorkout.planTitle : 'Assigned coaching program',
+        to: '/member/workouts',
+      },
+      {
+        id: 'mem-nav-nutrition',
+        group: 'Navigation',
+        title: 'Daily Nutrition & Hydration Hub',
+        subtitle: 'Macro rings, Indian quick-add meals & supplement stack',
+        to: '/member/nutrition',
+      },
+      {
+        id: 'mem-nav-store',
+        group: 'Navigation',
+        title: 'Gym Store & Supplements',
+        subtitle: `${storeItems.filter((i) => i.isActive).length} club items · Direct UPI or Desk`,
+        to: '/member/store',
+      },
+      {
         id: 'mem-nav-classes',
         group: 'Navigation',
         title: 'Group Classes & PT',
         subtitle: `${classes.length} upcoming classes · ${ptSessions.length} PT sessions`,
         to: '/member/classes',
-      },
-      {
-        id: 'mem-nav-workouts',
-        group: 'Navigation',
-        title: 'Workouts & Diet Plan',
-        subtitle: activeWorkout ? activeWorkout.planTitle : 'Assigned coaching program',
-        to: '/member/workouts',
       },
       {
         id: 'mem-nav-plans',
@@ -1238,7 +1651,7 @@ export function MemberLayout() {
         to: '/member/profile',
       },
     ],
-    [classes.length, ptSessions.length, activeWorkout, plans],
+    [classes.length, ptSessions.length, activeWorkout, plans, storeItems],
   );
 
   const notifications = useMemo<AppNotificationItem[]>(() => {
@@ -1255,6 +1668,17 @@ export function MemberLayout() {
           to: '/member/plans',
         });
       }
+    }
+    const readyOrders = storeOrders.filter((o) => o.fulfillmentStatus === 'ready_for_pickup');
+    if (readyOrders.length > 0) {
+      items.push({
+        id: 'mem-store-ready',
+        category: 'operations',
+        severity: 'info',
+        title: `Store order ${readyOrders[0]!.orderCode} ready for pickup`,
+        description: 'Collect your items at the club front desk.',
+        to: '/member/store',
+      });
     }
     const pendingUpi = memberPayments.filter((p) => p.status === 'pending_verification');
     if (pendingUpi.length > 0) {
@@ -1278,13 +1702,13 @@ export function MemberLayout() {
       });
     }
     return items;
-  }, [memberRecord, memberPayments, ptSessions]);
+  }, [memberRecord, memberPayments, ptSessions, storeOrders]);
 
   return (
     <MobileShell
       title={tenant?.name || 'Fixia GymOS'}
       subtitle="Member Digital Pass"
-      tabs={MEMBER_TABS}
+      tabs={memberTabs}
       commandEntries={commandEntries}
       notifications={notifications}
       quickActions={MEMBER_QUICK_ACTIONS}
@@ -1306,6 +1730,17 @@ export function MemberLayout() {
           walletTransactions,
           walletBalanceInr,
           installments,
+          storeCategories,
+          storeItems,
+          storeOrders,
+          nutritionLogs,
+          cart,
+          addToCart,
+          setCartQty,
+          clearCart,
+          placeStoreOrder,
+          cancelStoreOrder,
+          saveNutritionLog,
           isPreviewFallbackMember,
           loading,
           workoutsLoading,

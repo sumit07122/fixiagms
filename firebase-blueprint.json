@@ -893,6 +893,90 @@
         "isActive": { "type": "boolean" }
       },
       "required": ["tenantId", "inviteId", "role", "isActive"]
+    },
+    "StoreCategory": {
+      "title": "StoreCategory",
+      "description": "Owner-defined gym store category for supplements, proteins, apparel, and accessories.",
+      "type": "object",
+      "properties": {
+        "tenantId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 2, "maxLength": 60 },
+        "slug": { "type": "string", "minLength": 2, "maxLength": 60, "pattern": "^[a-z0-9\\-]+$" },
+        "description": { "type": "string", "maxLength": 240 },
+        "iconKey": { "type": "string", "maxLength": 32 },
+        "sortOrder": { "type": "number" },
+        "isActive": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["tenantId", "name", "slug", "sortOrder", "isActive", "createdAt"]
+    },
+    "StoreItem": {
+      "title": "StoreItem",
+      "description": "Gym retail product listed inside a StoreCategory for members to browse and purchase.",
+      "type": "object",
+      "properties": {
+        "tenantId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "categoryId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "categoryName": { "type": "string", "minLength": 2, "maxLength": 60 },
+        "name": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "brand": { "type": "string", "maxLength": 80 },
+        "sku": { "type": "string", "maxLength": 40 },
+        "variantLabel": { "type": "string", "maxLength": 80 },
+        "description": { "type": "string", "maxLength": 500 },
+        "nutritionHighlight": { "type": "string", "maxLength": 120 },
+        "priceInr": { "type": "number" },
+        "mrpInr": { "type": "number" },
+        "stockQty": { "type": "number" },
+        "lowStockThreshold": { "type": "number" },
+        "imagePreset": { "type": "string", "enum": ["whey", "creatine", "gear", "apparel"] },
+        "imageUrl": { "type": "string", "maxLength": 500 },
+        "isFeatured": { "type": "boolean" },
+        "isActive": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["tenantId", "categoryId", "categoryName", "name", "priceInr", "stockQty", "lowStockThreshold", "isFeatured", "isActive", "createdAt"]
+    },
+    "StoreOrder": {
+      "title": "StoreOrder",
+      "description": "Member gym store purchase supporting Direct UPI (UTR verification) or Pay at Front Desk.",
+      "type": "object",
+      "properties": {
+        "tenantId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "orderCode": { "type": "string", "minLength": 4, "maxLength": 32 },
+        "memberId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "memberUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "memberName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "memberPhone": { "type": "string", "maxLength": 30 },
+        "items": { "type": "array" },
+        "subtotalInr": { "type": "number" },
+        "paymentMethod": { "type": "string", "enum": ["direct_upi", "pay_at_desk"] },
+        "utrReference": { "type": "string", "maxLength": 40 },
+        "paymentStatus": { "type": "string", "enum": ["pending_verification", "pay_at_desk", "paid", "rejected"] },
+        "fulfillmentStatus": { "type": "string", "enum": ["placed", "ready_for_pickup", "completed", "cancelled"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["tenantId", "orderCode", "memberId", "memberUid", "memberName", "items", "subtotalInr", "paymentMethod", "paymentStatus", "fulfillmentStatus", "createdAt"]
+    },
+    "NutritionLog": {
+      "title": "NutritionLog",
+      "description": "Member daily meal, macro, hydration, and supplement log.",
+      "type": "object",
+      "properties": {
+        "tenantId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "memberId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "memberUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "dateIso": { "type": "string", "minLength": 10, "maxLength": 10 },
+        "calorieTarget": { "type": "number" },
+        "proteinTargetG": { "type": "number" },
+        "carbsTargetG": { "type": "number" },
+        "fatsTargetG": { "type": "number" },
+        "waterTargetL": { "type": "number" },
+        "waterLoggedL": { "type": "number" },
+        "meals": { "type": "array" },
+        "supplementsTaken": { "type": "array" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["tenantId", "memberId", "memberUid", "dateIso", "calorieTarget", "proteinTargetG", "carbsTargetG", "fatsTargetG", "waterTargetL", "waterLoggedL", "meals", "supplementsTaken", "updatedAt"]
     }
   },
   "firestore": {
@@ -991,6 +1075,22 @@
     "/tenants/{tenantId}/dailyHabits/{habitId}": {
       "schema": { "$ref": "#/entities/DailyHabit" },
       "description": "Member daily wellness habits checklist."
+    },
+    "/tenants/{tenantId}/storeCategories/{categoryId}": {
+      "schema": { "$ref": "#/entities/StoreCategory" },
+      "description": "Owner-managed gym store categories visible to all members of the gym."
+    },
+    "/tenants/{tenantId}/storeItems/{itemId}": {
+      "schema": { "$ref": "#/entities/StoreItem" },
+      "description": "Owner-managed gym store products (proteins, supplements, gear, apparel)."
+    },
+    "/tenants/{tenantId}/storeOrders/{orderId}": {
+      "schema": { "$ref": "#/entities/StoreOrder" },
+      "description": "Member store orders with Direct UPI or Pay at Desk checkout and pickup status."
+    },
+    "/tenants/{tenantId}/nutritionLogs/{logId}": {
+      "schema": { "$ref": "#/entities/NutritionLog" },
+      "description": "Member daily meal, macro, hydration, and supplement compliance logs."
     },
     "/saasPayments/{paymentId}": {
       "schema": { "$ref": "#/entities/SaasPayment" },

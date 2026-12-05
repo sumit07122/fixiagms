@@ -10,6 +10,7 @@ import {
   LayoutDashboard,
   Layers,
   Settings,
+  ShoppingBag,
   Sparkles,
   UserPlus,
   Users,
@@ -52,6 +53,12 @@ import type {
   Payment,
   Plan,
   SaasPayment,
+  StoreCategory,
+  StoreImagePreset,
+  StoreItem,
+  StoreOrder,
+  StoreOrderFulfillmentStatus,
+  StoreOrderPaymentStatus,
   Tenant,
   TrainerInvite,
 } from '../../types/schema';
@@ -60,6 +67,12 @@ import {
   canAddActiveMember,
   isTenantAccessBlocked,
 } from '../../utils/tenant';
+import {
+  buildStarterStoreCategories,
+  buildStarterStoreItems,
+  inferImagePresetForCategory,
+  slugifyCategoryName,
+} from '../../utils/storeNutrition';
 import { buildPaymentTaxSnapshot } from '../../utils/billing';
 import type { ParsedCsvMemberRow } from '../../utils/csvImport';
 import { clampGeofenceRadius, computeSessionDurationMinutes, DEFAULT_CHECKOUT_PROMPT_TEMPLATE } from '../../utils/geofenceAttendance';
@@ -186,6 +199,41 @@ export interface SaveBranchInput {
   geofenceRadiusMeters?: number;
 }
 
+export interface SaveStoreCategoryInput {
+  id?: string;
+  name: string;
+  description?: string;
+  iconKey?: StoreImagePreset;
+  sortOrder?: number;
+  isActive?: boolean;
+}
+
+export interface SaveStoreItemInput {
+  id?: string;
+  categoryId: string;
+  name: string;
+  brand?: string;
+  sku?: string;
+  variantLabel?: string;
+  description?: string;
+  nutritionHighlight?: string;
+  priceInr: number;
+  mrpInr?: number | null;
+  stockQty: number;
+  lowStockThreshold?: number;
+  imagePreset?: StoreImagePreset;
+  imageUrl?: string | null;
+  isFeatured?: boolean;
+  isActive?: boolean;
+}
+
+export interface UpdateStoreOrderInput {
+  paymentStatus?: StoreOrderPaymentStatus;
+  fulfillmentStatus?: StoreOrderFulfillmentStatus;
+  notes?: string | null;
+  deductStock?: boolean;
+}
+
 export interface OwnerOutletContext {
   plans: Plan[];
   members: Member[];
@@ -197,6 +245,9 @@ export interface OwnerOutletContext {
   trainerInvites: TrainerInvite[];
   saasPayments: SaasPayment[];
   branches: Branch[];
+  storeCategories: StoreCategory[];
+  storeItems: StoreItem[];
+  storeOrders: StoreOrder[];
   loading: boolean;
   savePlan: (input: SavePlanInput) => Promise<void>;
   addMember: (input: AddMemberInput) => Promise<Member>;
@@ -222,6 +273,13 @@ export interface OwnerOutletContext {
   deleteBranch: (branchId: string) => Promise<void>;
   importMembersCsv: (rows: ParsedCsvMemberRow[]) => Promise<{ importedCount: number }>;
   reviewMemberUpiPayment: (paymentId: string, decision: 'approve' | 'reject') => Promise<void>;
+  saveStoreCategory: (input: SaveStoreCategoryInput) => Promise<void>;
+  deleteStoreCategory: (categoryId: string) => Promise<void>;
+  saveStoreItem: (input: SaveStoreItemInput) => Promise<void>;
+  deleteStoreItem: (itemId: string) => Promise<void>;
+  adjustStoreItemStock: (itemId: string, delta: number) => Promise<void>;
+  loadStarterStoreCatalog: () => Promise<{ categoriesAdded: number; itemsAdded: number }>;
+  updateStoreOrderStatus: (orderId: string, patch: UpdateStoreOrderInput) => Promise<void>;
 }
 
 const OWNER_NAV: DesktopNavItem[] = [
@@ -229,6 +287,7 @@ const OWNER_NAV: DesktopNavItem[] = [
   { to: '/owner/members', label: 'Members', icon: Users },
   { to: '/owner/attendance', label: 'Attendance', icon: CalendarCheck2 },
   { to: '/owner/classes', label: 'Classes', icon: CalendarClock },
+  { to: '/owner/store', label: 'Gym Store', icon: ShoppingBag },
   { to: '/owner/plans', label: 'Plans', icon: Layers },
   { to: '/owner/payments', label: 'Payments', icon: CreditCard },
   { to: '/owner/finance', label: 'Finance & POS', icon: IndianRupee },
@@ -443,6 +502,9 @@ export function OwnerLayout() {
   const [trainerInvites, setTrainerInvites] = useState<TrainerInvite[]>([]);
   const [saasPayments, setSaasPayments] = useState<SaasPayment[]>([]);
   const [branches, setBranches] = useState<Branch[]>([]);
+  const [storeCategories, setStoreCategories] = useState<StoreCategory[]>([]);
+  const [storeItems, setStoreItems] = useState<StoreItem[]>([]);
+  const [storeOrders, setStoreOrders] = useState<StoreOrder[]>([]);
   const [loading, setLoading] = useState(true);
 
   const currency: CurrencyCode = tenant?.currency ?? 'INR';
@@ -514,6 +576,52 @@ export function OwnerLayout() {
         },
       ]);
       setSaasPayments([]);
+      const nowIso = new Date().toISOString();
+      setStoreCategories(
+        buildStarterStoreCategories().map((cat) => ({
+          ...cat,
+          tenantId,
+          isActive: true,
+          createdAt: nowIso,
+        })),
+      );
+      setStoreItems(
+        buildStarterStoreItems().map((item) => ({
+          ...item,
+          tenantId,
+          imageUrl: null,
+          isActive: true,
+          createdAt: nowIso,
+        })),
+      );
+      setStoreOrders([
+        {
+          id: 'ord_preview_1',
+          tenantId,
+          orderCode: 'ORD-2612-FX01',
+          memberId: 'mem_rohan',
+          memberUid: 'dev-member-uid',
+          memberName: 'Rohan Sharma',
+          memberPhone: '+91 98765 43210',
+          items: [
+            {
+              itemId: 'item-whey-iso-2kg',
+              name: 'Gold Whey Isolate Protein',
+              variantLabel: '2 kg · Double Rich Chocolate',
+              qty: 1,
+              unitPriceInr: 4499,
+            },
+          ],
+          subtotalInr: 4499,
+          paymentMethod: 'direct_upi',
+          utrReference: '432891045612',
+          paymentStatus: 'pending_verification',
+          fulfillmentStatus: 'placed',
+          notes: 'Will collect after 7 PM leg session.',
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        },
+      ]);
       setLoading(false);
       return;
     }
@@ -529,6 +637,9 @@ export function OwnerLayout() {
       setTrainerInvites([]);
       setBranches([]);
       setSaasPayments([]);
+      setStoreCategories([]);
+      setStoreItems([]);
+      setStoreOrders([]);
       setLoading(false);
       return;
     }
@@ -641,6 +752,42 @@ export function OwnerLayout() {
           )
         : () => {};
 
+    const unsubStoreCategories = onSnapshot(
+      collection(db, 'tenants', tenantId, 'storeCategories'),
+      (snap) => {
+        setStoreCategories(
+          snap.docs
+            .map((d) => ({ id: d.id, ...(d.data() as Omit<StoreCategory, 'id'>) }))
+            .sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0)),
+        );
+      },
+      () => {},
+    );
+
+    const unsubStoreItems = onSnapshot(
+      collection(db, 'tenants', tenantId, 'storeItems'),
+      (snap) => {
+        setStoreItems(
+          snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<StoreItem, 'id'>) })),
+        );
+      },
+      () => {},
+    );
+
+    const unsubStoreOrders = onSnapshot(
+      collection(db, 'tenants', tenantId, 'storeOrders'),
+      (snap) => {
+        const list = snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<StoreOrder, 'id'>) }));
+        list.sort((a, b) => {
+          const da = extractTimestampDate(a.createdAt)?.getTime() ?? 0;
+          const dbMs = extractTimestampDate(b.createdAt)?.getTime() ?? 0;
+          return dbMs - da;
+        });
+        setStoreOrders(list);
+      },
+      () => {},
+    );
+
     return () => {
       unsubPlans();
       unsubMembers();
@@ -652,6 +799,9 @@ export function OwnerLayout() {
       unsubInvites();
       unsubBranches();
       unsubSaasPayments();
+      unsubStoreCategories();
+      unsubStoreItems();
+      unsubStoreOrders();
     };
   }, [firebaseUser, tenantId, canReadOwnerCollections, inspectTenantId, realRole, currency, isDevPreviewSession]);
 
@@ -1944,6 +2094,379 @@ export function OwnerLayout() {
     [firebaseUser, tenantId, members, plans, isDevPreviewSession],
   );
 
+  const saveStoreCategory = useCallback(
+    async (input: SaveStoreCategoryInput) => {
+      if (!tenantId) throw new Error('Active gym workspace is missing.');
+      if (isTenantAccessBlocked(tenant).blocked) {
+        throw new Error('Workspace paused. Renew Fixia GMS to edit the Gym Store.');
+      }
+      const cleanName = input.name.trim().slice(0, 60);
+      if (cleanName.length < 2) {
+        throw new Error('Category name must be at least 2 characters.');
+      }
+      const slug = slugifyCategoryName(cleanName);
+      const description = input.description?.trim().slice(0, 240) || null;
+      const iconKey: StoreImagePreset =
+        input.iconKey ?? inferImagePresetForCategory({ name: cleanName, slug });
+      const sortOrder = Math.max(
+        0,
+        Math.min(1000, Math.round(input.sortOrder ?? storeCategories.length + 1)),
+      );
+      const isActive = input.isActive ?? true;
+      const nowIso = new Date().toISOString();
+
+      if (isDevPreviewSession) {
+        if (input.id) {
+          setStoreCategories((prev) =>
+            prev.map((c) =>
+              c.id === input.id
+                ? { ...c, name: cleanName, slug, description, iconKey, sortOrder, isActive, updatedAt: nowIso }
+                : c,
+            ),
+          );
+          setStoreItems((prev) =>
+            prev.map((it) => (it.categoryId === input.id ? { ...it, categoryName: cleanName } : it)),
+          );
+        } else {
+          setStoreCategories((prev) => [
+            ...prev,
+            {
+              id: `cat_${Date.now().toString(36)}`,
+              tenantId,
+              name: cleanName,
+              slug,
+              description,
+              iconKey,
+              sortOrder,
+              isActive,
+              createdAt: nowIso,
+              updatedAt: nowIso,
+            },
+          ]);
+        }
+        return;
+      }
+
+      if (input.id) {
+        await updateDoc(doc(db, 'tenants', tenantId, 'storeCategories', input.id), {
+          name: cleanName,
+          slug,
+          description,
+          iconKey,
+          sortOrder,
+          isActive,
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        const ref = doc(collection(db, 'tenants', tenantId, 'storeCategories'));
+        await setDoc(ref, {
+          tenantId,
+          name: cleanName,
+          slug,
+          description,
+          iconKey,
+          sortOrder,
+          isActive,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+    },
+    [tenantId, tenant, storeCategories.length, isDevPreviewSession],
+  );
+
+  const deleteStoreCategory = useCallback(
+    async (categoryId: string) => {
+      if (!tenantId) return;
+      const linked = storeItems.filter((item) => item.categoryId === categoryId);
+      if (linked.length > 0) {
+        throw new Error(
+          `Move or remove ${linked.length} item${linked.length === 1 ? '' : 's'} in this category first.`,
+        );
+      }
+      if (isDevPreviewSession) {
+        setStoreCategories((prev) => prev.filter((c) => c.id !== categoryId));
+        return;
+      }
+      await deleteDoc(doc(db, 'tenants', tenantId, 'storeCategories', categoryId));
+    },
+    [tenantId, storeItems, isDevPreviewSession],
+  );
+
+  const saveStoreItem = useCallback(
+    async (input: SaveStoreItemInput) => {
+      if (!tenantId) throw new Error('Active gym workspace is missing.');
+      if (isTenantAccessBlocked(tenant).blocked) {
+        throw new Error('Workspace paused. Renew Fixia GMS to update store inventory.');
+      }
+      const category = storeCategories.find((c) => c.id === input.categoryId);
+      if (!category) {
+        throw new Error('Select a valid store category before saving this item.');
+      }
+      const cleanName = input.name.trim().slice(0, 120);
+      if (cleanName.length < 2) {
+        throw new Error('Item name must be at least 2 characters.');
+      }
+      const priceInr = Math.max(1, Math.min(500000, Math.round(Number(input.priceInr) || 0)));
+      const mrpInr =
+        input.mrpInr && Number(input.mrpInr) > 0
+          ? Math.min(500000, Math.round(Number(input.mrpInr)))
+          : null;
+      const stockQty = Math.max(0, Math.min(100000, Math.round(Number(input.stockQty) || 0)));
+      const lowStockThreshold = Math.max(
+        0,
+        Math.min(10000, Math.round(Number(input.lowStockThreshold ?? 4))),
+      );
+      const imagePreset: StoreImagePreset =
+        input.imagePreset ?? inferImagePresetForCategory(category);
+      const cleanImageUrl = input.imageUrl?.trim().slice(0, 500) || null;
+      const payload = {
+        categoryId: category.id,
+        categoryName: category.name.slice(0, 60),
+        name: cleanName,
+        brand: input.brand?.trim().slice(0, 80) || null,
+        sku: input.sku?.trim().slice(0, 40) || null,
+        variantLabel: input.variantLabel?.trim().slice(0, 80) || null,
+        description: input.description?.trim().slice(0, 500) || null,
+        nutritionHighlight: input.nutritionHighlight?.trim().slice(0, 120) || null,
+        priceInr,
+        mrpInr,
+        stockQty,
+        lowStockThreshold,
+        imagePreset,
+        imageUrl: cleanImageUrl,
+        isFeatured: Boolean(input.isFeatured),
+        isActive: input.isActive ?? true,
+      };
+      const nowIso = new Date().toISOString();
+
+      if (isDevPreviewSession) {
+        if (input.id) {
+          setStoreItems((prev) =>
+            prev.map((it) => (it.id === input.id ? { ...it, ...payload, updatedAt: nowIso } : it)),
+          );
+        } else {
+          setStoreItems((prev) => [
+            {
+              id: `item_${Date.now().toString(36)}`,
+              tenantId,
+              ...payload,
+              createdAt: nowIso,
+              updatedAt: nowIso,
+            },
+            ...prev,
+          ]);
+        }
+        return;
+      }
+
+      if (input.id) {
+        await updateDoc(doc(db, 'tenants', tenantId, 'storeItems', input.id), {
+          ...payload,
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        const ref = doc(collection(db, 'tenants', tenantId, 'storeItems'));
+        await setDoc(ref, {
+          tenantId,
+          ...payload,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+    },
+    [tenantId, tenant, storeCategories, isDevPreviewSession],
+  );
+
+  const deleteStoreItem = useCallback(
+    async (itemId: string) => {
+      if (!tenantId) return;
+      if (isDevPreviewSession) {
+        setStoreItems((prev) => prev.filter((it) => it.id !== itemId));
+        return;
+      }
+      await deleteDoc(doc(db, 'tenants', tenantId, 'storeItems', itemId));
+    },
+    [tenantId, isDevPreviewSession],
+  );
+
+  const adjustStoreItemStock = useCallback(
+    async (itemId: string, delta: number) => {
+      if (!tenantId) return;
+      const target = storeItems.find((it) => it.id === itemId);
+      if (!target) return;
+      const nextStock = Math.max(0, Math.min(100000, Math.round(target.stockQty + delta)));
+      const nowIso = new Date().toISOString();
+      if (isDevPreviewSession) {
+        setStoreItems((prev) =>
+          prev.map((it) => (it.id === itemId ? { ...it, stockQty: nextStock, updatedAt: nowIso } : it)),
+        );
+        return;
+      }
+      await updateDoc(doc(db, 'tenants', tenantId, 'storeItems', itemId), {
+        stockQty: nextStock,
+        updatedAt: serverTimestamp(),
+      });
+    },
+    [tenantId, storeItems, isDevPreviewSession],
+  );
+
+  const loadStarterStoreCatalog = useCallback(async () => {
+    if (!tenantId) throw new Error('Active gym workspace is missing.');
+    if (isTenantAccessBlocked(tenant).blocked) {
+      throw new Error('Workspace paused. Renew Fixia GMS to load store inventory.');
+    }
+    const starterCats = buildStarterStoreCategories();
+    const starterItems = buildStarterStoreItems();
+    const existingCatIds = new Set(storeCategories.map((c) => c.id));
+    const existingItemIds = new Set(storeItems.map((it) => it.id));
+    const nowIso = new Date().toISOString();
+
+    const catsToAdd = starterCats.filter((c) => !existingCatIds.has(c.id));
+    const itemsToAdd = starterItems.filter((it) => !existingItemIds.has(it.id));
+
+    if (isDevPreviewSession) {
+      if (catsToAdd.length > 0) {
+        setStoreCategories((prev) => [
+          ...prev,
+          ...catsToAdd.map((c) => ({ ...c, tenantId, isActive: true, createdAt: nowIso })),
+        ]);
+      }
+      if (itemsToAdd.length > 0) {
+        setStoreItems((prev) => [
+          ...prev,
+          ...itemsToAdd.map((it) => ({
+            ...it,
+            tenantId,
+            imageUrl: null,
+            isActive: true,
+            createdAt: nowIso,
+          })),
+        ]);
+      }
+      return { categoriesAdded: catsToAdd.length, itemsAdded: itemsToAdd.length };
+    }
+
+    const batch = writeBatch(db);
+    for (const cat of catsToAdd) {
+      batch.set(doc(db, 'tenants', tenantId, 'storeCategories', cat.id), {
+        tenantId,
+        name: cat.name,
+        slug: cat.slug,
+        description: cat.description,
+        iconKey: cat.iconKey,
+        sortOrder: cat.sortOrder,
+        isActive: true,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+    for (const item of itemsToAdd) {
+      batch.set(doc(db, 'tenants', tenantId, 'storeItems', item.id), {
+        tenantId,
+        categoryId: item.categoryId,
+        categoryName: item.categoryName,
+        name: item.name,
+        brand: item.brand,
+        sku: item.sku,
+        variantLabel: item.variantLabel,
+        description: item.description,
+        nutritionHighlight: item.nutritionHighlight,
+        priceInr: item.priceInr,
+        mrpInr: item.mrpInr,
+        stockQty: item.stockQty,
+        lowStockThreshold: item.lowStockThreshold,
+        imagePreset: item.imagePreset,
+        imageUrl: null,
+        isFeatured: item.isFeatured,
+        isActive: true,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+    if (catsToAdd.length > 0 || itemsToAdd.length > 0) {
+      await batch.commit();
+    }
+    return { categoriesAdded: catsToAdd.length, itemsAdded: itemsToAdd.length };
+  }, [tenantId, tenant, storeCategories, storeItems, isDevPreviewSession]);
+
+  const updateStoreOrderStatus = useCallback(
+    async (orderId: string, patch: UpdateStoreOrderInput) => {
+      if (!tenantId) throw new Error('Active gym workspace is missing.');
+      const currentOrder = storeOrders.find((o) => o.id === orderId);
+      if (!currentOrder) throw new Error('Order not found.');
+      const nowIso = new Date().toISOString();
+      const shouldDeduct =
+        Boolean(patch.deductStock) && currentOrder.paymentStatus !== 'paid';
+
+      if (isDevPreviewSession) {
+        setStoreOrders((prev) =>
+          prev.map((o) =>
+            o.id === orderId
+              ? {
+                  ...o,
+                  paymentStatus: patch.paymentStatus ?? o.paymentStatus,
+                  fulfillmentStatus: patch.fulfillmentStatus ?? o.fulfillmentStatus,
+                  notes: patch.notes !== undefined ? patch.notes : o.notes,
+                  updatedAt: nowIso,
+                }
+              : o,
+          ),
+        );
+        if (shouldDeduct) {
+          const qtyById = new Map(currentOrder.items.map((line) => [line.itemId, line.qty]));
+          setStoreItems((prev) =>
+            prev.map((it) => {
+              const dec = qtyById.get(it.id);
+              return dec ? { ...it, stockQty: Math.max(0, it.stockQty - dec), updatedAt: nowIso } : it;
+            }),
+          );
+        }
+        return;
+      }
+
+      await runTransaction(db, async (tx) => {
+        const orderRef = doc(db, 'tenants', tenantId, 'storeOrders', orderId);
+        const orderSnap = await tx.get(orderRef);
+        if (!orderSnap.exists()) throw new Error('Order record not found.');
+        const orderData = orderSnap.data() as StoreOrder;
+        const alreadyPaid = orderData.paymentStatus === 'paid';
+        const doDeduct = Boolean(patch.deductStock) && !alreadyPaid;
+
+        const itemUpdates: Array<{ ref: ReturnType<typeof doc>; nextQty: number }> = [];
+        if (doDeduct) {
+          for (const line of orderData.items) {
+            const itemRef = doc(db, 'tenants', tenantId, 'storeItems', line.itemId);
+            const itemSnap = await tx.get(itemRef);
+            if (itemSnap.exists()) {
+              const currentQty = Number((itemSnap.data() as StoreItem).stockQty) || 0;
+              itemUpdates.push({
+                ref: itemRef,
+                nextQty: Math.max(0, Math.round(currentQty - line.qty)),
+              });
+            }
+          }
+        }
+
+        const updatePayload: Record<string, unknown> = {
+          updatedAt: serverTimestamp(),
+        };
+        if (patch.paymentStatus) updatePayload.paymentStatus = patch.paymentStatus;
+        if (patch.fulfillmentStatus) updatePayload.fulfillmentStatus = patch.fulfillmentStatus;
+        if (patch.notes !== undefined) updatePayload.notes = patch.notes;
+        tx.update(orderRef, updatePayload);
+
+        for (const upd of itemUpdates) {
+          tx.update(upd.ref, {
+            stockQty: upd.nextQty,
+            updatedAt: serverTimestamp(),
+          });
+        }
+      });
+    },
+    [tenantId, storeOrders, isDevPreviewSession],
+  );
+
   const contextValue = useMemo<OwnerOutletContext>(
     () => ({
       plans,
@@ -1956,6 +2479,9 @@ export function OwnerLayout() {
       trainerInvites,
       saasPayments,
       branches,
+      storeCategories,
+      storeItems,
+      storeOrders,
       loading,
       savePlan,
       addMember,
@@ -1977,6 +2503,13 @@ export function OwnerLayout() {
       deleteBranch,
       importMembersCsv,
       reviewMemberUpiPayment,
+      saveStoreCategory,
+      deleteStoreCategory,
+      saveStoreItem,
+      deleteStoreItem,
+      adjustStoreItemStock,
+      loadStarterStoreCatalog,
+      updateStoreOrderStatus,
     }),
     [
       plans,
@@ -1989,6 +2522,9 @@ export function OwnerLayout() {
       trainerInvites,
       saasPayments,
       branches,
+      storeCategories,
+      storeItems,
+      storeOrders,
       loading,
       savePlan,
       addMember,
@@ -2010,6 +2546,13 @@ export function OwnerLayout() {
       deleteBranch,
       importMembersCsv,
       reviewMemberUpiPayment,
+      saveStoreCategory,
+      deleteStoreCategory,
+      saveStoreItem,
+      deleteStoreItem,
+      adjustStoreItemStock,
+      loadStarterStoreCatalog,
+      updateStoreOrderStatus,
     ],
   );
 
@@ -2025,37 +2568,75 @@ export function OwnerLayout() {
   const mobilePrimaryItems = useMemo<DesktopNavItem[]>(() => {
     const preferredOrder =
       realRole === 'receptionist'
-        ? ['/owner/dashboard', '/owner/members', '/owner/attendance', '/owner/leads']
-        : ['/owner/dashboard', '/owner/members', '/owner/attendance', '/owner/payments'];
+        ? ['/owner/dashboard', '/owner/members', '/owner/attendance', '/owner/store']
+        : ['/owner/dashboard', '/owner/members', '/owner/store', '/owner/payments'];
     const picked = preferredOrder
       .map((path) => filteredNavItems.find((item) => item.to === path))
       .filter((item): item is DesktopNavItem => Boolean(item));
     return picked.length >= 4 ? picked : filteredNavItems.slice(0, 4);
   }, [filteredNavItems, realRole]);
 
-  const commandEntries = useMemo(
-    () =>
-      buildOwnerCommandEntries({
-        members,
-        payments,
-        plans,
-        leads,
-        classes,
-        role: realRole,
-      }),
-    [members, payments, plans, leads, classes, realRole],
-  );
+  const commandEntries = useMemo(() => {
+    const base = buildOwnerCommandEntries({
+      members,
+      payments,
+      plans,
+      leads,
+      classes,
+      role: realRole,
+    });
+    return [
+      ...base,
+      {
+        id: 'nav-owner-store',
+        group: 'Navigation' as const,
+        title: 'Gym Store & Pickup Desk',
+        subtitle: `${storeItems.length} items · ${storeOrders.filter((o) => o.fulfillmentStatus === 'placed' || o.fulfillmentStatus === 'ready_for_pickup').length} open orders`,
+        keywords: 'store shop protein supplements creatine gear orders catalog categories',
+        to: '/owner/store',
+      },
+    ];
+  }, [members, payments, plans, leads, classes, realRole, storeItems.length, storeOrders]);
 
-  const notifications = useMemo(
-    () =>
-      buildOwnerNotifications({
-        members,
-        payments,
-        leads,
-        attendance,
-      }),
-    [members, payments, leads, attendance],
-  );
+  const notifications = useMemo(() => {
+    const base = buildOwnerNotifications({
+      members,
+      payments,
+      leads,
+      attendance,
+    });
+    const pendingOrders = storeOrders.filter(
+      (o) =>
+        o.fulfillmentStatus !== 'completed' &&
+        o.fulfillmentStatus !== 'cancelled' &&
+        (o.paymentStatus === 'pending_verification' || o.fulfillmentStatus === 'placed'),
+    );
+    const lowStock = storeItems.filter(
+      (it) => it.isActive && it.stockQty <= (it.lowStockThreshold ?? 4),
+    );
+    const extra = [...base];
+    if (pendingOrders.length > 0) {
+      extra.unshift({
+        id: 'store-pending-orders',
+        category: 'operations',
+        title: `${pendingOrders.length} Store Order${pendingOrders.length === 1 ? '' : 's'} Pending`,
+        description: `${pendingOrders[0].memberName} · ${pendingOrders[0].orderCode}`,
+        severity: 'warning',
+        to: '/owner/store?tab=orders',
+      });
+    }
+    if (lowStock.length > 0) {
+      extra.push({
+        id: 'store-low-stock',
+        category: 'operations',
+        title: `${lowStock.length} Store Item${lowStock.length === 1 ? '' : 's'} Low Stock`,
+        description: `${lowStock[0].name} has ${lowStock[0].stockQty} left`,
+        severity: 'info',
+        to: '/owner/store',
+      });
+    }
+    return extra;
+  }, [members, payments, leads, attendance, storeOrders, storeItems]);
 
   const quickActions = useMemo<ShellQuickAction[]>(() => {
     const actions: ShellQuickAction[] = [
@@ -2072,6 +2653,13 @@ export function OwnerLayout() {
         hint: 'Record arrival or check-out',
         icon: CalendarCheck2,
         to: '/owner/attendance',
+      },
+      {
+        id: 'gym-store',
+        label: 'Gym Store & Orders',
+        hint: 'Manage supplements, stock & pickups',
+        icon: ShoppingBag,
+        to: '/owner/store',
       },
     ];
     if (realRole !== 'receptionist') {
