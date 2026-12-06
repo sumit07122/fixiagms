@@ -7,6 +7,7 @@ import { getDefaultRouteForRole } from '../utils/tenant';
 const ROLE_OPTIONS: ReadonlyArray<{ value: UserRole; label: string }> = [
   { value: 'super_admin', label: 'Super Admin' },
   { value: 'owner', label: 'Owner' },
+  { value: 'receptionist', label: 'Receptionist' },
   { value: 'trainer', label: 'Trainer' },
   { value: 'member', label: 'Member' },
 ];

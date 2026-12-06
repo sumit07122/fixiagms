@@ -1,8 +1,18 @@
 import { useState } from 'react';
 import { AnimatePresence, motion, MotionConfig } from 'framer-motion';
-import { ArrowRight, Check, ChevronDown } from 'lucide-react';
+import {
+  Activity,
+  ArrowRight,
+  Check,
+  ChevronDown,
+  CreditCard,
+  Dumbbell,
+  MapPin,
+  ShieldCheck,
+  Sparkles,
+  Users,
+} from 'lucide-react';
 import { Link, useOutletContext } from 'react-router-dom';
-import { WhatsAppIcon } from '../../components/WhatsAppIcon';
 import { DualDeviceShowcase } from '../../components/marketing/DualDeviceShowcase';
 import type { MarketingOutletContext } from '../../components/marketing/MarketingLayout';
 import { ExerciseMotionSvg } from '../../components/muscles/ExerciseMotionSvg';
@@ -14,67 +24,161 @@ import {
   type MuscleRegionId,
 } from '../../data/muscleExercises';
 
-const STEPS = [
+const FOUR_BENEFITS = [
   {
-    num: '01',
-    title: 'Create your club in 60 seconds',
-    body: 'Add your gym name, city, and UPI ID to receive your shareable Gym Code immediately.',
+    icon: CreditCard,
+    title: '0% commission UPI billing',
+    metric: '100% direct to bank',
+    body: 'Members pay your gym UPI ID directly. Approve 12-digit UTRs in one tap with duplicate protection and GST-ready invoices.',
   },
   {
-    num: '02',
-    title: 'Import your roster & plans',
-    body: 'Upload your Excel/CSV members, publish membership packs, and invite trainers with private codes.',
+    icon: MapPin,
+    title: 'Flexible floor attendance',
+    metric: 'Front-desk + optional GPS',
+    body: 'Check members in manually at reception or turn on optional GPS geofencing — zero ₹15,000 fingerprint hardware required.',
   },
   {
-    num: '03',
-    title: 'Run daily ops on autopilot',
-    body: 'Approve direct bank UPI renewals, track floor attendance, and hand every member their own app.',
+    icon: Users,
+    title: '7-day renewal radar',
+    metric: '1-tap WhatsApp alerts',
+    body: 'Spot expiring and overdue passes automatically and dispatch pre-filled WhatsApp renewal messages before members lapse.',
+  },
+  {
+    icon: Activity,
+    title: 'Apple-grade member app',
+    metric: 'Pass, muscles & nutrition',
+    body: 'Members get daily activity rings, an interactive Muscle Explorer, workout logs, Indian macro tracking, and your in-club store.',
   },
 ] as const;
 
-const INCLUDED = [
-  'Unlimited members, trainers & group classes',
-  'Direct bank UPI billing at 0% commission',
-  'Owner, Trainer & Member apps included',
-  'Interactive Muscle Explorer & Personal Workouts',
-  'In-club Gym Store & daily Nutrition Hub',
-  'Renewal Radar with 1-tap WhatsApp reminders',
+const PORTAL_SHOWCASE = [
+  {
+    id: 'owner',
+    label: 'Owner Operations',
+    accent: '#C6FF3D',
+    headline: 'Fintech-grade clarity over cashflow, renewals, and floor operations.',
+    points: [
+      'Direct UPI verification queue with atomic UTR locks and printable GST receipts',
+      '6-stage Walk-In Kanban pipeline with 1-click lead-to-member conversion',
+      'Member 360 profile with attendance heatmaps, installments, wallet & freeze holds',
+      'In-club supplement store with live stock ledger and pickup desk',
+    ],
+  },
+  {
+    id: 'trainer',
+    label: 'Trainer Workspace',
+    accent: '#FF8A3D',
+    headline: 'Mobile-first coaching built for the gym floor, not spreadsheets.',
+    points: [
+      'Client roster with body composition, 1RM strength trends, and adherence alerts',
+      'AI-assisted workout splits and Indian nutrition charts (roti, paneer, dal, whey)',
+      '1-on-1 Personal Training schedule with automatic trainer commission splits',
+      'Group class rosters with 1-tap attendance check-in',
+    ],
+  },
+  {
+    id: 'member',
+    label: 'Member Fitness App',
+    accent: '#3DD6FF',
+    headline: 'A personal fitness companion members actually open every day.',
+    points: [
+      'Apple Fitness-inspired concentric rings for streak, weekly visits, and protein',
+      '220px 7-state Digital Pass with live session timer and optional GPS verification',
+      'Interactive 20-region Front/Back Muscle Explorer with animated form cues',
+      '1-tap personal workout builder that never overwrites trainer programs',
+    ],
+  },
+] as const;
+
+const HOW_IT_WORKS = [
+  {
+    step: '01',
+    title: 'Create your club in 60 seconds',
+    body: 'Add your gym name, city, and bank UPI ID to generate your live Gym Code and public club page.',
+  },
+  {
+    step: '02',
+    title: 'Import members & invite coaches',
+    body: 'Upload your existing Excel/CSV sheet, configure membership plans, and share private trainer invite codes.',
+  },
+  {
+    step: '03',
+    title: 'Run the floor & grow renewals',
+    body: 'Verify UPI renewals in one click, track daily occupancy, and hand every member their digital pass.',
+  },
+] as const;
+
+const PLAN_TIERS = [
+  {
+    name: 'Starter',
+    tag: 'Independent Studios',
+    price: '₹999',
+    period: '/month',
+    setup: '14-day free trial · Zero GST',
+    cta: 'Start Free Trial',
+    planKey: 'starter' as const,
+    highlighted: false,
+    features: [
+      'Up to 75 active members',
+      'Front-desk + optional GPS attendance',
+      'Direct UPI billing & GST receipts (0% cut)',
+      'Renewal Radar + WhatsApp reminders',
+      'Member Digital Pass & Muscle Explorer',
+      '2 AI workout plans per month',
+    ],
+  },
+  {
+    name: 'All-Inclusive Pro',
+    tag: 'Growing Clubs & Chains',
+    price: '₹999',
+    period: '/month',
+    setup: '₹4,999 one-time setup (incl. Month 1 + CSV migration)',
+    cta: 'Launch Pro Trial',
+    planKey: 'all_in_one' as const,
+    highlighted: true,
+    features: [
+      'Unlimited active & archived members',
+      'Owner, Receptionist, Trainer & Member portals',
+      '6-stage Leads Kanban & Member 360 CRM',
+      'In-Club Supplement Store & POS billing',
+      'Unlimited AI workout & Indian diet plans',
+      'Multi-branch switching & GSTR-1 exports',
+    ],
+  },
 ] as const;
 
 const FAQS = [
   {
-    q: 'Do you take any commission on membership fees?',
-    a: 'No. Members pay straight to your gym UPI ID or reception desk — you keep 100% of every rupee.',
+    q: 'Do you take any cut or commission on member payments?',
+    a: 'Zero. Members pay directly to your gym UPI ID or reception desk — 100% of every renewal settles straight into your bank account.',
   },
   {
-    q: 'How does pricing work after the 14-day free trial?',
-    a: 'Pay ₹4,999 one-time onboarding (includes CSV migration and Month 1), then ₹999/month flat with zero GST.',
+    q: 'Is GPS attendance mandatory for every gym?',
+    a: 'No. Front-desk manual check-in is always available by default. Each club can optionally enable GPS geofencing with a configurable radius whenever they want.',
   },
   {
-    q: 'Can we import our existing Excel or software member sheet?',
-    a: 'Yes. Upload your CSV inside the Owner Desk to bring in active members, plans, and expiry dates in minutes.',
+    q: 'Can we migrate our existing Excel sheet or older software?',
+    a: 'Yes. Upload a standard CSV file inside the Owner Desk to import active members, phone numbers, plans, and expiry dates in minutes.',
   },
   {
-    q: 'Do members need to install anything from an app store?',
-    a: 'No. Fixia opens instantly on any phone browser and installs directly to the home screen like a native app.',
-  },
-  {
-    q: 'Will the Muscle Explorer overwrite trainer-assigned programs?',
-    a: 'Never. Trainer plans stay locked in their own tab while members build personal routines separately.',
+    q: 'Do members need to download a native app?',
+    a: 'No store download needed. Members open your club link in any mobile browser and install Fixia to their home screen in one tap as a fast PWA.',
   },
 ] as const;
 
 export function HomePage() {
   const { openAuthModal } = useOutletContext<MarketingOutletContext>();
+  const [activePortalId, setActivePortalId] = useState<'owner' | 'trainer' | 'member'>('owner');
   const [anatomyView, setAnatomyView] = useState<AnatomyView>('front');
   const [selectedMuscle, setSelectedMuscle] = useState<MuscleRegionId>('upper_chest');
   const [openFaq, setOpenFaq] = useState<number | null>(0);
 
+  const activePortal =
+    PORTAL_SHOWCASE.find((p) => p.id === activePortalId) ?? PORTAL_SHOWCASE[0];
   const muscleMeta = MUSCLE_REGION_MAP[selectedMuscle];
-  const exercises = getExercisesForMuscle(selectedMuscle);
-  const featured = exercises[0];
+  const featuredExercise = getExercisesForMuscle(selectedMuscle)[0];
 
-  const switchView = (next: AnatomyView) => {
+  const handleSwitchAnatomyView = (next: AnatomyView) => {
     setAnatomyView(next);
     if (!muscleMeta.views.includes(next)) {
       setSelectedMuscle(next === 'front' ? 'upper_chest' : 'lats');
@@ -83,473 +187,420 @@ export function HomePage() {
 
   return (
     <MotionConfig reducedMotion="user">
-      <div className="bg-[#EEF2EF] dark:bg-[#080B0A] text-[#0A0C10] dark:text-[#F5F7F5]">
-        {/* 1. HERO GRID + LIQUID GLASS PRODUCT SHOWCASE */}
-        <section className="relative overflow-hidden bg-[#080B0A] text-[#F5F7F5] border-b border-white/[0.08]">
-          {/* Layered Ambient Studio Lighting */}
+      <div className="bg-[#F5F7FA] dark:bg-[#0B0F14] text-[#0B0F14] dark:text-[#F5F7FA]">
+        {/* 1–5. 5-SECOND HERO + REALISTIC DESKTOP & MOBILE PRODUCT PREVIEW */}
+        <section className="relative overflow-hidden bg-[#0B0F14] text-[#F5F7FA] border-b border-white/[0.08]">
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute -top-28 left-1/2 -translate-x-1/2 h-[420px] w-[760px] rounded-full bg-[#82CB15]/14 blur-[140px]"
+            className="pointer-events-none absolute inset-0 fixia-hero-glow opacity-90"
           />
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute bottom-10 left-1/2 -translate-x-1/2 h-[320px] w-[88%] max-w-5xl rounded-full bg-[radial-gradient(ellipse_at_center,rgba(130,203,21,0.16)_0%,rgba(32,212,119,0.09)_42%,transparent_75%)] blur-[90px]"
-          />
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-0 bg-[linear-gradient(to_right,rgba(255,255,255,0.025)_1px,transparent_1px),linear-gradient(to_bottom,rgba(255,255,255,0.025)_1px,transparent_1px)] bg-[size:64px_64px] [mask-image:radial-gradient(ellipse_75%_60%_at_50%_20%,black_30%,transparent_100%)]"
+            className="pointer-events-none absolute inset-0 bg-[linear-gradient(to_right,rgba(255,255,255,0.03)_1px,transparent_1px),linear-gradient(to_bottom,rgba(255,255,255,0.03)_1px,transparent_1px)] bg-[size:72px_72px] [mask-image:radial-gradient(ellipse_70%_55%_at_50%_18%,black_20%,transparent_100%)]"
           />
 
-          {/* Centered Grid Container */}
-          <div className="relative max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 pt-14 sm:pt-20 lg:pt-24 pb-20 sm:pb-28 grid grid-cols-1 justify-items-center gap-12 sm:gap-14 lg:gap-16">
-            {/* Centered Hero Text Block */}
-            <motion.div
-              initial={{ opacity: 0, y: 10 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
-              className="w-full max-w-3xl grid grid-cols-1 justify-items-center text-center gap-4"
-            >
-              <h1 className="text-4xl sm:text-6xl lg:text-[4.35rem] font-extrabold tracking-[-0.035em] leading-[1.03] text-[#F5F7F5] [text-wrap:balance]">
-                Your gym. One powerful system.
+          <div className="relative max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 pt-14 sm:pt-20 lg:pt-24 pb-18 sm:pb-24 space-y-12 sm:space-y-14">
+            <div className="max-w-3xl mx-auto text-center space-y-5">
+              <h1 className="font-display text-4xl sm:text-6xl lg:text-[4.25rem] font-extrabold tracking-[-0.035em] leading-[1.03] text-[#F5F7FA]">
+                Your gym. Your members.{' '}
+                <span className="text-[#C6FF3D]">Everything under control.</span>
               </h1>
 
-              <p className="text-xl sm:text-2xl lg:text-[1.75rem] font-semibold tracking-tight bg-gradient-to-r from-[#A3F127] via-[#82CB15] to-[#20D477] bg-clip-text text-transparent">
-                Less paperwork. More progress.
+              <p className="text-base sm:text-xl text-[#A9B4C2] max-w-2xl mx-auto leading-relaxed">
+                One system to manage memberships, attendance, payments, trainers and fitness journeys.
               </p>
 
-              <p className="text-base sm:text-lg text-[#9AA39C] max-w-xl leading-relaxed">
-                Manage members, memberships, payments, trainers and workouts — all in one place.
-              </p>
-
-              <div className="w-full sm:w-auto grid grid-cols-1 sm:grid-cols-2 gap-3 pt-3">
+              <div className="flex flex-col sm:flex-row items-center justify-center gap-3 pt-2">
                 <button
                   type="button"
                   onClick={() => openAuthModal('signup', 'all_in_one')}
-                  className="h-12 px-7 rounded-xl bg-[#82CB15] hover:bg-[#91df1d] text-[#080B0A] font-bold text-sm sm:text-base inline-flex items-center justify-center gap-2 transition-colors duration-150 shadow-[0_16px_38px_-10px_rgba(130,203,21,0.55)] cursor-pointer whitespace-nowrap"
+                  className="w-full sm:w-auto h-12 px-7 rounded-xl bg-[#C6FF3D] hover:bg-[#A8E01F] text-[#0B0F14] font-bold text-sm sm:text-base inline-flex items-center justify-center gap-2 transition-colors cursor-pointer whitespace-nowrap shadow-lg shadow-[#C6FF3D]/20"
                 >
                   Start Free Trial
                   <ArrowRight className="h-4 w-4" aria-hidden="true" />
                 </button>
                 <a
-                  href="#capabilities"
-                  className="h-12 px-7 rounded-xl border border-white/15 bg-white/[0.04] backdrop-blur-md hover:bg-white/[0.08] text-[#F5F7F5] font-semibold text-sm sm:text-base inline-flex items-center justify-center transition-colors duration-150 whitespace-nowrap"
+                  href="#features"
+                  className="w-full sm:w-auto h-12 px-7 rounded-xl border border-white/15 bg-white/[0.04] hover:bg-white/[0.08] text-[#F5F7FA] font-semibold text-sm sm:text-base inline-flex items-center justify-center transition-colors whitespace-nowrap"
                 >
                   Explore Features
                 </a>
               </div>
-            </motion.div>
 
-            {/* Interactive Liquid Glass Dashboard & Mobile Preview Directly Below */}
-            <motion.div
-              initial={{ opacity: 0, y: 18 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.32, delay: 0.06, ease: [0.16, 1, 0.3, 1] }}
-              className="w-full"
-            >
-              <DualDeviceShowcase />
-            </motion.div>
-          </div>
-        </section>
-
-        {/* 2. ASYMMETRIC CAPABILITIES — STRAIGHTFORWARD & CONCRETE */}
-        <section id="capabilities" className="py-20 sm:py-24">
-          <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 space-y-12">
-            <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
-              <div className="max-w-xl space-y-2.5">
-                <p className="text-xs font-semibold text-[#4D7C0F] dark:text-[#82CB15]">
-                  Built for daily club operations
-                </p>
-                <h2 className="text-3xl sm:text-5xl font-bold tracking-[-0.03em] leading-[1.06] [text-wrap:balance]">
-                  Everything your floor runs on. Nothing extra.
-                </h2>
-              </div>
-              <Link
-                to="/features"
-                className="text-sm font-semibold text-[#4D7C0F] dark:text-[#82CB15] inline-flex items-center gap-1.5 hover:underline whitespace-nowrap shrink-0"
-              >
-                See all features
-                <ArrowRight className="h-4 w-4" aria-hidden="true" />
-              </Link>
-            </div>
-
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-              {/* Tile 1 — Direct UPI (7 cols) */}
-              <div className="lg:col-span-7 glass-card rounded-3xl p-7 sm:p-9 flex flex-col justify-between gap-8">
-                <div className="space-y-2.5 max-w-lg">
-                  <p className="text-xs font-medium text-[#525E56] dark:text-[#9AA39C]">
-                    Billing · Direct to Bank
-                  </p>
-                  <h3 className="text-2xl sm:text-3xl font-bold tracking-tight">
-                    Keep 100% of every renewal
-                  </h3>
-                  <p className="text-sm sm:text-base text-[#525E56] dark:text-[#9AA39C] leading-relaxed">
-                    Members scan your gym UPI QR, submit a 12-digit UTR, and you approve in one tap.
-                    Duplicate UTR guards and clean receipts are automatic.
-                  </p>
-                </div>
-
-                <div className="grid grid-cols-3 gap-4 pt-5 border-t border-black/[0.07] dark:border-white/[0.08]">
-                  <div>
-                    <p className="text-2xl font-bold font-display text-[#4D7C0F] dark:text-[#82CB15] tabular-nums">
-                      0%
-                    </p>
-                    <p className="text-xs text-[#525E56] dark:text-[#9AA39C] mt-0.5">
-                      Gateway cut
-                    </p>
-                  </div>
-                  <div>
-                    <p className="text-2xl font-bold font-display tabular-nums">1 tap</p>
-                    <p className="text-xs text-[#525E56] dark:text-[#9AA39C] mt-0.5">
-                      UTR approval
-                    </p>
-                  </div>
-                  <div>
-                    <p className="text-2xl font-bold font-display tabular-nums">Auto</p>
-                    <p className="text-xs text-[#525E56] dark:text-[#9AA39C] mt-0.5">
-                      Expiry &amp; receipt
-                    </p>
-                  </div>
-                </div>
-              </div>
-
-              {/* Tile 2 — Renewal Radar (5 cols) */}
-              <div className="lg:col-span-5 solid-surface rounded-3xl p-7 sm:p-9 flex flex-col justify-between gap-6">
-                <div className="space-y-2.5">
-                  <p className="text-xs font-medium text-[#525E56] dark:text-[#9AA39C]">
-                    Retention · Renewal Radar
-                  </p>
-                  <h3 className="text-2xl font-bold tracking-tight">
-                    Catch expiring passes early
-                  </h3>
-                  <p className="text-sm text-[#525E56] dark:text-[#9AA39C] leading-relaxed">
-                    Spot every member due in the next 7 days and send pre-filled WhatsApp reminders
-                    before they drift away.
-                  </p>
-                </div>
-                <div className="pt-4 border-t border-black/[0.06] dark:border-white/[0.08] flex items-center justify-between text-xs text-[#525E56] dark:text-[#9AA39C]">
-                  <span>7-day watchlist + walk-in leads CRM</span>
-                  <span className="font-semibold text-[#15803d] dark:text-[#20D477]">WhatsApp</span>
-                </div>
-              </div>
-
-              {/* Tile 3 — Three Connected Portals (5 cols) */}
-              <div className="lg:col-span-5 solid-surface rounded-3xl p-7 sm:p-9 flex flex-col justify-between gap-6">
-                <div className="space-y-2.5">
-                  <p className="text-xs font-medium text-[#525E56] dark:text-[#9AA39C]">
-                    Owner · Trainer · Member
-                  </p>
-                  <h3 className="text-2xl font-bold tracking-tight">
-                    One system for every role
-                  </h3>
-                  <p className="text-sm text-[#525E56] dark:text-[#9AA39C] leading-relaxed">
-                    Reception manages check-ins and store stock. Trainers log 60/40 PT sessions.
-                    Members track macros, classes, and orders on mobile.
-                  </p>
-                </div>
-                <Link
-                  to="/for-gyms"
-                  className="text-xs font-semibold text-[#4D7C0F] dark:text-[#82CB15] inline-flex items-center gap-1 hover:underline w-fit"
+              <div className="pt-1 flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-xs text-[#8B97A6]">
+                <span>14-day free trial</span>
+                <span aria-hidden="true">·</span>
+                <span>0% UPI commission</span>
+                <span aria-hidden="true">·</span>
+                <button
+                  type="button"
+                  onClick={() => openAuthModal('signin')}
+                  className="text-[#F5F7FA] underline underline-offset-4 hover:text-[#C6FF3D] cursor-pointer"
                 >
-                  Compare all three portals
-                  <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
-                </Link>
+                  Sign in to existing club
+                </button>
               </div>
+            </div>
 
-              {/* Tile 4 — Attendance & Store (7 cols) */}
-              <div className="lg:col-span-7 solid-surface rounded-3xl p-7 sm:p-9 flex flex-col justify-between gap-6">
-                <div className="space-y-2.5 max-w-lg">
-                  <p className="text-xs font-medium text-[#525E56] dark:text-[#9AA39C]">
-                    Floor · Attendance &amp; In-Club Store
-                  </p>
-                  <h3 className="text-2xl sm:text-3xl font-bold tracking-tight">
-                    Fast check-ins and built-in retail
-                  </h3>
-                  <p className="text-sm sm:text-base text-[#525E56] dark:text-[#9AA39C] leading-relaxed">
-                    Skip biometric hardware. Check members in via Digital Pass or phone search, and
-                    sell whey, creatine, and gear right inside their Member Store tab.
-                  </p>
-                </div>
-                <div className="pt-4 border-t border-black/[0.06] dark:border-white/[0.08] flex flex-wrap items-center gap-x-5 gap-y-1 text-xs text-[#525E56] dark:text-[#9AA39C]">
-                  <span>Digital Pass QR</span>
-                  <span aria-hidden="true">·</span>
-                  <span>Peak-hour Gym Pulse</span>
-                  <span aria-hidden="true">·</span>
-                  <span>UPI &amp; Pay-at-Desk Store</span>
-                </div>
-              </div>
+            {/* Large Realistic Desktop + Mobile Product Preview */}
+            <div className="w-full">
+              <DualDeviceShowcase />
             </div>
           </div>
         </section>
 
-        {/* 3. LIVE INTERACTIVE MUSCLE EXPLORER STAGE */}
-        <section className="py-20 sm:py-24 bg-[#080B0A] text-[#F5F7F5] border-y border-white/[0.08]">
-          <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 space-y-10">
-            <div className="flex flex-col md:flex-row md:items-end justify-between gap-5">
-              <div className="max-w-xl space-y-2.5">
-                <p className="text-xs font-semibold text-[#82CB15]">
-                  Inside the Member App · Muscle Explorer
+        {/* 6. FOUR KEY BENEFITS */}
+        <section id="benefits" className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-16 sm:py-22">
+          <div className="max-w-2xl space-y-2 mb-10">
+            <p className="font-mono text-xs uppercase tracking-[0.16em] text-[#446E0B] dark:text-[#C6FF3D]">
+              Built for Indian Fitness Clubs
+            </p>
+            <h2 className="font-display text-3xl sm:text-4xl font-extrabold tracking-tight">
+              Four things every gym needs done right.
+            </h2>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            {FOUR_BENEFITS.map((item) => {
+              const Icon = item.icon;
+              return (
+                <div
+                  key={item.title}
+                  className="glass-card rounded-2xl p-5 flex flex-col justify-between gap-4 hover:border-[#C6FF3D]/45 transition-colors"
+                >
+                  <div className="space-y-3">
+                    <div className="h-10 w-10 rounded-xl bg-[#0B0F14] dark:bg-[#C6FF3D]/15 text-[#C6FF3D] flex items-center justify-center">
+                      <Icon className="h-5 w-5" aria-hidden="true" />
+                    </div>
+                    <h3 className="font-display text-lg font-bold tracking-tight">
+                      {item.title}
+                    </h3>
+                    <p className="text-sm text-[#526071] dark:text-[#8B97A6] leading-relaxed">
+                      {item.body}
+                    </p>
+                  </div>
+                  <p className="pt-3 border-t border-black/8 dark:border-white/8 font-mono text-xs font-semibold text-[#446E0B] dark:text-[#C6FF3D]">
+                    {item.metric}
+                  </p>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+
+        {/* 7. FEATURE SHOWCASE: 3 PORTALS + INTERACTIVE MUSCLE EXPLORER */}
+        <section
+          id="features"
+          className="border-y border-black/8 dark:border-white/8 bg-white/70 dark:bg-[#11171F]/70 py-16 sm:py-22"
+        >
+          <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 space-y-12">
+            <div className="flex flex-col md:flex-row md:items-end justify-between gap-6">
+              <div className="max-w-xl space-y-2">
+                <p className="font-mono text-xs uppercase tracking-[0.16em] text-[#446E0B] dark:text-[#C6FF3D]">
+                  Role-Tailored Experiences
                 </p>
-                <h2 className="text-3xl sm:text-5xl font-bold tracking-[-0.03em] leading-[1.06] [text-wrap:balance]">
-                  Tap a muscle. Train smarter.
+                <h2 className="font-display text-3xl sm:text-4xl font-extrabold tracking-tight">
+                  One brand. Distinct portals for every role.
                 </h2>
-                <p className="text-sm sm:text-base text-[#9AA39C]">
-                  20 selectable muscle regions across Front and Back views with animated movement
-                  diagrams and personal workout logs.
-                </p>
               </div>
 
-              <div className="inline-flex rounded-xl border border-white/10 bg-[#121714] p-1 w-fit shrink-0">
-                {(['front', 'back'] as const).map((view) => (
-                  <button
-                    key={view}
-                    type="button"
-                    onClick={() => switchView(view)}
-                    className={[
-                      'px-4 py-1.5 rounded-lg text-xs font-semibold capitalize transition-colors cursor-pointer whitespace-nowrap',
-                      anatomyView === view
-                        ? 'bg-[#82CB15] text-[#080B0A]'
-                        : 'text-[#9AA39C] hover:text-[#F5F7F5]',
-                    ].join(' ')}
-                  >
-                    {view} View
-                  </button>
-                ))}
+              <div
+                role="tablist"
+                aria-label="Portal showcase"
+                className="inline-flex rounded-xl p-1 bg-black/[0.06] dark:bg-white/[0.06] self-start"
+              >
+                {PORTAL_SHOWCASE.map((portal) => {
+                  const active = portal.id === activePortalId;
+                  return (
+                    <button
+                      key={portal.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      onClick={() => setActivePortalId(portal.id)}
+                      className={[
+                        'h-9 px-4 rounded-lg text-xs font-bold transition-all cursor-pointer whitespace-nowrap',
+                        active
+                          ? 'bg-[#0B0F14] dark:bg-[#C6FF3D] text-white dark:text-[#0B0F14] shadow-xs'
+                          : 'text-[#526071] dark:text-[#8B97A6] hover:text-[#0B0F14] dark:hover:text-[#F5F7FA]',
+                      ].join(' ')}
+                    >
+                      {portal.label}
+                    </button>
+                  );
+                })}
               </div>
             </div>
 
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
-              {/* Interactive Framer Motion SVG Anatomy */}
-              <div className="lg:col-span-5 rounded-3xl border border-white/[0.08] bg-[#101513] p-6 flex flex-col items-center justify-between gap-4">
-                <div className="w-full flex items-center justify-between text-xs text-[#9AA39C]">
-                  <span className="font-semibold text-[#F5F7F5]">{muscleMeta.name}</span>
-                  <span>{muscleMeta.category}</span>
+              {/* Left Portal Capability Card */}
+              <div className="lg:col-span-6 solid-surface rounded-3xl p-6 sm:p-8 flex flex-col justify-between gap-6">
+                <div className="space-y-4">
+                  <div className="inline-flex items-center gap-2 text-xs font-mono font-bold">
+                    <span
+                      className="h-2.5 w-2.5 rounded-full"
+                      style={{ backgroundColor: activePortal.accent }}
+                    />
+                    <span>{activePortal.label}</span>
+                  </div>
+                  <h3 className="font-display text-2xl sm:text-3xl font-bold tracking-tight">
+                    {activePortal.headline}
+                  </h3>
+                  <ul className="space-y-3 pt-2">
+                    {activePortal.points.map((point) => (
+                      <li key={point} className="flex items-start gap-2.5 text-sm leading-relaxed">
+                        <span className="h-5 w-5 rounded-md bg-[#C6FF3D]/20 text-[#446E0B] dark:text-[#C6FF3D] inline-flex items-center justify-center shrink-0 mt-0.5">
+                          <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                        </span>
+                        <span className="text-[#26313E] dark:text-[#D3DCE6]">{point}</span>
+                      </li>
+                    ))}
+                  </ul>
                 </div>
 
-                <InteractiveAnatomySvg
-                  view={anatomyView}
-                  selectedMuscle={selectedMuscle}
-                  secondaryMuscles={featured?.secondaryMuscles}
-                  onSelectMuscle={setSelectedMuscle}
-                  onToggleView={() => switchView(anatomyView === 'front' ? 'back' : 'front')}
-                />
-
-                <p className="text-xs text-center text-[#9AA39C] max-w-xs">
-                  {muscleMeta.shortDescription}
-                </p>
+                <div className="pt-4 border-t border-black/8 dark:border-white/8 flex flex-wrap items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={() => openAuthModal('signup', 'all_in_one')}
+                    className="h-10 px-5 rounded-xl bg-[#C6FF3D] hover:bg-[#A8E01F] text-[#0B0F14] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    Try {activePortal.label}
+                    <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                  </button>
+                  <Link
+                    to="/for-gyms"
+                    className="h-10 px-4 rounded-xl border border-black/12 dark:border-white/15 text-xs font-semibold inline-flex items-center hover:border-[#C6FF3D]/55"
+                  >
+                    Compare All Portals
+                  </Link>
+                </div>
               </div>
 
-              {/* Matching Exercises & Animated Motion Diagram */}
-              <div className="lg:col-span-7 rounded-3xl border border-white/[0.08] bg-[#101513] p-6 sm:p-8 flex flex-col justify-between gap-6">
-                <div className="space-y-5">
-                  <div className="flex items-baseline justify-between gap-3 pb-4 border-b border-white/[0.07]">
-                    <div>
-                      <p className="text-xs text-[#82CB15] font-medium">Selected Region</p>
-                      <h3 className="text-2xl font-bold text-[#F5F7F5] mt-0.5">
-                        {muscleMeta.name}
-                      </h3>
-                    </div>
-                    <span className="text-xs font-mono text-[#9AA39C] tabular-nums">
-                      {exercises.length} exercises
-                    </span>
+              {/* Right Interactive Muscle Explorer Live Preview */}
+              <div className="lg:col-span-6 glass-card rounded-3xl p-5 sm:p-6 flex flex-col justify-between gap-4">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <p className="font-mono text-[11px] uppercase tracking-wider text-[#0284C7] dark:text-[#3DD6FF] font-bold">
+                      Interactive Member Feature
+                    </p>
+                    <h3 className="font-display text-lg font-bold tracking-tight">
+                      Live 20-Region Muscle Explorer
+                    </h3>
                   </div>
-
-                  <AnimatePresence mode="wait" initial={false}>
-                    {featured && (
-                      <motion.div
-                        key={featured.id}
-                        initial={{ opacity: 0, y: 6 }}
-                        animate={{ opacity: 1, y: 0 }}
-                        exit={{ opacity: 0, y: -6 }}
-                        transition={{ duration: 0.18 }}
-                        className="rounded-2xl border border-white/[0.08] bg-[#0B0F0D] p-4 grid grid-cols-1 sm:grid-cols-12 gap-4 items-center"
+                  <div className="inline-flex rounded-xl bg-black/[0.06] dark:bg-white/[0.06] p-1">
+                    {(['front', 'back'] as const).map((view) => (
+                      <button
+                        key={view}
+                        type="button"
+                        onClick={() => handleSwitchAnatomyView(view)}
+                        className={[
+                          'h-7 px-3 rounded-lg text-xs font-bold capitalize cursor-pointer transition-colors',
+                          anatomyView === view
+                            ? 'bg-[#3DD6FF] text-[#0B0F14]'
+                            : 'text-[#526071] dark:text-[#8B97A6]',
+                        ].join(' ')}
                       >
-                        <div className="sm:col-span-5">
-                          <ExerciseMotionSvg
-                            pattern={featured.movementPattern}
-                            targetMuscle={featured.targetMuscle}
-                            secondaryMuscles={featured.secondaryMuscles}
-                            compact
-                          />
-                        </div>
-                        <div className="sm:col-span-7 space-y-2">
-                          <p className="text-xs text-[#9AA39C]">
-                            <span className="text-[#82CB15] font-semibold">
-                              {featured.equipment}
-                            </span>
-                            <span className="mx-1.5" aria-hidden="true">
-                              ·
-                            </span>
-                            <span>{featured.difficulty}</span>
-                            <span className="mx-1.5" aria-hidden="true">
-                              ·
-                            </span>
-                            <span>{featured.setsReps}</span>
-                          </p>
-                          <p className="text-lg font-bold text-[#F5F7F5]">{featured.name}</p>
-                          <p className="text-xs text-[#9AA39C] leading-relaxed">
-                            {featured.startingPosition}
-                          </p>
-                        </div>
-                      </motion.div>
-                    )}
-                  </AnimatePresence>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    {exercises.slice(1, 3).map((ex) => (
-                      <div
-                        key={ex.id}
-                        className="rounded-2xl border border-white/[0.07] bg-[#141A17] p-4 space-y-1"
-                      >
-                        <p className="text-sm font-semibold text-[#F5F7F5]">{ex.name}</p>
-                        <p className="text-xs text-[#9AA39C]">
-                          {ex.equipment} · {ex.difficulty} · {ex.exerciseType}
-                        </p>
-                      </div>
+                        {view}
+                      </button>
                     ))}
                   </div>
                 </div>
 
-                <div className="pt-4 border-t border-white/[0.07] flex flex-wrap items-center justify-between gap-3">
-                  <p className="text-xs text-[#9AA39C]">
-                    Filter by equipment, review form cues, and log sets separately from coach plans.
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => openAuthModal('signup', 'all_in_one')}
-                    className="text-xs font-semibold text-[#82CB15] hover:underline inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
-                  >
-                    Unlock in Member App
-                    <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
-                  </button>
-                </div>
-              </div>
-            </div>
-          </div>
-        </section>
-
-        {/* 4. HOW IT WORKS + SIMPLE FLAT PRICING (TIGHT SPLIT) */}
-        <section className="py-20 sm:py-24">
-          <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-start">
-            {/* Left 6 Cols — 3 Straightforward Steps */}
-            <div className="lg:col-span-6 space-y-8">
-              <div className="space-y-2.5">
-                <p className="text-xs font-semibold text-[#4D7C0F] dark:text-[#82CB15]">
-                  Fast onboarding
-                </p>
-                <h2 className="text-3xl sm:text-4xl font-bold tracking-[-0.03em] leading-[1.08]">
-                  Live in under 10 minutes.
-                </h2>
-              </div>
-
-              <div className="divide-y divide-black/[0.08] dark:divide-white/[0.08] border-y border-black/[0.08] dark:border-white/[0.08]">
-                {STEPS.map((step) => (
-                  <div key={step.num} className="py-6 flex items-start gap-5">
-                    <span className="font-mono text-xs font-bold text-[#4D7C0F] dark:text-[#82CB15] pt-1 shrink-0 tabular-nums">
-                      {step.num}
-                    </span>
-                    <div className="space-y-1">
-                      <h3 className="text-lg font-bold tracking-tight">{step.title}</h3>
-                      <p className="text-sm text-[#525E56] dark:text-[#9AA39C] leading-relaxed">
-                        {step.body}
-                      </p>
+                <div className="grid grid-cols-1 sm:grid-cols-12 gap-4 items-center">
+                  <div className="sm:col-span-6 flex justify-center">
+                    <div className="w-44">
+                      <InteractiveAnatomySvg
+                        view={anatomyView}
+                        selectedMuscle={selectedMuscle}
+                        onSelectMuscle={setSelectedMuscle}
+                      />
                     </div>
                   </div>
-                ))}
-              </div>
-            </div>
-
-            {/* Right 6 Cols — Clean Flat Pricing Card */}
-            <div className="lg:col-span-6 rounded-3xl bg-[#080B0A] text-[#F5F7F5] border border-white/[0.09] p-7 sm:p-10 space-y-7 shadow-xl">
-              <div className="flex flex-wrap items-baseline justify-between gap-3 pb-6 border-b border-white/[0.08]">
-                <div>
-                  <p className="text-xs font-semibold text-[#82CB15]">All-Inclusive · Zero GST</p>
-                  <p className="mt-2 text-4xl sm:text-5xl font-extrabold font-display tracking-tight tabular-nums">
-                    ₹999
-                    <span className="text-base font-medium text-[#9AA39C]">/mo</span>
-                  </p>
+                  <div className="sm:col-span-6 space-y-3">
+                    <div className="solid-surface rounded-2xl p-3.5 space-y-2">
+                      <p className="font-mono text-[10px] uppercase tracking-wider text-[#446E0B] dark:text-[#C6FF3D] font-bold">
+                        {muscleMeta.name}
+                      </p>
+                      {featuredExercise && (
+                        <>
+                          <p className="text-sm font-bold leading-snug">
+                            {featuredExercise.name}
+                          </p>
+                          <div className="rounded-xl bg-black/[0.03] dark:bg-white/[0.03] p-2">
+                            <ExerciseMotionSvg
+                              pattern={featuredExercise.movementPattern}
+                              targetMuscle={featuredExercise.targetMuscle}
+                              secondaryMuscles={featuredExercise.secondaryMuscles}
+                              compact
+                            />
+                          </div>
+                          <p className="text-[11px] font-mono text-[#526071] dark:text-[#8B97A6]">
+                            {featuredExercise.defaultSets} sets × {featuredExercise.defaultReps} ·{' '}
+                            {featuredExercise.equipment} · {featuredExercise.difficulty}
+                          </p>
+                        </>
+                      )}
+                    </div>
+                    <p className="text-xs text-[#526071] dark:text-[#8B97A6]">
+                      Tap any muscle on the model to preview exercises and biomechanics.
+                    </p>
+                  </div>
                 </div>
-                <div className="text-left sm:text-right">
-                  <p className="text-xs text-[#9AA39C]">One-time setup</p>
-                  <p className="text-lg font-bold font-mono text-[#F5F7F5] tabular-nums">₹4,999</p>
-                  <p className="text-[11px] text-[#9AA39C]">Includes Month 1</p>
-                </div>
-              </div>
-
-              <ul className="space-y-2.5 text-sm text-[#E2E8E4]">
-                {INCLUDED.map((item) => (
-                  <li key={item} className="flex items-start gap-2.5">
-                    <Check
-                      className="h-4 w-4 text-[#82CB15] shrink-0 mt-0.5"
-                      aria-hidden="true"
-                    />
-                    <span>{item}</span>
-                  </li>
-                ))}
-              </ul>
-
-              <div className="space-y-2.5 pt-2">
-                <button
-                  type="button"
-                  onClick={() => openAuthModal('signup', 'all_in_one')}
-                  className="w-full h-12 rounded-xl bg-[#82CB15] hover:bg-[#91df1d] text-[#080B0A] font-bold text-sm sm:text-base inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
-                >
-                  Start 14-Day Free Trial
-                  <ArrowRight className="h-4 w-4" aria-hidden="true" />
-                </button>
-                <p className="text-center text-xs text-[#9AA39C]">
-                  No credit card required · Cancel anytime
-                </p>
               </div>
             </div>
           </div>
         </section>
 
-        {/* 5. COMPACT FAQ */}
-        <section className="py-20 sm:py-24 border-t border-black/[0.06] dark:border-white/[0.07] bg-white/70 dark:bg-[#0C100E]">
-          <div className="max-w-3xl mx-auto px-4 sm:px-6 lg:px-8 space-y-10">
-            <div className="flex items-baseline justify-between gap-4">
-              <h2 className="text-2xl sm:text-4xl font-bold tracking-[-0.03em]">
-                Questions, answered.
+        {/* 8. HOW IT WORKS (3 STEPS) */}
+        <section className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-16 sm:py-22">
+          <div className="max-w-xl space-y-2 mb-10">
+            <p className="font-mono text-xs uppercase tracking-[0.16em] text-[#446E0B] dark:text-[#C6FF3D]">
+              Fast Launch
+            </p>
+            <h2 className="font-display text-3xl sm:text-4xl font-extrabold tracking-tight">
+              Live on your gym floor in one afternoon.
+            </h2>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+            {HOW_IT_WORKS.map((item) => (
+              <div key={item.step} className="solid-surface rounded-2xl p-6 space-y-3">
+                <span className="font-mono text-xs font-bold text-[#446E0B] dark:text-[#C6FF3D]">
+                  STEP {item.step}
+                </span>
+                <h3 className="font-display text-xl font-bold tracking-tight">{item.title}</h3>
+                <p className="text-sm text-[#526071] dark:text-[#8B97A6] leading-relaxed">
+                  {item.body}
+                </p>
+              </div>
+            ))}
+          </div>
+        </section>
+
+        {/* 9. PRICING */}
+        <section
+          id="pricing"
+          className="border-y border-black/8 dark:border-white/8 bg-[#0B0F14] text-[#F5F7FA] py-16 sm:py-22"
+        >
+          <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 space-y-10">
+            <div className="text-center max-w-2xl mx-auto space-y-2">
+              <p className="font-mono text-xs uppercase tracking-[0.16em] text-[#C6FF3D]">
+                Simple, Transparent Pricing
+              </p>
+              <h2 className="font-display text-3xl sm:text-4xl font-extrabold tracking-tight">
+                Flat monthly pricing. Zero commission on your collections.
               </h2>
-              <Link
-                to="/faq"
-                className="text-xs font-semibold text-[#4D7C0F] dark:text-[#82CB15] hover:underline whitespace-nowrap"
-              >
-                Full FAQ →
-              </Link>
             </div>
 
-            <div className="divide-y divide-black/[0.08] dark:divide-white/[0.08] border-y border-black/[0.08] dark:border-white/[0.08]">
-              {FAQS.map((item, idx) => {
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+              {PLAN_TIERS.map((tier) => (
+                <div
+                  key={tier.name}
+                  className={[
+                    'rounded-3xl p-6 sm:p-8 flex flex-col justify-between gap-6 border',
+                    tier.highlighted
+                      ? 'bg-[#11171F] border-[#C6FF3D]/55 shadow-xl shadow-[#C6FF3D]/10'
+                      : 'bg-[#11171F]/70 border-white/10',
+                  ].join(' ')}
+                >
+                  <div className="space-y-4">
+                    <div className="flex items-center justify-between gap-2">
+                      <div>
+                        <h3 className="font-display text-xl font-bold">{tier.name}</h3>
+                        <p className="text-xs text-[#8B97A6]">{tier.tag}</p>
+                      </div>
+                      {tier.highlighted && (
+                        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#C6FF3D] text-[#0B0F14] text-[11px] font-bold">
+                          <Sparkles className="h-3 w-3" aria-hidden="true" />
+                          Most Popular
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="flex items-baseline gap-1.5 tabular-nums">
+                      <span className="font-display text-4xl sm:text-5xl font-extrabold">
+                        {tier.price}
+                      </span>
+                      <span className="text-sm text-[#8B97A6]">{tier.period}</span>
+                    </div>
+                    <p className="text-xs font-mono text-[#A9B4C2]">{tier.setup}</p>
+
+                    <ul className="space-y-2.5 pt-2">
+                      {tier.features.map((feat) => (
+                        <li key={feat} className="flex items-start gap-2.5 text-sm text-[#D3DCE6]">
+                          <Check className="h-4 w-4 text-[#C6FF3D] shrink-0 mt-0.5" aria-hidden="true" />
+                          <span>{feat}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => openAuthModal('signup', tier.planKey)}
+                    className={[
+                      'w-full h-11 rounded-xl font-bold text-sm inline-flex items-center justify-center gap-2 transition-colors cursor-pointer',
+                      tier.highlighted
+                        ? 'bg-[#C6FF3D] hover:bg-[#A8E01F] text-[#0B0F14]'
+                        : 'bg-white/10 hover:bg-white/15 text-white',
+                    ].join(' ')}
+                  >
+                    {tier.cta}
+                    <ArrowRight className="h-4 w-4" aria-hidden="true" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+        </section>
+
+        {/* 10. FAQ + FINAL CTA */}
+        <section className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-16 sm:py-22 space-y-12">
+          <div className="space-y-6">
+            <div className="text-center space-y-2">
+              <p className="font-mono text-xs uppercase tracking-[0.16em] text-[#446E0B] dark:text-[#C6FF3D]">
+                Questions Answered
+              </p>
+              <h2 className="font-display text-3xl font-extrabold tracking-tight">
+                Frequently asked questions
+              </h2>
+            </div>
+
+            <div className="space-y-2.5">
+              {FAQS.map((faq, idx) => {
                 const isOpen = openFaq === idx;
                 return (
-                  <div key={item.q} className="py-5">
+                  <div
+                    key={faq.q}
+                    className="solid-surface rounded-2xl overflow-hidden"
+                  >
                     <button
                       type="button"
                       onClick={() => setOpenFaq(isOpen ? null : idx)}
                       aria-expanded={isOpen}
-                      className="w-full flex items-center justify-between gap-4 text-left cursor-pointer"
+                      className="w-full px-5 py-4 flex items-center justify-between gap-4 text-left font-bold text-sm sm:text-base cursor-pointer"
                     >
-                      <span className="text-base font-semibold">{item.q}</span>
+                      <span>{faq.q}</span>
                       <ChevronDown
-                        className={[
-                          'h-4 w-4 text-[#525E56] dark:text-[#9AA39C] shrink-0 transition-transform duration-200',
-                          isOpen ? 'rotate-180 text-[#4D7C0F] dark:text-[#82CB15]' : '',
-                        ].join(' ')}
+                        className={`h-4 w-4 shrink-0 text-[#526071] transition-transform ${
+                          isOpen ? 'rotate-180' : ''
+                        }`}
                         aria-hidden="true"
                       />
                     </button>
                     <AnimatePresence initial={false}>
                       {isOpen && (
-                        <motion.p
-                          initial={{ opacity: 0, height: 0 }}
-                          animate={{ opacity: 1, height: 'auto' }}
-                          exit={{ opacity: 0, height: 0 }}
+                        <motion.div
+                          initial={{ height: 0, opacity: 0 }}
+                          animate={{ height: 'auto', opacity: 1 }}
+                          exit={{ height: 0, opacity: 0 }}
                           transition={{ duration: 0.18 }}
-                          className="overflow-hidden pt-2.5 text-sm text-[#525E56] dark:text-[#9AA39C] leading-relaxed pr-8"
+                          className="overflow-hidden"
                         >
-                          {item.a}
-                        </motion.p>
+                          <p className="px-5 pb-4 text-sm text-[#526071] dark:text-[#8B97A6] leading-relaxed">
+                            {faq.a}
+                          </p>
+                        </motion.div>
                       )}
                     </AnimatePresence>
                   </div>
@@ -557,39 +608,30 @@ export function HomePage() {
               })}
             </div>
           </div>
-        </section>
 
-        {/* 6. MINIMAL FINAL CTA */}
-        <section className="py-20 sm:py-24">
-          <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8">
-            <div className="rounded-3xl bg-[#080B0A] border border-white/[0.08] text-[#F5F7F5] px-7 py-12 sm:px-12 sm:py-16 flex flex-col lg:flex-row lg:items-center justify-between gap-8">
-              <div className="space-y-2.5 max-w-xl">
-                <h2 className="text-3xl sm:text-4xl font-bold tracking-[-0.03em] [text-wrap:balance]">
-                  Run a calmer, sharper gym.
-                </h2>
-                <p className="text-sm sm:text-base text-[#9AA39C]">
-                  Start your 14-day free trial today or book a 10-minute walkthrough with our team.
-                </p>
-              </div>
-              <div className="flex flex-col sm:flex-row items-center gap-3 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => openAuthModal('signup', 'all_in_one')}
-                  className="w-full sm:w-auto h-12 px-7 rounded-xl bg-[#82CB15] hover:bg-[#91df1d] text-[#080B0A] font-bold text-sm inline-flex items-center justify-center gap-2 transition-colors cursor-pointer whitespace-nowrap"
-                >
-                  Start Free Trial
-                  <ArrowRight className="h-4 w-4" aria-hidden="true" />
-                </button>
-                <a
-                  href="https://wa.me/917017936338?text=Hi%20Fixia%20GymOS%20team%2C%20I%20would%20like%20a%20live%20demo%20for%20my%20gym."
-                  target="_blank"
-                  rel="noreferrer"
-                  className="w-full sm:w-auto h-12 px-6 rounded-xl border border-white/14 bg-white/[0.03] hover:bg-white/[0.07] text-[#F5F7F5] font-semibold text-sm inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap"
-                >
-                  <WhatsAppIcon className="h-4 w-4 text-[#25d366]" />
-                  WhatsApp Demo
-                </a>
-              </div>
+          <div className="glass-chrome rounded-3xl p-7 sm:p-10 text-center space-y-4">
+            <div className="inline-flex items-center gap-2 text-xs font-mono font-bold text-[#446E0B] dark:text-[#C6FF3D]">
+              <ShieldCheck className="h-4 w-4" aria-hidden="true" />
+              <span>Ready in 60 seconds · No credit card required</span>
+            </div>
+            <h2 className="font-display text-2xl sm:text-3xl font-extrabold tracking-tight">
+              Run your gym like a modern athletic brand.
+            </h2>
+            <div className="flex flex-col sm:flex-row items-center justify-center gap-3 pt-1">
+              <button
+                type="button"
+                onClick={() => openAuthModal('signup', 'all_in_one')}
+                className="w-full sm:w-auto h-11 px-6 rounded-xl bg-[#C6FF3D] hover:bg-[#A8E01F] text-[#0B0F14] font-bold text-sm inline-flex items-center justify-center gap-2 cursor-pointer"
+              >
+                <Dumbbell className="h-4 w-4" aria-hidden="true" />
+                Start 14-Day Free Trial
+              </button>
+              <Link
+                to="/contact"
+                className="w-full sm:w-auto h-11 px-6 rounded-xl border border-black/12 dark:border-white/15 font-semibold text-sm inline-flex items-center justify-center hover:border-[#C6FF3D]/55"
+              >
+                Book Guided Demo
+              </Link>
             </div>
           </div>
         </section>

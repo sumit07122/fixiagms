@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Outlet } from 'react-router-dom';
-import { CalendarClock, CreditCard, Dumbbell, Layers, ShoppingBag, User, Utensils } from 'lucide-react';
+import { Activity, CalendarClock, Compass, CreditCard, Dumbbell, Home, Layers, ShoppingBag, User, Utensils } from 'lucide-react';
 import {
   addDoc,
   collection,
@@ -18,6 +18,8 @@ import {
 import { MobileShell, type MobileTabItem } from '../../layouts/MobileShell';
 import type { ShellQuickAction } from '../../layouts/DesktopShell';
 import { useAuth } from '../../context/AuthContext';
+import { MemberLocaleProvider, useMemberLocale } from '../../context/MemberLocaleContext';
+import { WorkspaceStatusBanners } from '../../components/banners/WorkspaceStatusBanners';
 import { db, handleFirestoreError, OperationType } from '../../lib/firebase';
 import type {
   Attendance,
@@ -44,10 +46,15 @@ import type {
   WalletTxRecord,
   WorkoutPlan,
 } from '../../types/schema';
-import { buildSampleSeedPlans } from '../../utils/tenant';
+import {
+  buildSampleSeedPlans,
+  hasProFeatureAccess,
+  isTenantAccessBlocked,
+  isTrialExpiredReadOnly,
+} from '../../utils/tenant';
 import { addDaysToIsoDate, computeMemberValidity, formatLocalDateIso } from '../../utils/gymOperations';
 import { loadLocalErpSnapshot, patchLocalErpSnapshot } from '../../utils/erpLocalStore';
-import { shiftExpiryByFreezeDays } from '../../utils/gstReports';
+import { shiftExpiryByFreezeDays, shouldAutoResumeFrozenMember } from '../../utils/gstReports';
 import { buildDevPreviewWorkout, getActiveWorkoutForMember } from '../../utils/aiCoach';
 import {
   buildStarterStoreCategories,
@@ -58,10 +65,16 @@ import {
 } from '../../utils/storeNutrition';
 import type { AppNotificationItem, CommandPaletteEntry } from '../../utils/dashboardAnalytics';
 
+import {
+  calculateDistanceMeters,
+  clampGeofenceRadius,
+} from '../../utils/geofenceAttendance';
+
 export interface GpsCheckInPayload {
-  lat: number;
-  lng: number;
-  distanceMeters: number;
+  lat?: number;
+  lng?: number;
+  accuracyM?: number;
+  distanceMeters?: number;
   verifiedByGps: boolean;
 }
 
@@ -169,60 +182,20 @@ export interface MemberOutletContext {
   workoutsLoading: boolean;
   recordPassCheckIn: (gps?: GpsCheckInPayload) => Promise<PassCheckInResult>;
   recordPassCheckOut: (attendanceId: string, gps?: GpsCheckInPayload) => Promise<PassCheckOutResult>;
+  confirmGpsCheckOut: (
+    attendanceId: string,
+    action: 'confirm_checkout' | 'still_inside' | 'trigger_prompt',
+  ) => Promise<void>;
   toggleClassBooking: (classId: string, currentlyBooked: boolean) => Promise<void>;
   joinClassWaitlist: (classId: string) => Promise<{ waitlistId?: string; alreadyWaiting?: boolean }>;
   requestSelfFreeze: (days: number, reason: string) => Promise<{ nextExpiryDate: string }>;
+  unfreezeMembership: () => Promise<void>;
   saveBodyMetric: (input: SaveBodyMetricInput) => Promise<void>;
   saveDailyHabit: (input: SaveDailyHabitInput) => Promise<void>;
   toggleLeaderboardOptIn: (optIn: boolean) => Promise<void>;
   signWaiver: () => Promise<void>;
   reportEquipmentIssue: (input: { equipmentName: string; issueSummary: string }) => Promise<void>;
 }
-
-const MEMBER_QUICK_ACTIONS: ShellQuickAction[] = [
-  {
-    id: 'member-pass',
-    label: 'Open Digital Pass & Check In',
-    hint: '1-tap check-in, check-out, and club directions',
-    icon: CreditCard,
-    to: '/member/pass',
-  },
-  {
-    id: 'member-muscles',
-    label: 'Explore Muscles & Build Workout',
-    hint: 'Interactive anatomy, exercise form & personal routines',
-    icon: Dumbbell,
-    to: '/member/muscles',
-  },
-  {
-    id: 'member-nutrition',
-    label: 'Log Meal & Hydration',
-    hint: 'Track macros, Indian foods, water & supplements',
-    icon: Utensils,
-    to: '/member/nutrition',
-  },
-  {
-    id: 'member-store',
-    label: 'Shop Gym Store',
-    hint: 'Order whey protein, creatine & gear via UPI or Desk',
-    icon: ShoppingBag,
-    to: '/member/store',
-  },
-  {
-    id: 'member-classes',
-    label: 'Book Group Class',
-    hint: 'Reserve spots or join waitlist',
-    icon: CalendarClock,
-    to: '/member/classes',
-  },
-  {
-    id: 'member-plans',
-    label: 'Renew or Freeze Membership',
-    hint: 'Pay via Direct UPI or pause while travelling',
-    icon: Layers,
-    to: '/member/plans',
-  },
-];
 
 function computeMinutesBetween(startIso: string, endIso: string): number {
   const start = Date.parse(startIso);
@@ -232,7 +205,47 @@ function computeMinutesBetween(startIso: string, endIso: string): number {
 }
 
 export function MemberLayout() {
-  const { firebaseUser, profile, tenant, tenantId, realRole, isDevPreviewSession } = useAuth();
+  return (
+    <MemberLocaleProvider>
+      <MemberLayoutInner />
+    </MemberLocaleProvider>
+  );
+}
+
+function MemberLayoutInner() {
+  const { locale, toggleLocale, t } = useMemberLocale();
+  const {
+    firebaseUser,
+    profile,
+    tenant,
+    tenantId,
+    realRole,
+    isDevPreviewSession,
+    inspectSession,
+    isInspectReadOnly,
+  } = useAuth();
+  const assertMemberWritable = useCallback(() => {
+    if (isInspectReadOnly) {
+      throw new Error('Read & Assist Only: Super-admin inspection blocks edits.');
+    }
+    if (isTrialExpiredReadOnly(tenant)) {
+      throw new Error(
+        'Your gym 14-day free trial has ended. Edits and check-ins are paused until the owner upgrades.',
+      );
+    }
+    if (isTenantAccessBlocked(tenant).blocked) {
+      throw new Error('Workspace paused. Ask your gym owner to renew Fixia GMS.');
+    }
+  }, [isInspectReadOnly, tenant]);
+
+  const buildMemberAuthHeaders = useCallback(
+    (token: string): Record<string, string> => ({
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+      ...(inspectSession?.sessionId ? { 'X-Inspect-Session-Id': inspectSession.sessionId } : {}),
+    }),
+    [inspectSession?.sessionId],
+  );
   const [plans, setPlans] = useState<Plan[]>([]);
   const [memberRecord, setMemberRecord] = useState<Member | null>(null);
   const [workouts, setWorkouts] = useState<WorkoutPlan[]>([]);
@@ -367,11 +380,14 @@ export function MemberLayout() {
           tenantId,
           memberId: 'mem_rohan',
           memberName: 'Rohan Sharma',
-          method: 'Manual',
+          method: 'Geofence',
           status: 'checked_out',
           dateIso: addDaysToIsoDate(todayIso, -1),
           checkInTime: `${addDaysToIsoDate(todayIso, -1)}T06:45:00.000Z`,
           checkedInAt: `${addDaysToIsoDate(todayIso, -1)}T06:45:00.000Z`,
+          checkInLat: 12.9716,
+          checkInLng: 77.5946,
+          checkInDistanceM: 12,
           checkOutTime: `${addDaysToIsoDate(todayIso, -1)}T07:52:00.000Z`,
           durationMinutes: 67,
           checkOutConfirmationStatus: 'confirmed',
@@ -1027,10 +1043,11 @@ export function MemberLayout() {
     );
   }, [walletTransactions]);
 
-  // On-demand GPS Geofence & 1-tap Digital Pass check-in
+  // On-demand GPS Geofence & 1-tap Digital Pass check-in (server-authoritative)
   const recordPassCheckIn = useCallback(
     async (gps?: GpsCheckInPayload): Promise<PassCheckInResult> => {
       if (!tenantId) throw new Error('Active gym workspace is missing.');
+      assertMemberWritable();
       const targetMemberId = memberRecord?.id || firebaseUser?.uid || 'mem_rohan';
       const targetMemberName = memberRecord?.name || profile?.name || 'Member';
       const now = new Date();
@@ -1057,27 +1074,50 @@ export function MemberLayout() {
         throw new Error(`Daily check-in limit (${dailyLimit}) reached for today.`);
       }
 
+      const clubLat = typeof tenant?.lat === 'number' ? tenant.lat : 12.9716;
+      const clubLng = typeof tenant?.lng === 'number' ? tenant.lng : 77.6412;
+
       if (isDevPreviewSession) {
+        let computedDistanceM: number | undefined;
+        if (gps?.verifiedByGps && typeof gps.lat === 'number' && typeof gps.lng === 'number') {
+          if (typeof gps.accuracyM === 'number' && gps.accuracyM > 100) {
+            throw new Error(
+              `GPS accuracy (${Math.round(gps.accuracyM)}m) exceeds the 100m verification threshold.`,
+            );
+          }
+          computedDistanceM = Math.round(
+            calculateDistanceMeters(
+              { lat: gps.lat, lng: gps.lng },
+              { lat: clubLat, lng: clubLng },
+            ),
+          );
+          const radiusM = clampGeofenceRadius(tenant?.geofenceRadiusMeters);
+          if (computedDistanceM > radiusM) {
+            throw new Error(
+              `You are ${computedDistanceM}m away from ${tenant?.name || 'the club'}. Move within ${radiusM}m to check in.`,
+            );
+          }
+        }
         const entry: Attendance = {
           id: `att_${Date.now().toString(36)}`,
           tenantId,
           memberId: targetMemberId,
           memberName: targetMemberName,
-          method: gps?.verifiedByGps ? 'Geofence' : 'Manual',
+          method: gps?.verifiedByGps ? 'Geofence' : 'Pass',
           status: 'checked_in',
           dateIso: todayIso,
           checkInTime: isoNow,
           checkedInAt: isoNow,
-          checkInLat: gps?.lat ?? null,
-          checkInLng: gps?.lng ?? null,
-          checkInDistanceM: gps?.distanceMeters ?? null,
+          ...(gps?.verifiedByGps && typeof gps.lat === 'number' ? { checkInLat: gps.lat } : {}),
+          ...(gps?.verifiedByGps && typeof gps.lng === 'number' ? { checkInLng: gps.lng } : {}),
+          ...(typeof computedDistanceM === 'number' ? { checkInDistanceM: computedDistanceM } : {}),
           createdAt: isoNow,
         };
         setAttendanceRecords((prev) => [entry, ...prev]);
         return {
           attendance: entry,
           verifiedByGps: Boolean(gps?.verifiedByGps),
-          distanceMeters: gps?.distanceMeters,
+          distanceMeters: computedDistanceM,
         };
       }
 
@@ -1085,99 +1125,59 @@ export function MemberLayout() {
         throw new Error('Sign in with your verified member account to check in.');
       }
 
-      // Try server-authoritative GPS geofence endpoint first when coordinates are provided
-      if (gps?.verifiedByGps) {
-        try {
-          const token = await firebaseUser.getIdToken();
-          const res = await fetch('/api/attendance/geofence', {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              Authorization: `Bearer ${token}`,
-            },
-            body: JSON.stringify({
-              action: 'auto_check_in',
-              lat: gps.lat,
-              lng: gps.lng,
-            }),
-          });
-          if (res.ok) {
-            const data = (await res.json().catch(() => ({}))) as {
-              attendanceId?: string;
-              alreadyActive?: boolean;
-              distanceMeters?: number;
-            };
-            return {
-              attendance: {
-                id: data.attendanceId || `att_${Date.now().toString(36)}`,
-                tenantId,
-                memberId: targetMemberId,
-                memberName: targetMemberName,
-                method: 'Geofence',
-                status: 'checked_in',
-                dateIso: todayIso,
-                checkInTime: isoNow,
-                checkedInAt: isoNow,
-                checkInLat: gps.lat,
-                checkInLng: gps.lng,
-                checkInDistanceM: data.distanceMeters ?? gps.distanceMeters,
-                createdAt: isoNow,
-              },
-              alreadyActive: data.alreadyActive,
-              verifiedByGps: true,
-              distanceMeters: data.distanceMeters ?? gps.distanceMeters,
-            };
+      const token = await firebaseUser.getIdToken();
+      const useGeofenceRoute = Boolean(gps?.verifiedByGps);
+      const endpoint = useGeofenceRoute ? '/api/attendance/geofence' : '/api/attendance/checkin';
+      const requestBody = useGeofenceRoute
+        ? {
+            action: 'auto_check_in',
+            lat: gps?.lat,
+            lng: gps?.lng,
+            accuracyM: gps?.accuracyM,
           }
-          const errBody = (await res.json().catch(() => ({}))) as { error?: string };
-          if (res.status < 500 && res.status !== 404) {
-            throw new Error(errBody.error || 'GPS geofence verification failed.');
-          }
-        } catch (err) {
-          if (err instanceof Error && !(err instanceof TypeError)) {
-            throw err;
-          }
-        }
+        : {
+            method: 'Pass',
+          };
+
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers: buildMemberAuthHeaders(token),
+        body: JSON.stringify(requestBody),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        error?: string;
+        attendance?: Attendance;
+        alreadyCheckedIn?: boolean;
+        alreadyActive?: boolean;
+        distanceM?: number;
+        distanceMeters?: number;
+      };
+      if (!res.ok) {
+        throw new Error(data.error || 'Check-in verification failed.');
       }
 
-      // Direct Firestore write (works on Starter Tier without Firebase Admin SDK)
-      const storedMethod = gps?.verifiedByGps || !canListTenantMembers ? 'Geofence' : 'Manual';
-      const payload: Record<string, unknown> = {
+      const serverDistance = data.distanceM ?? data.distanceMeters;
+      const resolvedAttendance: Attendance = data.attendance ?? {
+        id: `att_${Date.now().toString(36)}`,
         tenantId,
         memberId: targetMemberId,
         memberName: targetMemberName,
-        method: storedMethod,
+        method: useGeofenceRoute ? 'Geofence' : 'Pass',
         status: 'checked_in',
         dateIso: todayIso,
         checkInTime: isoNow,
-        checkedInAt: serverTimestamp(),
-        createdAt: serverTimestamp(),
+        checkedInAt: isoNow,
+        ...(typeof gps?.lat === 'number' ? { checkInLat: gps.lat } : {}),
+        ...(typeof gps?.lng === 'number' ? { checkInLng: gps.lng } : {}),
+        ...(typeof serverDistance === 'number' ? { checkInDistanceM: serverDistance } : {}),
+        createdAt: isoNow,
       };
-      if (gps?.verifiedByGps) {
-        payload.checkInLat = gps.lat;
-        payload.checkInLng = gps.lng;
-        payload.checkInDistanceM = gps.distanceMeters;
-      }
-
-      const ref = await addDoc(collection(db, 'tenants', tenantId, 'attendance'), payload);
 
       return {
-        attendance: {
-          id: ref.id,
-          tenantId,
-          memberId: targetMemberId,
-          memberName: targetMemberName,
-          method: storedMethod,
-          status: 'checked_in',
-          dateIso: todayIso,
-          checkInTime: isoNow,
-          checkedInAt: isoNow,
-          checkInLat: gps?.lat ?? null,
-          checkInLng: gps?.lng ?? null,
-          checkInDistanceM: gps?.distanceMeters ?? null,
-          createdAt: isoNow,
-        },
-        verifiedByGps: Boolean(gps?.verifiedByGps),
-        distanceMeters: gps?.distanceMeters,
+        attendance: resolvedAttendance,
+        alreadyActive: data.alreadyCheckedIn || data.alreadyActive,
+        verifiedByGps: useGeofenceRoute,
+        distanceMeters: serverDistance,
       };
     },
     [
@@ -1188,14 +1188,18 @@ export function MemberLayout() {
       profile?.name,
       attendanceRecords,
       tenant?.dailyCheckInLimit,
+      tenant?.geofenceRadiusMeters,
+      tenant?.name,
+      tenant?.lat,
+      tenant?.lng,
       isDevPreviewSession,
-      canListTenantMembers,
     ],
   );
 
   const recordPassCheckOut = useCallback(
     async (attendanceId: string, gps?: GpsCheckInPayload): Promise<PassCheckOutResult> => {
       if (!tenantId) throw new Error('Active gym workspace is missing.');
+      assertMemberWritable();
       const target = attendanceRecords.find((a) => a.id === attendanceId);
       const isoNow = new Date().toISOString();
       const durationMinutes = target
@@ -1203,6 +1207,17 @@ export function MemberLayout() {
         : 1;
 
       if (isDevPreviewSession) {
+        const clubLat = typeof tenant?.lat === 'number' ? tenant.lat : 12.9716;
+        const clubLng = typeof tenant?.lng === 'number' ? tenant.lng : 77.6412;
+        const computedOutDist =
+          typeof gps?.lat === 'number' && typeof gps?.lng === 'number'
+            ? Math.round(
+                calculateDistanceMeters(
+                  { lat: gps.lat, lng: gps.lng },
+                  { lat: clubLat, lng: clubLng },
+                ),
+              )
+            : null;
         setAttendanceRecords((prev) =>
           prev.map((a) =>
             a.id === attendanceId
@@ -1214,7 +1229,7 @@ export function MemberLayout() {
                   durationMinutes,
                   checkOutLat: gps?.lat ?? null,
                   checkOutLng: gps?.lng ?? null,
-                  checkOutDistanceM: gps?.distanceMeters ?? null,
+                  checkOutDistanceM: computedOutDist,
                   checkOutConfirmationStatus: 'confirmed',
                 }
               : a,
@@ -1227,28 +1242,129 @@ export function MemberLayout() {
         throw new Error('Sign in with your verified member account to check out.');
       }
 
-      const updatePayload: Record<string, unknown> = {
-        status: 'checked_out',
-        checkOutTime: isoNow,
-        checkedOutAt: serverTimestamp(),
-        durationMinutes,
-        checkOutConfirmationStatus: 'confirmed',
+      const token = await firebaseUser.getIdToken();
+      const res = await fetch('/api/attendance/checkout', {
+        method: 'POST',
+        headers: buildMemberAuthHeaders(token),
+        body: JSON.stringify({
+          attendanceId,
+          ...(typeof gps?.lat === 'number' && typeof gps?.lng === 'number'
+            ? {
+                lat: gps.lat,
+                lng: gps.lng,
+                accuracyM: gps.accuracyM,
+              }
+            : {}),
+        }),
+      });
+      const body = (await res.json().catch(() => ({}))) as {
+        error?: string;
+        durationMinutes?: number;
       };
-      if (gps) {
-        updatePayload.checkOutLat = gps.lat;
-        updatePayload.checkOutLng = gps.lng;
-        updatePayload.checkOutDistanceM = gps.distanceMeters;
+      if (!res.ok) {
+        throw new Error(body.error || 'Unable to verify check-out.');
+      }
+      return { durationMinutes: body.durationMinutes ?? durationMinutes };
+    },
+    [tenantId, attendanceRecords, isDevPreviewSession, firebaseUser, tenant?.lat, tenant?.lng],
+  );
+
+  const confirmGpsCheckOut = useCallback(
+    async (
+      attendanceId: string,
+      action: 'confirm_checkout' | 'still_inside' | 'trigger_prompt',
+    ) => {
+      if (!tenantId) throw new Error('Active gym workspace is missing.');
+      assertMemberWritable();
+
+      if (action === 'trigger_prompt') {
+        const promptMsg = `Did you finish your workout at ${tenant?.name || 'the club'}?`;
+        if (isDevPreviewSession) {
+          setAttendanceRecords((prev) =>
+            prev.map((a) =>
+              a.id === attendanceId
+                ? {
+                    ...a,
+                    checkOutDistanceM: 128,
+                    checkOutPromptMessage: promptMsg,
+                    checkOutConfirmationStatus: 'pending',
+                  }
+                : a,
+            ),
+          );
+          return;
+        }
+        if (!firebaseUser) {
+          throw new Error('Sign in with your verified member account.');
+        }
+        const token = await firebaseUser.getIdToken();
+        const res = await fetch('/api/attendance/geofence', {
+          method: 'POST',
+          headers: buildMemberAuthHeaders(token),
+          body: JSON.stringify({ action: 'trigger_prompt', attendanceId }),
+        });
+        const body = (await res.json().catch(() => ({}))) as { error?: string };
+        if (!res.ok) {
+          throw new Error(body.error || 'Unable to trigger check-out confirmation prompt.');
+        }
+        return;
       }
 
-      await updateDoc(doc(db, 'tenants', tenantId, 'attendance', attendanceId), updatePayload);
-      return { durationMinutes };
+      if (action === 'confirm_checkout') {
+        if (isDevPreviewSession) {
+          await recordPassCheckOut(attendanceId);
+          return;
+        }
+        if (!firebaseUser) {
+          throw new Error('Sign in with your verified member account.');
+        }
+        const token = await firebaseUser.getIdToken();
+        const res = await fetch('/api/attendance/geofence', {
+          method: 'POST',
+          headers: buildMemberAuthHeaders(token),
+          body: JSON.stringify({ action: 'confirm_checkout', attendanceId }),
+        });
+        const body = (await res.json().catch(() => ({}))) as { error?: string };
+        if (!res.ok) {
+          throw new Error(body.error || 'Unable to confirm GPS check-out.');
+        }
+        return;
+      }
+
+      // action === 'still_inside'
+      if (isDevPreviewSession) {
+        setAttendanceRecords((prev) =>
+          prev.map((a) =>
+            a.id === attendanceId
+              ? {
+                  ...a,
+                  checkOutConfirmationStatus: 'still_inside',
+                  checkOutPromptMessage: null,
+                }
+              : a,
+          ),
+        );
+        return;
+      }
+      if (!firebaseUser) return;
+      const token = await firebaseUser.getIdToken();
+      const res = await fetch('/api/attendance/geofence', {
+        method: 'POST',
+        headers: buildMemberAuthHeaders(token),
+        body: JSON.stringify({ action: 'still_inside', attendanceId }),
+      });
+      const body = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) {
+        throw new Error(body.error || 'Unable to keep floor session active.');
+      }
     },
-    [tenantId, attendanceRecords, isDevPreviewSession, firebaseUser],
+    [tenantId, tenant?.name, assertMemberWritable, buildMemberAuthHeaders, isDevPreviewSession, firebaseUser, recordPassCheckOut],
   );
 
   const toggleClassBooking = useCallback(
     async (classId: string, currentlyBooked: boolean) => {
       if (!tenantId) throw new Error('Active gym workspace is missing.');
+      assertMemberWritable();
       const cls = classes.find((c) => c.id === classId);
       if (!cls) throw new Error('Class not found.');
 
@@ -1300,10 +1416,7 @@ export function MemberLayout() {
         const endpoint = currentlyBooked ? '/api/classes/cancel' : '/api/classes/book';
         const res = await fetch(endpoint, {
           method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${token}`,
-          },
+          headers: buildMemberAuthHeaders(token),
           body: JSON.stringify({ classId }),
         });
         if (res.ok) return;
@@ -1358,12 +1471,13 @@ export function MemberLayout() {
         tx.update(classRef, { bookedCount: (classData.bookedCount || 0) + 1 });
       });
     },
-    [tenantId, classes, memberRecord, firebaseUser, profile?.name, isDevPreviewSession],
+    [tenantId, classes, memberRecord, firebaseUser, profile?.name, assertMemberWritable, buildMemberAuthHeaders, isDevPreviewSession],
   );
 
   const joinClassWaitlist = useCallback(
     async (classId: string) => {
       if (!tenantId) throw new Error('Active gym workspace is missing.');
+      assertMemberWritable();
       const targetMemberId = memberRecord?.id || firebaseUser?.uid || 'mem_rohan';
       const targetMemberName = memberRecord?.name || profile?.name || 'Member';
       const cls = classes.find((c) => c.id === classId);
@@ -1394,7 +1508,7 @@ export function MemberLayout() {
         const token = await firebaseUser.getIdToken();
         const res = await fetch('/api/classes/waitlist/join', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+          headers: buildMemberAuthHeaders(token),
           body: JSON.stringify({ classId }),
         });
         if (res.ok) {
@@ -1429,12 +1543,13 @@ export function MemberLayout() {
       });
       return { waitlistId: waitId };
     },
-    [isDevPreviewSession, tenantId, memberRecord, profile?.name, classes, classWaitlists, firebaseUser],
+    [isDevPreviewSession, tenantId, memberRecord, profile?.name, classes, classWaitlists, firebaseUser, assertMemberWritable, buildMemberAuthHeaders],
   );
 
   const requestSelfFreeze = useCallback(
     async (days: number, reason: string) => {
       if (!memberRecord || !tenantId) throw new Error('Member profile not found.');
+      assertMemberWritable();
       const safeDays = Math.max(1, Math.min(90, Math.round(days)));
 
       if (isDevPreviewSession) {
@@ -1454,7 +1569,7 @@ export function MemberLayout() {
         const token = await firebaseUser.getIdToken();
         const res = await fetch('/api/members/freeze', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+          headers: buildMemberAuthHeaders(token),
           body: JSON.stringify({ days: safeDays, reason }),
         });
         if (res.ok) {
@@ -1500,9 +1615,55 @@ export function MemberLayout() {
     [isDevPreviewSession, tenantId, memberRecord, firebaseUser],
   );
 
+  const unfreezeMembership = useCallback(async () => {
+    if (!memberRecord || !tenantId) throw new Error('Member profile not found.');
+    assertMemberWritable();
+    if (isDevPreviewSession) {
+      setMemberRecord({
+        ...memberRecord,
+        status: 'active',
+        freezeUntil: null,
+        frozenUntil: null,
+      });
+      return;
+    }
+    if (!firebaseUser) throw new Error('Sign in to resume your membership.');
+    try {
+      const token = await firebaseUser.getIdToken();
+      const res = await fetch('/api/members/unfreeze', {
+        method: 'POST',
+        headers: buildMemberAuthHeaders(token),
+        body: JSON.stringify({ memberId: memberRecord.id }),
+      });
+      if (res.ok) return;
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      if (res.status < 500 && res.status !== 404) {
+        throw new Error(data.error || 'Could not resume membership.');
+      }
+    } catch (err) {
+      if (err instanceof Error && !(err instanceof TypeError)) {
+        throw err;
+      }
+    }
+    await updateDoc(doc(db, 'tenants', tenantId, 'members', memberRecord.id), {
+      status: 'active',
+      freezeUntil: null,
+      frozenUntil: null,
+    });
+  }, [memberRecord, tenantId, assertMemberWritable, buildMemberAuthHeaders, isDevPreviewSession, firebaseUser]);
+
+  useEffect(() => {
+    if (!memberRecord) return;
+    if (isInspectReadOnly || isTrialExpiredReadOnly(tenant)) return;
+    if (shouldAutoResumeFrozenMember(memberRecord, formatLocalDateIso())) {
+      void unfreezeMembership().catch(() => {});
+    }
+  }, [memberRecord, tenant, isInspectReadOnly, unfreezeMembership]);
+
   const saveBodyMetric = useCallback(
     async (input: SaveBodyMetricInput) => {
       if (!tenantId || !memberRecord) throw new Error('Member profile not ready.');
+      assertMemberWritable();
       const todayIso = formatLocalDateIso();
       if (isDevPreviewSession) {
         const item: BodyMetric = {
@@ -1534,12 +1695,13 @@ export function MemberLayout() {
         createdAt: serverTimestamp(),
       });
     },
-    [tenantId, memberRecord, isDevPreviewSession, firebaseUser],
+    [tenantId, memberRecord, assertMemberWritable, isDevPreviewSession, firebaseUser],
   );
 
   const saveDailyHabit = useCallback(
     async (input: SaveDailyHabitInput) => {
       if (!tenantId || !memberRecord) throw new Error('Member profile not ready.');
+      assertMemberWritable();
       const todayIso = formatLocalDateIso();
       const docId = `${todayIso}_${memberRecord.id}`;
       if (isDevPreviewSession) {
@@ -1565,12 +1727,13 @@ export function MemberLayout() {
         updatedAt: serverTimestamp(),
       });
     },
-    [tenantId, memberRecord, isDevPreviewSession],
+    [tenantId, memberRecord, assertMemberWritable, isDevPreviewSession],
   );
 
   const toggleLeaderboardOptIn = useCallback(
     async (optIn: boolean) => {
       if (!tenantId || !memberRecord) return;
+      assertMemberWritable();
       if (isDevPreviewSession) {
         setMemberRecord({ ...memberRecord, leaderboardOptIn: optIn });
         return;
@@ -1579,11 +1742,12 @@ export function MemberLayout() {
         leaderboardOptIn: optIn,
       });
     },
-    [tenantId, memberRecord, isDevPreviewSession],
+    [tenantId, memberRecord, assertMemberWritable, isDevPreviewSession],
   );
 
   const signWaiver = useCallback(async () => {
     if (!tenantId || !memberRecord) return;
+    assertMemberWritable();
     const nowIso = new Date().toISOString();
     if (isDevPreviewSession) {
       setMemberRecord({ ...memberRecord, waiverSignedAt: nowIso, parqCompletedAt: nowIso });
@@ -1593,10 +1757,11 @@ export function MemberLayout() {
       waiverSignedAt: nowIso,
       parqCompletedAt: nowIso,
     });
-  }, [tenantId, memberRecord, isDevPreviewSession]);
+  }, [tenantId, memberRecord, assertMemberWritable, isDevPreviewSession]);
 
   const reportEquipmentIssue = useCallback(
     async (input: { equipmentName: string; issueSummary: string }) => {
+      assertMemberWritable();
       const storeTenantId = tenantId || 'ironforge-bengaluru';
       const saveLocal = () => {
         patchLocalErpSnapshot(storeTenantId, (curr) => ({
@@ -1626,7 +1791,7 @@ export function MemberLayout() {
         const token = await firebaseUser.getIdToken();
         const res = await fetch('/api/erp/operations', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+          headers: buildMemberAuthHeaders(token),
           body: JSON.stringify({
             action: 'create_ticket',
             equipmentName: input.equipmentName.trim(),
@@ -1646,7 +1811,15 @@ export function MemberLayout() {
       }
       saveLocal();
     },
-    [isDevPreviewSession, firebaseUser, tenantId, memberRecord?.name, profile?.name],
+    [
+      assertMemberWritable,
+      buildMemberAuthHeaders,
+      isDevPreviewSession,
+      firebaseUser,
+      tenantId,
+      memberRecord?.name,
+      profile?.name,
+    ],
   );
 
   const addToCart = useCallback((itemId: string, delta = 1) => {
@@ -1677,6 +1850,10 @@ export function MemberLayout() {
   const placeStoreOrder = useCallback(
     async (input: PlaceStoreOrderInput): Promise<StoreOrder> => {
       if (!tenantId) throw new Error('Active gym workspace is missing.');
+      assertMemberWritable();
+      if (!hasProFeatureAccess(tenant, 'posStore')) {
+        throw new Error('Gym Store & POS ordering requires Fixia GymOS Pro.');
+      }
       const resolvedLines = cart
         .map((entry) => {
           const item = storeItems.find((i) => i.id === entry.itemId);
@@ -1736,55 +1913,64 @@ export function MemberLayout() {
         throw new Error('Sign in with your verified member account to place a store order.');
       }
 
-      const payload = {
-        tenantId,
-        orderCode,
-        memberId: targetMemberId,
-        memberUid: firebaseUser.uid,
-        memberName: targetMemberName,
-        memberPhone: memberRecord?.phone ?? null,
-        items: orderItems,
-        subtotalInr,
-        paymentMethod: input.paymentMethod,
-        paymentStatus,
-        fulfillmentStatus: 'placed' as const,
-        utrReference: input.utrReference ?? null,
-        notes: input.notes ?? null,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
+      const token = await firebaseUser.getIdToken();
+      const res = await fetch('/api/store/create-order', {
+        method: 'POST',
+        headers: buildMemberAuthHeaders(token),
+        body: JSON.stringify({
+          items: orderItems,
+          paymentMethod: input.paymentMethod,
+          utrReference: input.utrReference ?? null,
+          notes: input.notes ?? null,
+        }),
+      });
+      const errOrData = (await res.json().catch(() => ({}))) as {
+        error?: string;
+        order?: StoreOrder;
       };
-      const ref = await addDoc(collection(db, 'tenants', tenantId, 'storeOrders'), payload);
+      if (!res.ok || !errOrData.order) {
+        throw new Error(errOrData.error || 'Unable to place store order.');
+      }
       setCart([]);
-      return {
-        id: ref.id,
-        ...payload,
-        createdAt: nowIso,
-        updatedAt: nowIso,
-      };
+      return errOrData.order;
     },
-    [cart, storeItems, tenantId, memberRecord, firebaseUser, profile?.name, isDevPreviewSession],
+    [cart, storeItems, tenantId, tenant, memberRecord, firebaseUser, profile?.name, assertMemberWritable, buildMemberAuthHeaders, isDevPreviewSession],
   );
 
   const cancelStoreOrder = useCallback(
     async (orderId: string) => {
       if (!tenantId) return;
+      assertMemberWritable();
+      if (!hasProFeatureAccess(tenant, 'posStore')) {
+        throw new Error('Gym Store & POS ordering requires Fixia GymOS Pro.');
+      }
       if (isDevPreviewSession) {
         setStoreOrders((prev) =>
           prev.map((o) => (o.id === orderId ? { ...o, fulfillmentStatus: 'cancelled' } : o)),
         );
         return;
       }
-      await updateDoc(doc(db, 'tenants', tenantId, 'storeOrders', orderId), {
-        fulfillmentStatus: 'cancelled',
-        updatedAt: serverTimestamp(),
+      if (!firebaseUser) {
+        throw new Error('Sign in with your verified member account to cancel a store order.');
+      }
+      const token = await firebaseUser.getIdToken();
+      const res = await fetch('/api/store/cancel-order', {
+        method: 'POST',
+        headers: buildMemberAuthHeaders(token),
+        body: JSON.stringify({ orderId }),
       });
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) {
+        throw new Error(data.error || 'Unable to cancel store order.');
+      }
     },
-    [tenantId, isDevPreviewSession],
+    [tenantId, tenant, assertMemberWritable, buildMemberAuthHeaders, isDevPreviewSession, firebaseUser],
   );
 
   const saveNutritionLog = useCallback(
     async (input: SaveNutritionLogInput) => {
       if (!tenantId) throw new Error('Active gym workspace is missing.');
+      assertMemberWritable();
       const targetMemberId = memberRecord?.id || firebaseUser?.uid || 'mem_rohan';
       const targetMemberUid = firebaseUser?.uid || 'dev-preview-user';
       const docId = `${targetMemberId}_${input.dateIso}`;
@@ -1827,12 +2013,13 @@ export function MemberLayout() {
         { merge: true },
       );
     },
-    [tenantId, memberRecord?.id, firebaseUser, isDevPreviewSession],
+    [tenantId, memberRecord?.id, firebaseUser, assertMemberWritable, isDevPreviewSession],
   );
 
   const savePersonalWorkout = useCallback(
     async (input: SavePersonalWorkoutInput): Promise<PersonalWorkout> => {
       if (!tenantId) throw new Error('Active gym workspace is missing.');
+      assertMemberWritable();
       const cleanTitle = input.title.trim();
       if (cleanTitle.length < 2) {
         throw new Error('Give your personal workout a title (at least 2 characters).');
@@ -1907,12 +2094,13 @@ export function MemberLayout() {
         updatedAt: nowIso,
       };
     },
-    [tenantId, memberRecord?.id, firebaseUser, isDevPreviewSession, personalWorkouts],
+    [tenantId, memberRecord?.id, firebaseUser, assertMemberWritable, isDevPreviewSession, personalWorkouts],
   );
 
   const deletePersonalWorkout = useCallback(
     async (workoutId: string) => {
       if (!tenantId) return;
+      assertMemberWritable();
       if (isDevPreviewSession) {
         setPersonalWorkouts((prev) => prev.filter((w) => w.id !== workoutId));
         return;
@@ -1920,12 +2108,13 @@ export function MemberLayout() {
       if (!firebaseUser) return;
       await deleteDoc(doc(db, 'tenants', tenantId, 'personalWorkouts', workoutId));
     },
-    [tenantId, isDevPreviewSession, firebaseUser],
+    [tenantId, assertMemberWritable, isDevPreviewSession, firebaseUser],
   );
 
   const logPersonalWorkoutSession = useCallback(
     async (input: LogPersonalWorkoutSessionInput): Promise<PersonalWorkoutLog> => {
       if (!tenantId) throw new Error('Active gym workspace is missing.');
+      assertMemberWritable();
       const targetMemberId = memberRecord?.id || firebaseUser?.uid || 'mem_rohan';
       const targetMemberUid = firebaseUser?.uid || 'dev-preview-user';
       const todayIso = formatLocalDateIso();
@@ -1988,13 +2177,61 @@ export function MemberLayout() {
 
   const memberTabs = useMemo<MobileTabItem[]>(
     () => [
-      { to: '/member/pass', label: 'Pass', icon: CreditCard },
-      { to: '/member/workouts', label: 'Train', icon: Dumbbell },
-      { to: '/member/nutrition', label: 'Nutrition', icon: Utensils },
-      { to: '/member/store', label: 'Store', icon: ShoppingBag, badgeCount: cartItemCount },
-      { to: '/member/profile', label: 'Profile', icon: User },
+      { to: '/member/pass', label: t('tab.home'), icon: Home },
+      { to: '/member/workouts', label: t('tab.workouts'), icon: Dumbbell },
+      { to: '/member/muscles', label: t('tab.explore'), icon: Compass },
+      { to: '/member/nutrition', label: t('tab.progress'), icon: Activity },
+      { to: '/member/profile', label: t('tab.profile'), icon: User, badgeCount: cartItemCount },
     ],
-    [cartItemCount],
+    [cartItemCount, t],
+  );
+
+  const memberQuickActions = useMemo<ShellQuickAction[]>(
+    () => [
+      {
+        id: 'member-pass',
+        label: t('qa.pass.label'),
+        hint: t('qa.pass.hint'),
+        icon: CreditCard,
+        to: '/member/pass',
+      },
+      {
+        id: 'member-muscles',
+        label: t('qa.muscles.label'),
+        hint: t('qa.muscles.hint'),
+        icon: Dumbbell,
+        to: '/member/muscles',
+      },
+      {
+        id: 'member-nutrition',
+        label: t('qa.nutrition.label'),
+        hint: t('qa.nutrition.hint'),
+        icon: Utensils,
+        to: '/member/nutrition',
+      },
+      {
+        id: 'member-store',
+        label: t('qa.store.label'),
+        hint: t('qa.store.hint'),
+        icon: ShoppingBag,
+        to: '/member/store',
+      },
+      {
+        id: 'member-classes',
+        label: t('qa.classes.label'),
+        hint: t('qa.classes.hint'),
+        icon: CalendarClock,
+        to: '/member/classes',
+      },
+      {
+        id: 'member-plans',
+        label: t('qa.plans.label'),
+        hint: t('qa.plans.hint'),
+        icon: Layers,
+        to: '/member/plans',
+      },
+    ],
+    [t],
   );
 
   const commandEntries = useMemo<CommandPaletteEntry[]>(
@@ -2112,12 +2349,26 @@ export function MemberLayout() {
   return (
     <MobileShell
       title={tenant?.name || 'Fixia GymOS'}
-      subtitle="Member Digital Pass"
+      subtitle={t('shell.subtitle')}
+      portalTheme="member"
       tabs={memberTabs}
+      topBanner={<WorkspaceStatusBanners />}
       commandEntries={commandEntries}
       notifications={notifications}
-      quickActions={MEMBER_QUICK_ACTIONS}
-      fabLabel="Member Quick Actions"
+      quickActions={memberQuickActions}
+      fabLabel={t('shell.fabLabel')}
+      headerAction={
+        <button
+          type="button"
+          onClick={toggleLocale}
+          data-testid="member-locale-toggle"
+          aria-label={locale === 'en' ? 'Switch Member app to Hindi' : 'Switch Member app to English'}
+          title={locale === 'en' ? 'हिंदी में बदलें' : 'Switch to English'}
+          className="h-9 px-2.5 rounded-xl bg-black/5 dark:bg-white/8 hover:bg-[#3DD6FF]/20 border border-black/8 dark:border-white/10 text-[11px] font-bold text-[#0B0F14] dark:text-[#F5F7FA] inline-flex items-center justify-center cursor-pointer whitespace-nowrap shrink-0"
+        >
+          {locale === 'en' ? 'हिं' : 'EN'}
+        </button>
+      }
     >
       <Outlet
         context={{
@@ -2156,9 +2407,11 @@ export function MemberLayout() {
           workoutsLoading,
           recordPassCheckIn,
           recordPassCheckOut,
+          confirmGpsCheckOut,
           toggleClassBooking,
           joinClassWaitlist,
           requestSelfFreeze,
+          unfreezeMembership,
           saveBodyMetric,
           saveDailyHabit,
           toggleLeaderboardOptIn,

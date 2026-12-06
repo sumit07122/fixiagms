@@ -42,9 +42,13 @@ export interface ShellQuickAction {
   onClick?: () => void;
 }
 
+export type DesktopPortalTheme = 'owner' | 'super_admin';
+
 interface DesktopShellProps {
   brandTitle: string;
   sectionLabel: string;
+  portalTheme?: DesktopPortalTheme;
+  mobileNavMode?: 'bottom_bar' | 'drawer';
   navItems: DesktopNavItem[];
   mobilePrimaryItems?: DesktopNavItem[];
   headerTitle: string;
@@ -61,6 +65,8 @@ interface DesktopShellProps {
 export function DesktopShell({
   brandTitle,
   sectionLabel,
+  portalTheme = 'owner',
+  mobileNavMode = 'bottom_bar',
   navItems,
   mobilePrimaryItems,
   headerTitle,
@@ -83,6 +89,26 @@ export function DesktopShell({
   const [quickSheetOpen, setQuickSheetOpen] = useState(false);
   const [moreSheetOpen, setMoreSheetOpen] = useState(false);
 
+  const isSuperAdmin = portalTheme === 'super_admin';
+  const activeNavClass = isSuperAdmin
+    ? 'bg-[#7C5CFF] text-white font-semibold shadow-sm shadow-[#7C5CFF]/30'
+    : 'bg-[#C6FF3D] text-[#0B0F14] font-semibold shadow-sm shadow-[#C6FF3D]/25';
+  const brandIconClass = isSuperAdmin
+    ? 'bg-[#7C5CFF] text-white'
+    : 'bg-[#0B0F14] dark:bg-[#C6FF3D] text-[#C6FF3D] dark:text-[#0B0F14]';
+  const accentTextClass = isSuperAdmin
+    ? 'text-[#7C5CFF]'
+    : 'text-[#446E0B] dark:text-[#C6FF3D]';
+  const accentPillBg = isSuperAdmin
+    ? 'bg-[#7C5CFF] shadow-[#7C5CFF]/30'
+    : 'bg-[#C6FF3D] shadow-[#C6FF3D]/30';
+  const accentTileClass = isSuperAdmin
+    ? 'bg-[#7C5CFF]/15 text-[#7C5CFF]'
+    : 'bg-[#C6FF3D]/20 text-[#446E0B] dark:text-[#C6FF3D]';
+  const fabBgClass = isSuperAdmin
+    ? 'bg-[#7C5CFF] hover:bg-[#6A48F5] text-white shadow-[#7C5CFF]/35'
+    : 'bg-[#C6FF3D] hover:bg-[#A8E01F] text-[#0B0F14] shadow-[#C6FF3D]/35';
+
   // Global Ctrl+K / Cmd+K shortcut
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -99,11 +125,12 @@ export function DesktopShell({
   const overflowMobileItems = navItems.filter(
     (item) => !primaryDockItems.some((p) => p.to === item.to),
   );
+  const showBottomBar = mobileNavMode === 'bottom_bar';
 
   const renderNavLinks = (isCollapsed: boolean, onNavigate?: () => void) => (
     <nav aria-label={sectionLabel} className="flex-1 px-2.5 py-3 space-y-1 overflow-y-auto">
       {!isCollapsed && (
-        <p className="px-3 pb-1.5 text-[10px] font-bold uppercase tracking-[0.14em] text-[#525E56] dark:text-[#9AA39C]">
+        <p className="px-3 pb-1.5 text-[10px] font-bold uppercase tracking-[0.14em] text-[#526071] dark:text-[#8B97A6]">
           {sectionLabel}
         </p>
       )}
@@ -120,8 +147,8 @@ export function DesktopShell({
                 'group relative flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition-all duration-150 whitespace-nowrap',
                 isCollapsed ? 'justify-center px-0' : '',
                 isActive
-                  ? 'bg-[#82CB15] text-[#0A0C10] font-semibold shadow-sm shadow-[#82CB15]/25'
-                  : 'text-[#525E56] dark:text-[#9AA39C] hover:bg-black/[0.05] dark:hover:bg-white/[0.06] hover:text-[#0A0C10] dark:hover:text-[#F5F7F5]',
+                  ? activeNavClass
+                  : 'text-[#526071] dark:text-[#8B97A6] hover:bg-black/[0.05] dark:hover:bg-white/[0.06] hover:text-[#0B0F14] dark:hover:text-[#F5F7FA]',
               ].join(' ')
             }
           >
@@ -148,29 +175,40 @@ export function DesktopShell({
   };
 
   return (
-    <div className="min-h-screen flex bg-[#EEF2EF] dark:bg-[#080B0A] fixia-ambient-canvas text-[#0A0C10] dark:text-[#F5F7F5]">
-      {/* Desktop Liquid Glass Collapsible Sidebar */}
+    <div
+      data-portal={portalTheme}
+      className="min-h-screen flex bg-[#F5F7FA] dark:bg-[#0B0F14] fixia-ambient-canvas text-[#0B0F14] dark:text-[#F5F7FA]"
+    >
+      {/* Desktop Collapsible Architectural Sidebar */}
       <aside
         className={[
           'hidden lg:flex flex-col shrink-0 sticky top-0 h-screen p-3 transition-all duration-200',
-          collapsed ? 'w-[88px]' : 'w-[268px]',
+          collapsed ? 'w-[84px]' : 'w-[260px]',
         ].join(' ')}
       >
         <div className="flex-1 flex flex-col glass-chrome rounded-2xl overflow-hidden">
-          <div className="h-16 flex items-center justify-between px-3.5 border-b border-black/8 dark:border-white/8">
+          <div className="h-15 flex items-center justify-between px-4 border-b border-black/8 dark:border-white/8">
             <div className="flex items-center gap-2.5 min-w-0">
-              <div className="h-9 w-9 rounded-xl bg-[#0A0C10] dark:bg-[#82CB15] text-[#82CB15] dark:text-[#0A0C10] flex items-center justify-center shrink-0 shadow-sm shadow-[#82CB15]/25">
-                <Dumbbell className="h-4 w-4" aria-hidden="true" />
-              </div>
-              {!collapsed && (
-                <div className="min-w-0">
-                  <span className="font-display font-bold text-sm tracking-tight block truncate">
-                    {brandTitle}
-                  </span>
-                  <span className="text-[10px] font-medium text-[#525E56] dark:text-[#9AA39C] block truncate">
-                    FIXIA GymOS
-                  </span>
-                </div>
+              {!collapsed ? (
+                <>
+                  <div
+                    className={`h-8 w-8 rounded-xl ${brandIconClass} flex items-center justify-center shrink-0`}
+                  >
+                    <Dumbbell className="h-4 w-4" aria-hidden="true" />
+                  </div>
+                  <div className="min-w-0">
+                    <span className="font-display font-bold text-sm tracking-tight block truncate">
+                      {brandTitle}
+                    </span>
+                    <span className="font-mono text-[10px] text-[#526071] dark:text-[#8B97A6] block truncate">
+                      {isSuperAdmin ? 'SaaS Command Centre' : 'Business Operations'}
+                    </span>
+                  </div>
+                </>
+              ) : (
+                <span className={`font-display font-bold text-sm tracking-tight ${accentTextClass}`}>
+                  FX
+                </span>
               )}
             </div>
             {!collapsed && (
@@ -178,7 +216,7 @@ export function DesktopShell({
                 type="button"
                 onClick={() => setCollapsed(true)}
                 aria-label="Collapse sidebar"
-                className="h-8 w-8 rounded-xl inline-flex items-center justify-center text-[#525E56] dark:text-[#9AA39C] hover:text-[#0A0C10] dark:hover:text-[#F5F7F5] hover:bg-black/5 dark:hover:bg-white/8 transition-colors cursor-pointer"
+                className="h-8 w-8 rounded-lg inline-flex items-center justify-center text-[#526071] dark:text-[#8B97A6] hover:text-[#0B0F14] dark:hover:text-[#F5F7FA] hover:bg-black/5 dark:hover:bg-white/8 transition-colors cursor-pointer"
               >
                 <PanelLeftClose className="h-4 w-4" />
               </button>
@@ -191,7 +229,7 @@ export function DesktopShell({
                 type="button"
                 onClick={() => setCollapsed(false)}
                 aria-label="Expand sidebar"
-                className="h-9 w-9 rounded-xl inline-flex items-center justify-center text-[#525E56] dark:text-[#9AA39C] hover:text-[#0A0C10] dark:hover:text-[#F5F7F5] hover:bg-black/5 dark:hover:bg-white/8 transition-colors cursor-pointer"
+                className="h-9 w-9 rounded-xl inline-flex items-center justify-center text-[#526071] dark:text-[#8B97A6] hover:text-[#0B0F14] dark:hover:text-[#F5F7FA] hover:bg-black/5 dark:hover:bg-white/8 transition-colors cursor-pointer"
               >
                 <PanelLeftOpen className="h-4 w-4" />
               </button>
@@ -209,10 +247,10 @@ export function DesktopShell({
             >
               {!collapsed && (
                 <div className="min-w-0">
-                  <p className="text-xs font-bold text-[#0A0C10] dark:text-[#F5F7F5] truncate">
+                  <p className="text-xs font-bold text-[#0B0F14] dark:text-[#F5F7FA] truncate">
                     {profile?.name || 'Account'}
                   </p>
-                  <p className="text-[11px] text-[#525E56] dark:text-[#9AA39C] truncate">
+                  <p className="text-[11px] text-[#526071] dark:text-[#8B97A6] truncate">
                     {profile?.email || ''}
                   </p>
                 </div>
@@ -222,7 +260,7 @@ export function DesktopShell({
                 onClick={() => void logout()}
                 aria-label="Sign out"
                 title="Sign out"
-                className="h-9 w-9 rounded-xl inline-flex items-center justify-center text-[#525E56] dark:text-[#9AA39C] hover:text-rose-600 dark:hover:text-rose-400 hover:bg-black/5 dark:hover:bg-white/10 transition-colors shrink-0 cursor-pointer"
+                className="h-9 w-9 rounded-xl inline-flex items-center justify-center text-[#526071] dark:text-[#8B97A6] hover:text-rose-600 dark:hover:text-rose-400 hover:bg-black/5 dark:hover:bg-white/10 transition-colors shrink-0 cursor-pointer"
               >
                 <LogOut className="h-4 w-4" />
               </button>
@@ -231,7 +269,7 @@ export function DesktopShell({
         </div>
       </aside>
 
-      {/* Tablet Slide-Over Glass Navigation Drawer */}
+      {/* Mobile & Tablet Slide-Over Liquid Glass Navigation Drawer */}
       <AnimatePresence>
         {drawerOpen && (
           <div className="fixed inset-0 z-50 lg:hidden flex">
@@ -253,7 +291,9 @@ export function DesktopShell({
             >
               <div className="h-16 flex items-center justify-between px-4 border-b border-black/8 dark:border-white/8">
                 <div className="flex items-center gap-2.5 min-w-0">
-                  <div className="h-9 w-9 rounded-xl bg-[#0A0C10] dark:bg-[#82CB15] text-[#82CB15] dark:text-[#0A0C10] flex items-center justify-center shrink-0">
+                  <div
+                    className={`h-9 w-9 rounded-xl ${brandIconClass} flex items-center justify-center shrink-0`}
+                  >
                     <Dumbbell className="h-4 w-4" aria-hidden="true" />
                   </div>
                   <span className="font-display font-bold text-sm tracking-tight truncate">
@@ -264,7 +304,7 @@ export function DesktopShell({
                   type="button"
                   onClick={() => setDrawerOpen(false)}
                   aria-label="Close navigation menu"
-                  className="h-9 w-9 rounded-xl inline-flex items-center justify-center text-[#525E56] dark:text-[#9AA39C] hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer"
+                  className="h-9 w-9 rounded-xl inline-flex items-center justify-center text-[#526071] dark:text-[#8B97A6] hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer"
                 >
                   <X className="h-4 w-4" />
                 </button>
@@ -273,7 +313,7 @@ export function DesktopShell({
               <div className="p-3.5 border-t border-black/8 dark:border-white/8 flex items-center justify-between gap-2">
                 <div className="min-w-0">
                   <p className="text-xs font-bold truncate">{profile?.name || 'Account'}</p>
-                  <p className="text-[11px] text-[#525E56] dark:text-[#9AA39C] truncate">
+                  <p className="text-[11px] text-[#526071] dark:text-[#8B97A6] truncate">
                     {profile?.email || ''}
                   </p>
                 </div>
@@ -281,7 +321,7 @@ export function DesktopShell({
                   type="button"
                   onClick={() => void logout()}
                   aria-label="Sign out"
-                  className="h-9 w-9 rounded-xl inline-flex items-center justify-center text-[#525E56] hover:text-rose-500 cursor-pointer shrink-0"
+                  className="h-9 w-9 rounded-xl inline-flex items-center justify-center text-[#526071] hover:text-rose-500 cursor-pointer shrink-0"
                 >
                   <LogOut className="h-4 w-4" />
                 </button>
@@ -297,20 +337,27 @@ export function DesktopShell({
         <header className="sticky top-0 z-30 pt-safe px-3 sm:px-5 lg:px-6 pt-2.5 pb-1">
           <div className="glass-chrome rounded-2xl h-14 sm:h-15 px-3 sm:px-4 flex items-center justify-between gap-2.5">
             <div className="flex items-center gap-2.5 min-w-0">
-              {/* Tablet menu button */}
+              {/* Menu drawer button — shown on mobile+tablet for drawer mode, tablet-only for bottom_bar mode */}
               <button
                 type="button"
                 onClick={() => setDrawerOpen(true)}
                 aria-label="Open navigation menu"
-                className="hidden md:inline-flex lg:hidden h-9 w-9 rounded-xl bg-black/5 dark:bg-white/8 items-center justify-center text-[#0A0C10] dark:text-[#F5F7F5] cursor-pointer shrink-0"
+                className={[
+                  showBottomBar ? 'hidden md:inline-flex lg:hidden' : 'inline-flex lg:hidden',
+                  'h-9 w-9 rounded-xl bg-black/5 dark:bg-white/8 items-center justify-center text-[#0B0F14] dark:text-[#F5F7FA] cursor-pointer shrink-0',
+                ].join(' ')}
               >
                 <Menu className="h-4 w-4" />
               </button>
 
-              {/* Mobile brand icon */}
-              <div className="md:hidden h-8 w-8 rounded-xl bg-[#0A0C10] dark:bg-[#82CB15] text-[#82CB15] dark:text-[#0A0C10] flex items-center justify-center shrink-0">
-                <Dumbbell className="h-4 w-4" aria-hidden="true" />
-              </div>
+              {/* Mobile brand icon (for bottom_bar portals) */}
+              {showBottomBar && (
+                <div
+                  className={`md:hidden h-8 w-8 rounded-xl ${brandIconClass} flex items-center justify-center shrink-0`}
+                >
+                  <Dumbbell className="h-4 w-4" aria-hidden="true" />
+                </div>
+              )}
 
               <div className="flex items-center gap-2 min-w-0">
                 <h1 className="font-display text-sm sm:text-base font-bold tracking-tight truncate">
@@ -318,13 +365,16 @@ export function DesktopShell({
                 </h1>
                 {headerBadge && (
                   <span className="hidden sm:inline-flex">
-                    <StatusBadge label={headerBadge} tone="lime" />
+                    <StatusBadge
+                      label={headerBadge}
+                      tone={isSuperAdmin ? 'neutral' : 'lime'}
+                    />
                   </span>
                 )}
               </div>
             </div>
 
-            {/* Global Command Palette Search Trigger + Actions (NO manual ThemeToggle) */}
+            {/* Global Command Palette Search Trigger + Actions */}
             <div className="flex items-center gap-2 shrink-0">
               {commandEntries.length > 0 && (
                 <>
@@ -332,13 +382,13 @@ export function DesktopShell({
                     type="button"
                     onClick={() => setCommandOpen(true)}
                     aria-label="Open global search (Ctrl+K)"
-                    className="hidden md:inline-flex items-center justify-between gap-4 h-10 w-56 xl:w-72 px-3 rounded-xl bg-black/[0.04] dark:bg-white/[0.06] border border-black/8 dark:border-white/10 hover:border-[#82CB15]/45 text-xs text-[#525E56] dark:text-[#9AA39C] transition-colors cursor-pointer"
+                    className="hidden md:inline-flex items-center justify-between gap-4 h-10 w-56 xl:w-72 px-3 rounded-xl bg-black/[0.04] dark:bg-white/[0.06] border border-black/8 dark:border-white/10 hover:border-[#C6FF3D]/55 text-xs text-[#526071] dark:text-[#8B97A6] transition-colors cursor-pointer"
                   >
                     <span className="inline-flex items-center gap-2 truncate">
-                      <Search className="h-3.5 w-3.5 text-[#4D7C0F] dark:text-[#82CB15] shrink-0" />
+                      <Search className={`h-3.5 w-3.5 ${accentTextClass} shrink-0`} />
                       <span className="truncate">Search workspace...</span>
                     </span>
-                    <kbd className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md bg-black/6 dark:bg-white/10 font-mono text-[10px] font-semibold text-[#0A0C10] dark:text-[#F5F7F5] shrink-0">
+                    <kbd className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md bg-black/6 dark:bg-white/10 font-mono text-[10px] font-semibold text-[#0B0F14] dark:text-[#F5F7FA] shrink-0">
                       <Command className="h-2.5 w-2.5" />K
                     </kbd>
                   </button>
@@ -346,23 +396,11 @@ export function DesktopShell({
                     type="button"
                     onClick={() => setCommandOpen(true)}
                     aria-label="Search workspace"
-                    className="md:hidden h-9 w-9 rounded-xl bg-black/5 dark:bg-white/8 inline-flex items-center justify-center text-[#0A0C10] dark:text-[#F5F7F5] cursor-pointer shrink-0"
+                    className="md:hidden h-9 w-9 rounded-xl bg-black/5 dark:bg-white/8 inline-flex items-center justify-center text-[#0B0F14] dark:text-[#F5F7FA] cursor-pointer shrink-0"
                   >
                     <Search className="h-4 w-4" />
                   </button>
                 </>
-              )}
-
-              {overflowMobileItems.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => setMoreSheetOpen(true)}
-                  aria-label="Open all modules"
-                  className="md:hidden h-9 px-2.5 rounded-xl bg-black/5 dark:bg-white/8 inline-flex items-center gap-1.5 text-xs font-semibold text-[#0A0C10] dark:text-[#F5F7F5] cursor-pointer whitespace-nowrap shrink-0"
-                >
-                  <LayoutGrid className="h-3.5 w-3.5 text-[#4D7C0F] dark:text-[#82CB15]" />
-                  <span>Modules</span>
-                </button>
               )}
 
               <NotificationCenter items={notifications} />
@@ -377,7 +415,12 @@ export function DesktopShell({
 
         {topBanner && <div className="px-3 sm:px-5 lg:px-6 pt-2">{topBanner}</div>}
 
-        <main className="flex-1 px-3 sm:px-5 lg:px-6 pt-4 pb-28 md:pb-8 max-w-[1440px] w-full mx-auto">
+        <main
+          className={[
+            'flex-1 px-3 sm:px-5 lg:px-6 pt-4 max-w-[1440px] w-full mx-auto',
+            showBottomBar ? 'pb-28 md:pb-8' : 'pb-10',
+          ].join(' ')}
+        >
           <motion.div
             key={pathname}
             initial={{ opacity: 0, y: 6 }}
@@ -395,55 +438,82 @@ export function DesktopShell({
           type="button"
           onClick={() => setQuickSheetOpen(true)}
           aria-label={fabLabel}
-          className="md:hidden fixed right-4 bottom-[calc(5.25rem+env(safe-area-inset-bottom,0px))] z-40 h-12 w-12 rounded-2xl bg-[#82CB15] hover:bg-[#73b610] text-[#0A0C10] shadow-lg shadow-[#82CB15]/35 flex items-center justify-center cursor-pointer active:scale-95 transition-transform"
+          className={[
+            'md:hidden fixed right-4 z-40 h-12 w-12 rounded-2xl shadow-lg flex items-center justify-center cursor-pointer active:scale-95 transition-transform',
+            showBottomBar
+              ? 'bottom-[calc(5.25rem+env(safe-area-inset-bottom,0px))]'
+              : 'bottom-[calc(1.25rem+env(safe-area-inset-bottom,0px))]',
+            fabBgClass,
+          ].join(' ')}
         >
           <Plus className="h-5 w-5 stroke-[2.5]" aria-hidden="true" />
         </button>
       )}
 
-      {/* Mobile Floating Frosted-Glass Bottom Navigation (4 Primary Destinations) */}
-      <nav
-        aria-label="Mobile primary navigation"
-        className="md:hidden fixed left-3 right-3 bottom-dock-offset z-40"
-      >
-        <div className="glass-chrome-strong rounded-2xl h-16 px-1.5 grid grid-cols-4 items-center">
-          {primaryDockItems.map((item) => {
-            const Icon = item.icon;
-            return (
-              <NavLink
-                key={item.to}
-                to={item.to}
-                className={({ isActive }) =>
-                  [
-                    'relative h-12 flex flex-col items-center justify-center gap-1 rounded-xl transition-all duration-150 whitespace-nowrap',
-                    isActive
-                      ? 'text-[#0A0C10] font-bold'
-                      : 'text-[#525E56] dark:text-[#9AA39C] hover:text-[#0A0C10] dark:hover:text-[#F5F7F5]',
-                  ].join(' ')
-                }
-              >
-                {({ isActive }) => (
-                  <>
-                    {isActive && (
-                      <motion.span
-                        layoutId="desktop-shell-mobile-dock-pill"
-                        transition={{ duration: 0.18, ease: 'easeOut' }}
-                        className="absolute inset-x-1 inset-y-0.5 rounded-xl bg-[#82CB15] shadow-sm shadow-[#82CB15]/30"
-                      />
-                    )}
-                    <Icon className="h-4 w-4 relative z-10" aria-hidden="true" />
-                    <span className="text-[10px] leading-none relative z-10 truncate max-w-[74px]">
-                      {item.shortLabel || item.label}
-                    </span>
-                  </>
-                )}
-              </NavLink>
-            );
-          })}
-        </div>
-      </nav>
+      {/* Owner 5-Tab Mobile Bottom Bar (Home, Members, Attendance, Payments, More) */}
+      {showBottomBar && (
+        <nav
+          aria-label="Mobile primary navigation"
+          className="md:hidden fixed left-3 right-3 bottom-dock-offset z-40"
+        >
+          <div
+            className={[
+              'glass-chrome-strong rounded-2xl h-16 px-1 grid items-center',
+              overflowMobileItems.length > 0 ? 'grid-cols-5' : 'grid-cols-4',
+            ].join(' ')}
+          >
+            {primaryDockItems.map((item) => {
+              const Icon = item.icon;
+              return (
+                <NavLink
+                  key={item.to}
+                  to={item.to}
+                  className={({ isActive }) =>
+                    [
+                      'relative h-12 flex flex-col items-center justify-center gap-1 rounded-xl transition-all duration-150 whitespace-nowrap',
+                      isActive
+                        ? isSuperAdmin
+                          ? 'text-white font-bold'
+                          : 'text-[#0B0F14] font-bold'
+                        : 'text-[#526071] dark:text-[#8B97A6] hover:text-[#0B0F14] dark:hover:text-[#F5F7FA]',
+                    ].join(' ')
+                  }
+                >
+                  {({ isActive }) => (
+                    <>
+                      {isActive && (
+                        <motion.span
+                          layoutId="desktop-shell-mobile-dock-pill"
+                          transition={{ duration: 0.18, ease: 'easeOut' }}
+                          className={`absolute inset-x-0.5 inset-y-0.5 rounded-xl shadow-sm ${accentPillBg}`}
+                        />
+                      )}
+                      <Icon className="h-4 w-4 relative z-10" aria-hidden="true" />
+                      <span className="text-[10px] leading-none relative z-10 truncate max-w-[66px]">
+                        {item.shortLabel || item.label}
+                      </span>
+                    </>
+                  )}
+                </NavLink>
+              );
+            })}
 
-      {/* Mobile Secondary Modules Sheet (for Owner portal with >4 pages) */}
+            {overflowMobileItems.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setMoreSheetOpen(true)}
+                aria-label="More workspace modules"
+                className="relative h-12 flex flex-col items-center justify-center gap-1 rounded-xl text-[#526071] dark:text-[#8B97A6] hover:text-[#0B0F14] dark:hover:text-[#F5F7FA] transition-colors cursor-pointer whitespace-nowrap"
+              >
+                <LayoutGrid className="h-4 w-4" aria-hidden="true" />
+                <span className="text-[10px] leading-none">More</span>
+              </button>
+            )}
+          </div>
+        </nav>
+      )}
+
+      {/* Mobile Secondary Modules Sheet (Owner 'More' Tab) */}
       <BottomSheet
         open={moreSheetOpen}
         onClose={() => setMoreSheetOpen(false)}
@@ -462,12 +532,14 @@ export function DesktopShell({
                     setMoreSheetOpen(false);
                     navigate(item.to);
                   }}
-                  className="solid-surface rounded-2xl p-3.5 text-left flex items-center gap-3 hover:border-[#82CB15]/45 transition-colors cursor-pointer"
+                  className="solid-surface rounded-2xl p-3.5 text-left flex items-center gap-3 hover:border-[#C6FF3D]/55 transition-colors cursor-pointer"
                 >
-                  <div className="h-9 w-9 rounded-xl bg-[#82CB15]/15 text-[#4D7C0F] dark:text-[#82CB15] flex items-center justify-center shrink-0">
+                  <div
+                    className={`h-9 w-9 rounded-xl ${accentTileClass} flex items-center justify-center shrink-0`}
+                  >
                     <Icon className="h-4 w-4" aria-hidden="true" />
                   </div>
-                  <span className="text-xs font-bold text-[#0A0C10] dark:text-[#F5F7F5] truncate">
+                  <span className="text-xs font-bold text-[#0B0F14] dark:text-[#F5F7FA] truncate">
                     {item.label}
                   </span>
                 </button>
@@ -507,17 +579,19 @@ export function DesktopShell({
                 key={act.id}
                 type="button"
                 onClick={() => handleQuickAction(act)}
-                className="solid-surface rounded-2xl p-3.5 flex items-center gap-3 text-left hover:border-[#82CB15]/45 transition-colors cursor-pointer"
+                className="solid-surface rounded-2xl p-3.5 flex items-center gap-3 text-left hover:border-[#C6FF3D]/55 transition-colors cursor-pointer"
               >
-                <div className="h-10 w-10 rounded-xl bg-[#82CB15]/15 text-[#4D7C0F] dark:text-[#82CB15] flex items-center justify-center shrink-0">
+                <div
+                  className={`h-10 w-10 rounded-xl ${accentTileClass} flex items-center justify-center shrink-0`}
+                >
                   <Icon className="h-4 w-4" aria-hidden="true" />
                 </div>
                 <div className="min-w-0">
-                  <p className="text-sm font-bold text-[#0A0C10] dark:text-[#F5F7F5] truncate">
+                  <p className="text-sm font-bold text-[#0B0F14] dark:text-[#F5F7FA] truncate">
                     {act.label}
                   </p>
                   {act.hint && (
-                    <p className="text-xs text-[#525E56] dark:text-[#9AA39C] truncate">
+                    <p className="text-xs text-[#526071] dark:text-[#8B97A6] truncate">
                       {act.hint}
                     </p>
                   )}

@@ -31,12 +31,28 @@ export function PWAStatusProvider({ children }: { children: ReactNode }) {
   const [isOnline, setIsOnline] = useState<boolean>(() =>
     typeof navigator !== 'undefined' ? navigator.onLine : true,
   );
+  const [justReconnected, setJustReconnected] = useState(false);
   const [pendingOperations, setPendingOperations] = useState<SyncOperation[]>([]);
   const [updateAvailable, setUpdateAvailable] = useState(false);
 
   useEffect(() => {
-    const onOnline = () => setIsOnline(true);
-    const onOffline = () => setIsOnline(false);
+    let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const onOnline = () => {
+      setIsOnline((prev) => {
+        if (!prev) {
+          setJustReconnected(true);
+          if (reconnectTimer) clearTimeout(reconnectTimer);
+          reconnectTimer = setTimeout(() => setJustReconnected(false), 3500);
+        }
+        return true;
+      });
+    };
+    const onOffline = () => {
+      if (reconnectTimer) clearTimeout(reconnectTimer);
+      setJustReconnected(false);
+      setIsOnline(false);
+    };
 
     window.addEventListener('online', onOnline);
     window.addEventListener('offline', onOffline);
@@ -68,6 +84,7 @@ export function PWAStatusProvider({ children }: { children: ReactNode }) {
     }
 
     return () => {
+      if (reconnectTimer) clearTimeout(reconnectTimer);
       window.removeEventListener('online', onOnline);
       window.removeEventListener('offline', onOffline);
       void swRegistration;
@@ -138,6 +155,7 @@ export function PWAStatusProvider({ children }: { children: ReactNode }) {
             exit={{ opacity: 0, y: -16 }}
             transition={{ duration: 0.18 }}
             role="status"
+            data-testid="offline-status-banner"
             className="fixed top-3 left-1/2 -translate-x-1/2 z-[65] max-w-[calc(100vw-2rem)] pt-safe"
           >
             <div className="glass-chrome-strong rounded-2xl px-3.5 py-2 flex items-center gap-2.5 border-amber-500/40">
@@ -152,6 +170,28 @@ export function PWAStatusProvider({ children }: { children: ReactNode }) {
                     ? `Offline — ${pendingOperations.length} change${pendingOperations.length === 1 ? '' : 's'} pending server confirmation`
                     : 'Offline Mode — Showing cached data. Edits wait for connection.'
                   : `${pendingOperations.length} action${pendingOperations.length === 1 ? '' : 's'} awaiting server confirmation`}
+              </p>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Brief Online Restored Indicator */}
+      <AnimatePresence>
+        {isOnline && justReconnected && pendingOperations.length === 0 && (
+          <motion.div
+            initial={{ opacity: 0, y: -16 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -16 }}
+            transition={{ duration: 0.18 }}
+            role="status"
+            data-testid="online-restored-banner"
+            className="fixed top-3 left-1/2 -translate-x-1/2 z-[65] max-w-[calc(100vw-2rem)] pt-safe"
+          >
+            <div className="glass-chrome-strong rounded-2xl px-3.5 py-2 flex items-center gap-2 border-emerald-500/40">
+              <span className="h-2 w-2 rounded-full bg-emerald-500 shrink-0" aria-hidden="true" />
+              <p className="text-xs font-medium text-[#0A0C10] dark:text-[#F5F7F5] whitespace-nowrap">
+                Back online — live sync resumed
               </p>
             </div>
           </motion.div>

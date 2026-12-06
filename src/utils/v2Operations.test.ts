@@ -6,8 +6,10 @@ import {
   computeChurnRiskMembers,
   computeGstTaxSplit,
   formatAttendanceMethodLabel,
+  formatGpsVerificationBadge,
   generateGstr1Csv,
   shiftExpiryByFreezeDays,
+  shouldAutoResumeFrozenMember,
 } from './gstReports.js';
 import type { Attendance, Member, Payment } from '../types/schema.js';
 
@@ -127,6 +129,21 @@ test('computeChurnRiskMembers prioritizes inactive + expiring members', () => {
 test('formatAttendanceMethodLabel, buildClassIcsContent, and computeCheckInStreak work accurately', () => {
   assert.equal(formatAttendanceMethodLabel('Geofence'), 'Digital Pass');
   assert.equal(formatAttendanceMethodLabel('Manual'), 'Front Desk');
+  assert.equal(formatGpsVerificationBadge({ checkInDistanceM: 12 }), 'GPS Geofence · 12m');
+  assert.equal(formatGpsVerificationBadge({}), 'GPS Geofence Pass');
+
+  assert.equal(
+    shouldAutoResumeFrozenMember({ status: 'paused', freezeUntil: '2026-12-05' }, '2026-12-05'),
+    true,
+  );
+  assert.equal(
+    shouldAutoResumeFrozenMember({ status: 'paused', freezeUntil: '2026-12-10' }, '2026-12-05'),
+    false,
+  );
+  assert.equal(
+    shouldAutoResumeFrozenMember({ status: 'active', freezeUntil: '2026-12-01' }, '2026-12-05'),
+    false,
+  );
 
   const ics = buildClassIcsContent(
     {

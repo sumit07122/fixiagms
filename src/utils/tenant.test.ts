@@ -13,12 +13,15 @@ import {
   countMonthlyAiPlans,
   formatCurrency,
   getDefaultRouteForRole,
+  getTenantWorkspaceMode,
+  hasProFeatureAccess,
   isBootstrappedSuperAdminEmail,
   isDesktopRole,
   isMobileRole,
   isTenantAccessBlocked,
   isTenantBillingExpired,
   isTenantSuspended,
+  isTrialExpiredReadOnly,
   isValidFirestoreId,
   slugifyGymName,
   validateNewGymInput,
@@ -302,3 +305,70 @@ test('calculatePtSplitAmounts splits fee accurately between trainer and gym', ()
 test('schema.ts contains zero Razorpay references', () => {
   assert.doesNotMatch(fs.readFileSync('src/types/schema.ts', 'utf8'), /razorpay/i);
 });
+
+test('getTenantWorkspaceMode and isTrialExpiredReadOnly distinguish active, trial_readonly, subscription_blocked, and suspended', () => {
+  const now = new Date('2026-12-20T10:00:00.000Z');
+  assert.equal(getTenantWorkspaceMode({ status: 'active', subscriptionStatus: 'active' }, now), 'active');
+  assert.equal(
+    getTenantWorkspaceMode(
+      {
+        status: 'active',
+        subscriptionStatus: 'trialing',
+        onboardingFeePaid: false,
+        trialEndsAt: '2026-12-18T10:00:00.000Z',
+      },
+      now,
+    ),
+    'trial_readonly',
+  );
+  assert.equal(
+    isTrialExpiredReadOnly(
+      {
+        status: 'active',
+        subscriptionStatus: 'trialing',
+        onboardingFeePaid: false,
+        trialEndsAt: '2026-12-18T10:00:00.000Z',
+      },
+      now,
+    ),
+    true,
+  );
+  assert.equal(
+    getTenantWorkspaceMode(
+      {
+        status: 'active',
+        subscriptionStatus: 'active',
+        onboardingFeePaid: true,
+        currentPeriodEnd: '2026-12-10T10:00:00.000Z',
+      },
+      now,
+    ),
+    'subscription_blocked',
+  );
+  assert.equal(getTenantWorkspaceMode({ status: 'suspended' }, now), 'suspended');
+});
+
+test('hasProFeatureAccess blocks Pro-only modules on Starter and respects explicit featureFlags overrides', () => {
+  const starterTenant = { saasPlan: 'starter' as const };
+  assert.equal(hasProFeatureAccess(starterTenant, 'erpFinance'), false);
+  assert.equal(hasProFeatureAccess(starterTenant, 'posStore'), false);
+  assert.equal(hasProFeatureAccess(starterTenant, 'multiBranch'), false);
+  assert.equal(hasProFeatureAccess(starterTenant, 'biometricBridge'), false);
+  // AI Coach is available on Starter (capped at 2 plans/month) unless explicitly toggled off
+  assert.equal(hasProFeatureAccess(starterTenant, 'aiCoach'), true);
+  assert.equal(
+    hasProFeatureAccess({ saasPlan: 'starter', featureFlags: { aiCoach: false } }, 'aiCoach'),
+    false,
+  );
+
+  const proTenant = { saasPlan: 'pro' as const };
+  assert.equal(hasProFeatureAccess(proTenant, 'erpFinance'), true);
+  assert.equal(hasProFeatureAccess(proTenant, 'posStore'), true);
+  assert.equal(hasProFeatureAccess(proTenant, 'multiBranch'), true);
+  assert.equal(hasProFeatureAccess(proTenant, 'biometricBridge'), true);
+  assert.equal(
+    hasProFeatureAccess({ saasPlan: 'pro', featureFlags: { erpFinance: false } }, 'erpFinance'),
+    false,
+  );
+});
+

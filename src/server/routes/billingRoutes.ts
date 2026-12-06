@@ -9,18 +9,22 @@ import {
   type Tenant,
 } from '../../types/schema.js';
 import {
-  SlidingWindowRateLimiter,
+  resolveSafeReturnUrl,
+  resolveTrustedAppBaseUrl,
+  sanitizePlainText,
   verifyCashfreeWebhookSignature,
 } from '../../utils/securityHelpers.js';
 import {
   computeSubscriptionCheckoutAmount,
   isTenantAccessBlocked,
 } from '../../utils/tenant.js';
+import { writeAuditLog } from '../auditLog.js';
 import {
   authenticateRequest,
   getAdminDb,
   type AuthenticatedUser,
 } from '../firebaseAdmin.js';
+import { assertNotInspectReadOnly } from '../inspectGuard.js';
 import { activateTenantSubscription } from '../payments/activateSubscription.js';
 import {
   createCashfreeOrder,
@@ -35,11 +39,19 @@ import {
   verifyUpiWebhookSignature,
   verifyUtrFormat,
 } from '../payments/upiGateway.js';
+import {
+  buildRateLimitExceededResponse,
+  enforceRateLimit,
+  RATE_LIMIT_POLICIES,
+  type DistributedRateLimitStore,
+} from '../rateLimit.js';
 
 export interface RouteContext {
   authHeader: string | string[] | undefined;
+  inspectSessionId?: string | string[];
   body?: unknown;
   query?: Record<string, string | string[] | undefined>;
+  ip?: string;
 }
 
 export interface RawWebhookContext {
@@ -50,6 +62,7 @@ export interface RawWebhookContext {
 export interface BillingRouteDeps {
   db?: Firestore;
   authenticate?: (authHeader: string | string[] | undefined) => Promise<AuthenticatedUser>;
+  rateLimitStore?: DistributedRateLimitStore;
   upiWebhookSecret?: string;
   cashfreeSecret?: string;
   cashfreeEnv?: 'sandbox' | 'production';
@@ -61,10 +74,9 @@ export interface BillingRouteDeps {
 
 export interface RouteResult {
   status: number;
+  headers?: Record<string, string>;
   body: unknown;
 }
-
-const contactRateLimiter = new SlidingWindowRateLimiter(5, 60_000);
 
 function headerValue(
   headers: Record<string, string | string[] | undefined>,
@@ -141,10 +153,17 @@ function getTargetTenantId(actor: AuthenticatedUser, bodyOrQueryTenant?: unknown
   return actor.tenantId;
 }
 
+const CreateUpiOrderSchema = z.object({
+  tenantId: z.string().trim().min(2).max(128).optional(),
+});
+
 export async function handleCreateUpiOrder(
   ctx: RouteContext,
   deps?: BillingRouteDeps,
 ): Promise<RouteResult> {
+  const inspectErr = assertNotInspectReadOnly(ctx);
+  if (inspectErr) return inspectErr;
+
   const { actor, error } = await resolveActor(ctx.authHeader, deps);
   if (error || !actor) return error!;
 
@@ -152,11 +171,13 @@ export async function handleCreateUpiOrder(
     return { status: 403, body: { error: 'Only gym owners can initiate subscription payments.' } };
   }
 
+  const parsed = CreateUpiOrderSchema.safeParse(ctx.body ?? {});
+  if (!parsed.success) {
+    return { status: 400, body: { error: 'Invalid subscription order request payload.' } };
+  }
+
   const db = deps?.db ?? getAdminDb();
-  const bodyObj = (ctx.body && typeof ctx.body === 'object' ? ctx.body : {}) as {
-    tenantId?: string;
-  };
-  const targetTenantId = getTargetTenantId(actor, bodyObj.tenantId);
+  const targetTenantId = getTargetTenantId(actor, parsed.data.tenantId);
 
   if (!targetTenantId) {
     return { status: 400, body: { error: 'No gym workspace is linked to this account.' } };
@@ -255,11 +276,29 @@ export async function handleVerifyUpiUtr(
   ctx: RouteContext,
   deps?: BillingRouteDeps,
 ): Promise<RouteResult> {
+  const inspectErr = assertNotInspectReadOnly(ctx);
+  if (inspectErr) return inspectErr;
+
   const { actor, error } = await resolveActor(ctx.authHeader, deps);
   if (error || !actor) return error!;
 
   if (actor.role !== 'owner' && actor.role !== 'super_admin') {
     return { status: 403, body: { error: 'Only gym owners can submit payment UTRs.' } };
+  }
+
+  const db = deps?.db ?? getAdminDb();
+  const now = (deps?.now ?? (() => new Date()))();
+
+  const utrRate = await enforceRateLimit({
+    policy: RATE_LIMIT_POLICIES.utrSubmit,
+    userId: actor.uid,
+    ip: ctx.ip,
+    db,
+    store: deps?.rateLimitStore,
+    nowMs: now.getTime(),
+  });
+  if (!utrRate.allowed) {
+    return buildRateLimitExceededResponse(utrRate, 'Too many UTR verification attempts');
   }
 
   const parsed = VerifyUtrSchema.safeParse(ctx.body);
@@ -275,8 +314,6 @@ export async function handleVerifyUpiUtr(
     };
   }
 
-  const db = deps?.db ?? getAdminDb();
-  const now = (deps?.now ?? (() => new Date()))();
   const isoNow = now.toISOString();
   const orderRef = db.collection('saasPayments').doc(parsed.data.orderId);
   const lockRef = db.collection('utrLocks').doc(`saas_${cleanUtr}`);
@@ -346,13 +383,19 @@ export async function handleVerifyUpiUtr(
 
       tx.set(lockRef, {
         orderId: parsed.data.orderId,
+        paymentId: parsed.data.orderId,
         utr: cleanUtr,
         tenantId: order.tenantId,
+        lockedByUid: actor.uid,
+        status: 'pending_verification',
+        amountInr: order.amountInr,
         lockedAt: Timestamp.fromDate(now),
+        createdAt: isoNow,
       });
       tx.update(orderRef, {
         utr: cleanUtr,
         status: 'pending_verification',
+        rejectionReason: null,
         submittedByUid: actor.uid,
         submittedAt: isoNow,
       });
@@ -460,6 +503,10 @@ export async function handleUpiWebhook(
   }
 }
 
+const BillingStatusQuerySchema = z.object({
+  tenantId: z.string().trim().min(2).max(128).optional(),
+});
+
 export async function handleBillingStatus(
   ctx: RouteContext,
   deps?: BillingRouteDeps,
@@ -467,11 +514,17 @@ export async function handleBillingStatus(
   const { actor, error } = await resolveActor(ctx.authHeader, deps);
   if (error || !actor) return error!;
 
-  const queryTenant = ctx.query?.tenantId;
-  const targetTenantId = getTargetTenantId(
-    actor,
-    Array.isArray(queryTenant) ? queryTenant[0] : queryTenant,
-  );
+  const rawQueryTenant = Array.isArray(ctx.query?.tenantId)
+    ? ctx.query?.tenantId[0]
+    : ctx.query?.tenantId;
+  const parsedQuery = BillingStatusQuerySchema.safeParse({
+    tenantId: rawQueryTenant?.trim() || undefined,
+  });
+  if (!parsedQuery.success) {
+    return { status: 400, body: { error: 'Invalid tenantId query parameter.' } };
+  }
+
+  const targetTenantId = getTargetTenantId(actor, parsedQuery.data.tenantId);
   if (!targetTenantId) {
     return { status: 400, body: { error: 'No gym workspace linked to account.' } };
   }
@@ -527,10 +580,20 @@ export async function handleBillingStatus(
   };
 }
 
+const CreateCashfreeOrderSchema = z.object({
+  tenantId: z.string().trim().min(2).max(128).optional(),
+  returnUrl: z.string().trim().max(500).optional(),
+  returnOrigin: z.string().trim().max(240).optional(),
+  phone: z.string().trim().max(30).optional(),
+});
+
 export async function handleCreateCashfreeOrder(
   ctx: RouteContext,
   deps?: BillingRouteDeps,
 ): Promise<RouteResult> {
+  const inspectErr = assertNotInspectReadOnly(ctx);
+  if (inspectErr) return inspectErr;
+
   const { actor, error } = await resolveActor(ctx.authHeader, deps);
   if (error || !actor) return error!;
 
@@ -546,13 +609,13 @@ export async function handleCreateCashfreeOrder(
     };
   }
 
+  const parsed = CreateCashfreeOrderSchema.safeParse(ctx.body ?? {});
+  if (!parsed.success) {
+    return { status: 400, body: { error: 'Invalid Cashfree checkout request payload.' } };
+  }
+  const bodyObj = parsed.data;
+
   const db = deps?.db ?? getAdminDb();
-  const bodyObj = (ctx.body && typeof ctx.body === 'object' ? ctx.body : {}) as {
-    tenantId?: string;
-    returnUrl?: string;
-    returnOrigin?: string;
-    phone?: string;
-  };
   const targetTenantId = getTargetTenantId(actor, bodyObj.tenantId);
   if (!targetTenantId) {
     return { status: 400, body: { error: 'No gym workspace linked to account.' } };
@@ -573,14 +636,13 @@ export async function handleCreateCashfreeOrder(
 
   const { amountInr, paymentType } = computeSubscriptionCheckoutAmount(tenant);
   const orderId = generateOrderId('FIXCF');
-  const appBaseUrl =
-    bodyObj.returnOrigin?.trim().replace(/\/$/, '') ||
-    process.env.PUBLIC_APP_URL?.trim().replace(/\/$/, '') ||
-    process.env.APP_URL?.trim().replace(/\/$/, '') ||
-    'https://gms.fixia.in';
-  const returnUrl =
-    bodyObj.returnUrl || `${appBaseUrl}/owner/subscription?cf_order_id=${orderId}`;
-  const notifyUrl = `${appBaseUrl}/api/webhooks/cashfree`;
+  const trustedBaseUrl = resolveTrustedAppBaseUrl();
+  const returnUrl = resolveSafeReturnUrl(
+    bodyObj.returnUrl,
+    trustedBaseUrl,
+    `/owner/subscription?cf_order_id=${orderId}`,
+  );
+  const notifyUrl = `${trustedBaseUrl}/api/webhooks/cashfree`;
 
   const createFn = deps?.createCashfreeOrderFn ?? createCashfreeOrder;
   const cfOrder = await createFn({
@@ -633,20 +695,25 @@ export async function handleCreateCashfreeOrder(
   };
 }
 
+const CashfreeVerifySchema = z.object({
+  orderId: z.string().trim().min(3).max(80),
+});
+
 export async function handleCashfreeVerify(
   ctx: RouteContext,
   deps?: BillingRouteDeps,
 ): Promise<RouteResult> {
+  const inspectErr = assertNotInspectReadOnly(ctx);
+  if (inspectErr) return inspectErr;
+
   const { actor, error } = await resolveActor(ctx.authHeader, deps);
   if (error || !actor) return error!;
 
-  const bodyObj = (ctx.body && typeof ctx.body === 'object' ? ctx.body : {}) as {
-    orderId?: string;
-  };
-  const orderId = bodyObj.orderId?.trim();
-  if (!orderId) {
+  const parsed = CashfreeVerifySchema.safeParse(ctx.body);
+  if (!parsed.success) {
     return { status: 400, body: { error: 'orderId is required.' } };
   }
+  const orderId = parsed.data.orderId;
 
   const db = deps?.db ?? getAdminDb();
   const orderSnap = await db.collection('saasPayments').doc(orderId).get();
@@ -795,6 +862,9 @@ export async function handleSuperAdminReviewUtr(
   ctx: RouteContext,
   deps?: BillingRouteDeps,
 ): Promise<RouteResult> {
+  const inspectErr = assertNotInspectReadOnly(ctx);
+  if (inspectErr) return inspectErr;
+
   const { actor, error } = await resolveActor(ctx.authHeader, deps);
   if (error || !actor) return error!;
 
@@ -819,6 +889,7 @@ export async function handleSuperAdminReviewUtr(
 
   const order = orderSnap.data() as SaasPayment;
 
+  const reviewNow = (deps?.now ?? (() => new Date()))();
   if (parsed.data.decision === 'approve') {
     try {
       const result = await activateTenantSubscription({
@@ -826,21 +897,48 @@ export async function handleSuperAdminReviewUtr(
         orderId: parsed.data.orderId,
         gatewayPaymentRef: order.utr || parsed.data.orderId,
         verifiedBy: actor.uid,
-        now: deps?.now?.(),
+        verifiedByEmail: actor.email,
+        verifiedByName: actor.name ?? actor.email,
+        now: reviewNow,
       });
+      if (!result.alreadyPaid) {
+        await writeAuditLog(
+          {
+            actorUid: actor.uid,
+            actorEmail: actor.email,
+            actorRole: actor.role,
+            action: 'SAAS_UTR_APPROVED',
+            targetTenantId: order.tenantId,
+            targetEntityId: parsed.data.orderId,
+            details: {
+              utr: order.utr ?? null,
+              amountInr: result.amountInr,
+              verifiedBy: actor.uid,
+              verifiedByEmail: actor.email,
+              verifiedAt: result.verifiedAt ?? reviewNow.toISOString(),
+            },
+            ip: ctx.ip ?? null,
+          },
+          { db, now: reviewNow },
+        );
+      }
       return { status: 200, body: { ok: true, decision: 'approve', ...result } };
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Cannot activate payment.';
+      const lower = msg.toLowerCase();
       return {
-        status: msg.toLowerCase().includes('suspended') ? 403 : 400,
+        status: lower.includes('suspended') ? 403 : lower.includes('already been used') ? 409 : 400,
         body: { error: msg },
       };
     }
   }
 
-  const isoNow = (deps?.now ?? (() => new Date()))().toISOString();
+  const isoNow = reviewNow.toISOString();
+  const reason =
+    sanitizePlainText(parsed.data.rejectionReason || '', 240) ||
+    'UTR not matched in bank statement.';
   try {
-    await db.runTransaction(async (tx) => {
+    const rejectResult = await db.runTransaction(async (tx) => {
       const snap = await tx.get(orderRef);
       if (!snap.exists) {
         throw new Error('NOT_FOUND:SaaS payment order not found.');
@@ -849,34 +947,102 @@ export async function handleSuperAdminReviewUtr(
       if (liveOrder.status === 'paid') {
         throw new Error('CONFLICT:Paid orders cannot be marked rejected.');
       }
+      if (liveOrder.status === 'rejected') {
+        return {
+          alreadyRejected: true,
+          utr: liveOrder.utr ?? null,
+          amountInr: Number(liveOrder.amountInr) || 0,
+          rejectionReason: liveOrder.rejectionReason ?? reason,
+        };
+      }
+
+      const candidateUtr = liveOrder.utr?.trim() || null;
+      const lockRef = candidateUtr ? db.collection('utrLocks').doc(`saas_${candidateUtr}`) : null;
+      const lockSnap = lockRef ? await tx.get(lockRef) : null;
+      const prevLock = lockSnap?.exists ? (lockSnap.data() as Record<string, unknown>) : undefined;
+
       tx.update(orderRef, {
         status: 'rejected',
         verifiedBy: actor.uid,
-        rejectionReason:
-          parsed.data.rejectionReason?.trim() || 'UTR not matched in bank statement.',
+        verifiedByEmail: actor.email,
+        verifiedByName: actor.name ?? actor.email,
+        verifiedAmount: Number(liveOrder.amountInr) || 0,
+        rejectionReason: reason,
         paidAt: null,
         verifiedAt: isoNow,
       });
+
+      if (lockRef && candidateUtr) {
+        tx.set(lockRef, {
+          orderId: parsed.data.orderId,
+          paymentId: parsed.data.orderId,
+          utr: candidateUtr,
+          tenantId: liveOrder.tenantId,
+          lockedByUid:
+            (typeof prevLock?.lockedByUid === 'string' && prevLock.lockedByUid) ||
+            liveOrder.submittedByUid ||
+            actor.uid,
+          status: 'rejected',
+          amountInr: Number(liveOrder.amountInr) || 0,
+          verifiedBy: actor.uid,
+          verifiedByEmail: actor.email,
+          verifiedAt: isoNow,
+          rejectionReason: reason,
+          createdAt: (typeof prevLock?.createdAt === 'string' && prevLock.createdAt) || isoNow,
+        });
+      }
+
+      return {
+        alreadyRejected: false,
+        utr: candidateUtr,
+        amountInr: Number(liveOrder.amountInr) || 0,
+        rejectionReason: reason,
+      };
     });
+
+    if (!rejectResult.alreadyRejected) {
+      await writeAuditLog(
+        {
+          actorUid: actor.uid,
+          actorEmail: actor.email,
+          actorRole: actor.role,
+          action: 'SAAS_UTR_REJECTED',
+          targetTenantId: order.tenantId,
+          targetEntityId: parsed.data.orderId,
+          details: {
+            utr: rejectResult.utr,
+            amountInr: rejectResult.amountInr,
+            verifiedBy: actor.uid,
+            verifiedByEmail: actor.email,
+            verifiedAt: isoNow,
+            rejectionReason: rejectResult.rejectionReason,
+          },
+          ip: ctx.ip ?? null,
+        },
+        { db, now: reviewNow },
+      );
+    }
+
+    return {
+      status: 200,
+      body: {
+        ok: true,
+        decision: 'reject',
+        orderId: parsed.data.orderId,
+        alreadyRejected: rejectResult.alreadyRejected,
+        rejectionReason: rejectResult.rejectionReason,
+      },
+    };
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'Unable to reject order.';
     if (msg.startsWith('NOT_FOUND:')) {
       return { status: 404, body: { error: msg.replace('NOT_FOUND:', '') } };
     }
     if (msg.startsWith('CONFLICT:')) {
-      return { status: 400, body: { error: msg.replace('CONFLICT:', '') } };
+      return { status: 409, body: { error: msg.replace('CONFLICT:', '') } };
     }
     return { status: 400, body: { error: msg } };
   }
-
-  return {
-    status: 200,
-    body: {
-      ok: true,
-      decision: 'reject',
-      orderId: parsed.data.orderId,
-    },
-  };
 }
 
 const PublicContactSchema = z.object({
@@ -896,13 +1062,19 @@ export async function handlePublicContactSubmit(
   ctx: { body: unknown; ip?: string },
   deps?: BillingRouteDeps,
 ): Promise<RouteResult> {
+  const db = deps?.db ?? getAdminDb();
+  const now = (deps?.now ?? (() => new Date()))();
   const clientIp = ctx.ip || 'unknown';
-  const rate = contactRateLimiter.check(clientIp);
+
+  const rate = await enforceRateLimit({
+    policy: RATE_LIMIT_POLICIES.leadCapture,
+    ip: clientIp,
+    db,
+    store: deps?.rateLimitStore,
+    nowMs: now.getTime(),
+  });
   if (!rate.allowed) {
-    return {
-      status: 429,
-      body: { error: `Too many submissions. Please try again in ${rate.retryAfterSec}s.` },
-    };
+    return buildRateLimitExceededResponse(rate, 'Too many submissions');
   }
 
   const parsed = PublicContactSchema.safeParse(ctx.body);
@@ -914,27 +1086,27 @@ export async function handlePublicContactSubmit(
   }
 
   const data = parsed.data;
-  const ownerName = (data.ownerName || data.name || '').trim();
+  const ownerName = sanitizePlainText(data.ownerName || data.name || '', 100);
   if (ownerName.length < 2) {
     return { status: 400, body: { error: 'Please provide your name.' } };
   }
 
-  const db = deps?.db ?? getAdminDb();
-  const now = (deps?.now ?? (() => new Date()))();
   const isoNow = now.toISOString();
   const inquiryId = generateOrderId('INQ');
+  const cleanCity = sanitizePlainText(data.city || '', 80);
+  const cleanNotes = sanitizePlainText(data.notes || data.message || '', 900);
   const noteParts = [
-    data.city ? `City: ${data.city}` : null,
-    data.notes || data.message || null,
+    cleanCity ? `City: ${cleanCity}` : null,
+    cleanNotes || null,
   ].filter(Boolean);
 
   const inquiry: Omit<OnboardingInquiry, 'id'> = {
-    gymName: data.gymName,
+    gymName: sanitizePlainText(data.gymName, 120),
     ownerName,
-    city: (data.city || '').trim(),
-    email: data.email,
-    phone: data.phone,
-    memberScale: data.memberScale || data.memberCountRange || '1-100',
+    city: cleanCity,
+    email: data.email.trim().toLowerCase(),
+    phone: sanitizePlainText(data.phone, 24),
+    memberScale: sanitizePlainText(data.memberScale || data.memberCountRange || '1-100', 60),
     notes: noteParts.join(' | ') || null,
     status: 'new',
     createdAt: isoNow,

@@ -2,56 +2,96 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 @theme {
-  --font-display: "Lexend", system-ui, -apple-system, sans-serif;
-  --font-sans: "DM Sans", system-ui, -apple-system, sans-serif;
+  --font-display: "Bricolage Grotesque", "DM Sans", "Noto Sans Devanagari", system-ui, -apple-system, sans-serif;
+  --font-sans: "DM Sans", "Noto Sans Devanagari", system-ui, -apple-system, sans-serif;
   --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
 
-  /* FIXIA Core Brand Identity Tokens */
-  --color-brand-obsidian: #080B0A;
-  --color-brand-dark-bg: #0A0C10;
-  --color-brand-surface: #151A18;
-  --color-brand-elevated: #242B27;
-  --color-brand-lime: #82CB15;
-  --color-brand-green: #20D477;
-  --color-brand-white: #F5F7F5;
-  --color-brand-muted: #9AA39C;
+  /* FIXIA Core Brand Identity Tokens — Volt Lime + Ink Neutral */
+  --color-brand-obsidian: #0B0F14;
+  --color-brand-dark-bg: #11171F;
+  --color-brand-surface: #11171F;
+  --color-brand-elevated: #1A222C;
+  --color-brand-lime: #C6FF3D;
+  --color-brand-lime-hover: #A8E01F;
+  --color-brand-lime-deep: #7FB000;
+  --color-brand-green: #22C55E;
+  --color-brand-white: #F5F7FA;
+  --color-brand-muted: #8B97A6;
   --color-brand-whatsapp: #25D366;
 }
 
 :root {
   color-scheme: light;
-  --fixia-canvas: #EEF2EF;
-  --fixia-bg: #F5F7F5;
+  /* Blueprint Core Tokens */
+  --brand-500: #C6FF3D;
+  --brand-600: #A8E01F;
+  --brand-700: #7FB000;
+  --ink-950: #0B0F14;
+  --ink-900: #11171F;
+  --ink-800: #1A222C;
+  --ink-700: #26313E;
+  --ink-50: #F5F7FA;
+  --ink-100: #E7ECF1;
+
+  /* Role-Specific Portal Accents */
+  --role-super: #7C5CFF;
+  --role-owner: #C6FF3D;
+  --role-trainer: #FF8A3D;
+  --role-member: #3DD6FF;
+  --portal-accent: var(--role-owner);
+  --portal-accent-fg: #0B0F14;
+
+  /* Light Mode Surface Tokens */
+  --fixia-canvas: #F5F7FA;
+  --fixia-bg: #F9FAFC;
   --fixia-surface: #FFFFFF;
-  --fixia-elevated: #E8EEEA;
-  --fixia-glass: rgba(255, 255, 255, 0.78);
-  --fixia-glass-strong: rgba(255, 255, 255, 0.90);
-  --fixia-glass-border: rgba(10, 12, 16, 0.08);
-  --fixia-border: rgba(10, 12, 16, 0.09);
-  --fixia-specular: rgba(255, 255, 255, 0.85);
-  --fixia-ink: #0A0C10;
-  --fixia-muted: #525E56;
-  --fixia-lime-text: #4D7C0F;
-  --fixia-shadow-glass: 0 12px 32px -12px rgba(8, 11, 10, 0.12), 0 2px 6px rgba(8, 11, 10, 0.05);
-  --fixia-shadow-card: 0 2px 10px -2px rgba(8, 11, 10, 0.05);
+  --fixia-elevated: #E7ECF1;
+  --fixia-glass: rgba(255, 255, 255, 0.86);
+  --fixia-glass-strong: rgba(255, 255, 255, 0.94);
+  --fixia-glass-border: rgba(11, 15, 20, 0.09);
+  --fixia-border: rgba(11, 15, 20, 0.09);
+  --fixia-specular: rgba(255, 255, 255, 0.94);
+  --fixia-ink: #0B0F14;
+  --fixia-muted: #526071;
+  --fixia-lime-text: #446E0B;
+  --fixia-shadow-glass: 0 12px 32px -12px rgba(11, 15, 20, 0.1);
+  --fixia-shadow-card: 0 1px 2px rgba(11, 15, 20, 0.05);
 }
 
 .dark {
   color-scheme: dark;
-  --fixia-canvas: #080B0A;
-  --fixia-bg: #0A0C10;
-  --fixia-surface: #151A18;
-  --fixia-elevated: #242B27;
-  --fixia-glass: rgba(21, 26, 24, 0.72);
-  --fixia-glass-strong: rgba(21, 26, 24, 0.88);
-  --fixia-glass-border: rgba(245, 247, 245, 0.09);
-  --fixia-border: rgba(245, 247, 245, 0.08);
-  --fixia-specular: rgba(255, 255, 255, 0.14);
-  --fixia-ink: #F5F7F5;
-  --fixia-muted: #9AA39C;
-  --fixia-lime-text: #82CB15;
-  --fixia-shadow-glass: 0 18px 44px -14px rgba(0, 0, 0, 0.65), 0 2px 10px rgba(0, 0, 0, 0.35);
-  --fixia-shadow-card: 0 6px 20px -6px rgba(0, 0, 0, 0.45);
+  --fixia-canvas: #0B0F14;
+  --fixia-bg: #11171F;
+  --fixia-surface: #11171F;
+  --fixia-elevated: #1A222C;
+  --fixia-glass: rgba(17, 23, 31, 0.8);
+  --fixia-glass-strong: rgba(17, 23, 31, 0.92);
+  --fixia-glass-border: rgba(245, 247, 250, 0.1);
+  --fixia-border: rgba(245, 247, 250, 0.09);
+  --fixia-specular: rgba(255, 255, 255, 0.12);
+  --fixia-ink: #F5F7FA;
+  --fixia-muted: #8B97A6;
+  --fixia-lime-text: #C6FF3D;
+  --fixia-shadow-glass: 0 20px 48px -16px rgba(0, 0, 0, 0.72);
+  --fixia-shadow-card: 0 1px 3px rgba(0, 0, 0, 0.42);
+}
+
+/* Portal Identity Scoping */
+[data-portal="super_admin"] {
+  --portal-accent: var(--role-super);
+  --portal-accent-fg: #FFFFFF;
+}
+[data-portal="owner"] {
+  --portal-accent: var(--role-owner);
+  --portal-accent-fg: #0B0F14;
+}
+[data-portal="trainer"] {
+  --portal-accent: var(--role-trainer);
+  --portal-accent-fg: #0B0F14;
+}
+[data-portal="member"] {
+  --portal-accent: var(--role-member);
+  --portal-accent-fg: #0B0F14;
 }
 
 @layer base {
@@ -72,6 +112,7 @@
   h1, h2, h3, h4 {
     font-family: var(--font-display);
     text-wrap: balance;
+    letter-spacing: -0.025em;
   }
 
   .tabular-nums {
@@ -79,21 +120,19 @@
   }
 }
 
-/* Apple / visionOS Liquid Glass Chrome — Reserved for nav, docks, modals, highlights */
+/* Apple Liquid Glass Chrome — Blur <= 16px with low-end Android & reduced-transparency fallbacks */
 .glass-chrome {
   background: var(--fixia-glass);
-  backdrop-filter: blur(20px) saturate(165%);
-  -webkit-backdrop-filter: blur(20px) saturate(165%);
+  backdrop-filter: blur(14px) saturate(145%);
+  -webkit-backdrop-filter: blur(14px) saturate(145%);
   border: 1px solid var(--fixia-glass-border);
-  box-shadow:
-    inset 0 1px 0 0 var(--fixia-specular),
-    var(--fixia-shadow-glass);
+  box-shadow: inset 0 1px 0 0 var(--fixia-specular);
 }
 
 .glass-chrome-strong {
   background: var(--fixia-glass-strong);
-  backdrop-filter: blur(24px) saturate(180%);
-  -webkit-backdrop-filter: blur(24px) saturate(180%);
+  backdrop-filter: blur(16px) saturate(155%);
+  -webkit-backdrop-filter: blur(16px) saturate(155%);
   border: 1px solid var(--fixia-glass-border);
   box-shadow:
     inset 0 1px 0 0 var(--fixia-specular),
@@ -102,19 +141,53 @@
 
 .glass-card {
   background: var(--fixia-glass);
-  backdrop-filter: blur(16px) saturate(150%);
-  -webkit-backdrop-filter: blur(16px) saturate(150%);
+  backdrop-filter: blur(12px) saturate(135%);
+  -webkit-backdrop-filter: blur(12px) saturate(135%);
   border: 1px solid var(--fixia-glass-border);
-  box-shadow:
-    inset 0 1px 0 0 var(--fixia-specular),
-    var(--fixia-shadow-card);
+  box-shadow: inset 0 1px 0 0 var(--fixia-specular);
 }
 
-/* Crisp Solid Operational Surface — Reserved for tables, forms, ledgers, dense lists */
+@media (prefers-reduced-transparency: reduce) {
+  .glass-chrome,
+  .glass-chrome-strong,
+  .glass-card {
+    background: var(--fixia-surface);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+}
+
+@supports not (backdrop-filter: blur(1px)) {
+  .glass-chrome,
+  .glass-chrome-strong,
+  .glass-card {
+    background: var(--fixia-surface);
+  }
+}
+
+/* Low-End Android / Lite Performance Mode — eliminates expensive backdrop-filter GPU compositing */
+[data-perf="lite"] .glass-chrome,
+[data-perf="lite"] .glass-chrome-strong,
+[data-perf="lite"] .glass-card {
+  background: var(--fixia-surface);
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  box-shadow: var(--fixia-shadow-card);
+}
+
+[data-perf="lite"] .animate-pass-pulse {
+  animation: none !important;
+}
+
+[data-perf="lite"] .fixia-hero-glow,
+[data-perf="lite"] .fixia-ambient-canvas {
+  background-image: none;
+}
+
+/* Crisp Architectural Surface — Single 1px border, fintech clarity */
 .solid-surface {
   background-color: var(--fixia-surface);
   border: 1px solid var(--fixia-border);
-  box-shadow: var(--fixia-shadow-card);
 }
 
 .solid-elevated {
@@ -122,46 +195,55 @@
   border: 1px solid var(--fixia-border);
 }
 
-/* Subtle Lime Ambient Atmosphere */
+/* Subtle Volt & Role Ambient Atmosphere */
 .fixia-hero-glow {
   background:
     radial-gradient(
-      ellipse 56% 52% at 32% 42%,
-      rgba(130, 203, 21, 0.22),
-      transparent 70%
-    ),
-    radial-gradient(
-      ellipse 46% 48% at 78% 58%,
-      rgba(32, 212, 119, 0.16),
+      ellipse 52% 45% at 30% 45%,
+      rgba(198, 255, 61, 0.13),
       transparent 72%
     ),
     radial-gradient(
-      ellipse 68% 42% at 50% 50%,
-      rgba(130, 203, 21, 0.12),
-      transparent 76%
+      ellipse 42% 40% at 75% 55%,
+      rgba(61, 214, 255, 0.08),
+      transparent 74%
     );
 }
 
 .fixia-ambient-canvas {
   background-image:
     radial-gradient(
-      ellipse 60% 35% at 75% -10%,
-      rgba(130, 203, 21, 0.08),
+      ellipse 55% 28% at 75% -8%,
+      rgba(198, 255, 61, 0.055),
       transparent 70%
-    ),
-    radial-gradient(
-      ellipse 45% 30% at 10% -5%,
-      rgba(32, 212, 119, 0.06),
-      transparent 68%
     );
   background-repeat: no-repeat;
 }
 
 .fixia-grid-bg {
   background-image:
-    linear-gradient(to right, rgba(130, 203, 21, 0.045) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(130, 203, 21, 0.045) 1px, transparent 1px);
-  background-size: 40px 40px;
+    linear-gradient(to right, rgba(198, 255, 61, 0.04) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(198, 255, 61, 0.04) 1px, transparent 1px);
+  background-size: 48px 48px;
+}
+
+/* Circular Digital Pass Radar & Pulse Keyframes */
+@keyframes fixiaRadarSpin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+@keyframes fixiaPassPulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(198, 255, 61, 0.35), 0 18px 42px -12px rgba(198, 255, 61, 0.35); }
+  50% { box-shadow: 0 0 0 14px rgba(198, 255, 61, 0), 0 22px 48px -10px rgba(198, 255, 61, 0.45); }
+}
+
+.animate-radar-spin {
+  animation: fixiaRadarSpin 2.2s linear infinite;
+}
+
+.animate-pass-pulse {
+  animation: fixiaPassPulse 2.4s ease-in-out infinite;
 }
 
 /* Safe-Area Insets for Native-Grade Mobile PWA */

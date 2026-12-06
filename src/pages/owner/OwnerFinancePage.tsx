@@ -25,7 +25,8 @@ import type {
 } from '../../types/schema';
 import { computeCurrentMonthRevenue, formatLocalDateIso } from '../../utils/gymOperations';
 import { loadLocalErpSnapshot, patchLocalErpSnapshot } from '../../utils/erpLocalStore';
-import { formatCurrency } from '../../utils/tenant';
+import { formatCurrency, hasProFeatureAccess, isTrialExpiredReadOnly } from '../../utils/tenant';
+import { ProFeatureGateCard } from '../../components/billing/ProFeatureGateCard';
 import {
   FilterBar,
   LoadingSkeleton,
@@ -36,9 +37,19 @@ import {
 type FinanceTab = 'pnl' | 'pt' | 'emi' | 'pos';
 
 export function OwnerFinancePage() {
-  const { firebaseUser, tenant, tenantId, inspectTenantId, isDevPreviewSession } = useAuth();
+  const {
+    firebaseUser,
+    tenant,
+    tenantId,
+    inspectTenantId,
+    inspectSession,
+    isInspectReadOnly,
+    isDevPreviewSession,
+    realRole,
+  } = useAuth();
   const { members, payments } = useOutletContext<OwnerOutletContext>();
   const currency = tenant?.currency ?? 'INR';
+  const hasErpAccess = hasProFeatureAccess(tenant, 'erpFinance');
 
   const [activeTab, setActiveTab] = useState<FinanceTab>('pnl');
   const [loading, setLoading] = useState(true);
@@ -99,6 +110,10 @@ export function OwnerFinancePage() {
   }, [activeStoreTenantId]);
 
   const loadErp = useCallback(async () => {
+    if (!hasErpAccess) {
+      setLoading(false);
+      return;
+    }
     if (isDevPreviewSession) {
       hydrateFromLocalErp();
       setLoading(false);
@@ -177,6 +192,12 @@ export function OwnerFinancePage() {
     body: Record<string, unknown>,
     localFallback: () => void,
   ) => {
+    if (isInspectReadOnly) {
+      throw new Error('Read & Assist Only: Super-admin inspection blocks edits.');
+    }
+    if (isTrialExpiredReadOnly(tenant)) {
+      throw new Error('14-Day Free Trial ended. Upgrade your Fixia plan to resume ERP edits.');
+    }
     if (!firebaseUser) {
       localFallback();
       return;
@@ -188,6 +209,7 @@ export function OwnerFinancePage() {
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${token}`,
+          ...(inspectSession?.sessionId ? { 'X-Inspect-Session-Id': inspectSession.sessionId } : {}),
         },
         body: JSON.stringify({
           ...body,
@@ -234,6 +256,12 @@ export function OwnerFinancePage() {
       setExpenses(next.expenses);
     };
     try {
+      if (isInspectReadOnly) {
+        throw new Error('Read & Assist Only: Super-admin inspection blocks edits.');
+      }
+      if (isTrialExpiredReadOnly(tenant)) {
+        throw new Error('14-Day Free Trial ended. Upgrade your Fixia plan to resume ERP edits.');
+      }
       if (isDevPreviewSession) {
         applyLocal();
       } else {
@@ -580,6 +608,23 @@ export function OwnerFinancePage() {
       setBusy(false);
     }
   };
+
+  if (!hasErpAccess) {
+    return (
+      <div className="space-y-6">
+        <PageHeader
+          eyebrow="Financial ERP · Real-Time P&L & Retail Counter"
+          title="Finance, PT Payroll, EMIs & POS Store"
+          subtitle="Track club expenses, trainer PT commission settlements, installment schedules, and shake bar POS."
+        />
+        <ProFeatureGateCard
+          feature="erpFinance"
+          canUpgrade={realRole === 'owner' || realRole === 'super_admin'}
+          currentPlanLabel={tenant?.saasPlan === 'starter' ? 'Starter Plan' : 'Current Plan'}
+        />
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6">

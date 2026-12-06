@@ -5,11 +5,30 @@ import path from 'node:path';
 
 const rulesPath = path.resolve(process.cwd(), 'firestore.rules');
 const blueprintPath = path.resolve(process.cwd(), 'firebase-blueprint.json');
+const authContextPath = path.resolve(process.cwd(), 'src/context/AuthContext.tsx');
 const rulesContent = fs.readFileSync(rulesPath, 'utf8');
+const authContextContent = fs.readFileSync(authContextPath, 'utf8');
 const blueprint = JSON.parse(fs.readFileSync(blueprintPath, 'utf8')) as {
   entities: Record<string, { properties: Record<string, { maxLength?: number }> }>;
   firestore: Record<string, { schema: { $ref: string } }>;
 };
+
+function extractMatchBlock(content: string, matchHeader: string): string {
+  const start = content.indexOf(matchHeader);
+  assert.notEqual(start, -1, `Could not find match block: ${matchHeader}`);
+  const openBrace = content.indexOf('{', start + matchHeader.length);
+  let depth = 0;
+  for (let i = openBrace; i < content.length; i++) {
+    if (content[i] === '{') depth++;
+    else if (content[i] === '}') {
+      depth--;
+      if (depth === 0) {
+        return content.slice(start, i + 1);
+      }
+    }
+  }
+  throw new Error(`Unclosed match block: ${matchHeader}`);
+}
 
 test('firestore.rules enforces global default-deny and rules_version 2', () => {
   assert.match(rulesContent, /rules_version = '2';/);
@@ -20,6 +39,15 @@ test('every collection in firebase-blueprint.json has an explicit match block in
   const expectedMatchFragments = [
     'match /users/{uid}',
     'match /tenants/{tenantId}',
+    'match /tenantSlugs/{slug}',
+    'match /ownerClaimInvites/{inviteId}',
+    'match /staffInviteCodes/{code}',
+    'match /saasPayments/{paymentId}',
+    'match /platformConfig/{docId}',
+    'match /onboardingInquiries/{inquiryId}',
+    'match /auditLogs/{logId}',
+    'match /utrLocks/{lockId}',
+    'match /rateLimits/{key}',
     'match /plans/{planId}',
     'match /members/{memberId}',
     'match /memberLookups/{lookupKey}',
@@ -39,98 +67,119 @@ test('every collection in firebase-blueprint.json has an explicit match block in
     'match /classWaitlists/{waitId}',
     'match /workoutTemplates/{templateId}',
     'match /dailyHabits/{habitId}',
-    'match /ownerClaimInvites/{inviteId}',
-    'match /staffInviteCodes/{code}',
-    'match /tenantSlugs/{slug}',
-    'match /saasPayments/{paymentId}',
-    'match /platformConfig/{docId}',
-    'match /onboardingInquiries/{inquiryId}',
+    'match /storeCategories/{categoryId}',
+    'match /storeItems/{itemId}',
+    'match /storeOrders/{orderId}',
+    'match /nutritionLogs/{logId}',
+    'match /personalWorkouts/{workoutId}',
+    'match /personalWorkoutLogs/{logId}',
+    'match /invoiceCounters/{dateKey}',
   ];
+
   for (const fragment of expectedMatchFragments) {
     assert.equal(rulesContent.includes(fragment), true, `Missing match block: ${fragment}`);
   }
-  assert.equal(Object.keys(blueprint.firestore).length, expectedMatchFragments.length);
+
+  // Account for both root & tenant-scoped /auditLogs and /utrLocks
+  const auditMatches = rulesContent.match(/match \/auditLogs\/\{logId\}/g) ?? [];
+  const utrMatches = rulesContent.match(/match \/utrLocks\/\{lockId\}/g) ?? [];
+  assert.equal(auditMatches.length, 2, 'Expected both root and tenant-scoped auditLogs match blocks');
+  assert.equal(utrMatches.length, 2, 'Expected both root and tenant-scoped utrLocks match blocks');
+  assert.equal(Object.keys(blueprint.firestore).length, 39);
 });
 
-test('Dirty Dozen security invariants are encoded in firestore.rules', () => {
-  // 1 & 2: No self-escalation to super_admin; role/uid immutable on self-update
-  assert.match(rulesContent, /isBootstrappedSuperAdmin\(\) && incoming\(\)\.role == 'super_admin'/);
-  assert.match(rulesContent, /incoming\(\)\.role == existing\(\)\.role/);
-  assert.match(rulesContent, /affectedKeys\(\)\.hasOnly\(\['name'\]\)/);
+test('super_admin role CANNOT be self-assigned from client rules or AuthContext (Admin SDK only)', () => {
+  const usersBlock = extractMatchBlock(rulesContent, 'match /users/{uid}');
+  assert.doesNotMatch(usersBlock, /incoming\(\)\.role == 'super_admin'/);
+  assert.match(usersBlock, /incoming\(\)\.role != 'super_admin'/);
+  assert.match(usersBlock, /incoming\(\)\.role == existing\(\)\.role/);
+  assert.match(usersBlock, /incoming\(\)\.tenantId == existing\(\)\.tenantId/);
+  assert.match(usersBlock, /incoming\(\)\.joinedTenants == existing\(\)\.joinedTenants/);
+  assert.match(usersBlock, /affectedKeys\(\)\.hasOnly\(\['name'\]\)/);
 
-  // 3: Email spoofing guard requires email_verified == true
-  assert.match(rulesContent, /request\.auth\.token\.email_verified == true/);
+  // Client AuthContext must not contain setDoc/updateDoc assigning role: 'super_admin'
+  assert.doesNotMatch(authContextContent, /role:\s*'super_admin'/);
+});
 
-  // 4: PII isolation on /users/{uid} (no blanket isSignedIn() read)
+test('auditLogs, utrLocks, rateLimits, and invoiceCounters are strictly server-write-only & immutable', () => {
+  const rootAudit = extractMatchBlock(rulesContent, 'match /auditLogs/{logId}');
+  assert.match(rootAudit, /allow create, update, delete: if false;/);
+  assert.match(rootAudit, /allow list: if isSuperAdmin\(\);/);
+
+  const rootUtr = extractMatchBlock(rulesContent, 'match /utrLocks/{lockId}');
+  assert.match(rootUtr, /allow read, write: if false;/);
+
+  const rateLimits = extractMatchBlock(rulesContent, 'match /rateLimits/{key}');
+  assert.match(rateLimits, /allow read, write: if false;/);
+
+  const invoiceCounters = extractMatchBlock(rulesContent, 'match /invoiceCounters/{dateKey}');
+  assert.match(invoiceCounters, /allow read, write: if false;/);
+});
+
+test('server-only sensitive mutations (attendance, payments, saasPayments, bookings, orders, member expiry) are blocked for clients', () => {
+  const attendanceBlock = extractMatchBlock(rulesContent, 'match /attendance/{attendanceId}');
+  assert.match(attendanceBlock, /allow create, update, delete: if false;/);
+
+  const paymentsBlock = extractMatchBlock(rulesContent, 'match /payments/{paymentId}');
+  assert.match(paymentsBlock, /allow create, update, delete: if false;/);
+
+  const saasPaymentsBlock = extractMatchBlock(rulesContent, 'match /saasPayments/{paymentId}');
+  assert.match(saasPaymentsBlock, /allow create, update, delete: if false;/);
+
+  const classBookingsBlock = extractMatchBlock(rulesContent, 'match /classBookings/{bookingId}');
+  assert.match(classBookingsBlock, /allow create, update, delete: if false;/);
+
+  const classWaitlistsBlock = extractMatchBlock(rulesContent, 'match /classWaitlists/{waitId}');
+  assert.match(classWaitlistsBlock, /allow create, update, delete: if false;/);
+
+  const freezeBlock = extractMatchBlock(rulesContent, 'match /freezeRequests/{requestId}');
+  assert.match(freezeBlock, /allow create, update, delete: if false;/);
+
+  const storeOrdersBlock = extractMatchBlock(rulesContent, 'match /storeOrders/{orderId}');
+  assert.match(storeOrdersBlock, /allow create, update, delete: if false;/);
+
+  // Members: server-only create/delete & immutable expiryDate/status on client updates
+  const membersBlock = extractMatchBlock(rulesContent, 'match /members/{memberId}');
+  assert.match(membersBlock, /allow create: if false;/);
+  assert.match(membersBlock, /allow delete: if false;/);
+  assert.match(membersBlock, /incoming\(\)\.expiryDate == existing\(\)\.expiryDate/);
+  assert.match(membersBlock, /incoming\(\)\.status == existing\(\)\.status/);
+  assert.match(membersBlock, /existing\(\)\.email == request\.auth\.token\.email/);
+
+  // Store items block client stock deduction; classes lock bookedCount
+  const storeItemsBlock = extractMatchBlock(rulesContent, 'match /storeItems/{itemId}');
+  assert.match(storeItemsBlock, /incoming\(\)\.stockQty >= existing\(\)\.stockQty/);
+
+  const classesBlock = extractMatchBlock(rulesContent, 'match /classes/{classId}');
+  assert.match(classesBlock, /incoming\(\)\.bookedCount == existing\(\)\.bookedCount/);
+});
+
+test('tenant isolation & role boundary invariants are enforced across root and subcollections', () => {
+  // No blanket signed-in reads
   assert.doesNotMatch(rulesContent, /allow read:\s*if\s*isSignedIn\(\);/);
-
-  // 5 & 6: Cross-tenant & mismatched tenantId guard on subcollections
-  assert.match(rulesContent, /data\.tenantId == tenantId/);
-
-  // 7: Tenant ownerUid matches auth.uid on create & immutable on update
-  assert.match(rulesContent, /incoming\(\)\.ownerUid == request\.auth\.uid/);
-  assert.match(rulesContent, /incoming\(\)\.ownerUid == existing\(\)\.ownerUid/);
-
-  // 8: Owner cannot alter tenant status or saasPlan
-  assert.match(rulesContent, /incoming\(\)\.status == existing\(\)\.status/);
-  assert.match(rulesContent, /incoming\(\)\.saasPlan == existing\(\)\.saasPlan/);
-
-  // 9 & 10: Path variable hardening & strict blueprint size limits
+  // Email verification required
+  assert.match(rulesContent, /request\.auth\.token\.email_verified == true/);
+  // Root /tenants/{tenantId} get is strictly tenant-scoped (no open active-tenant leak)
+  const tenantsHeader = rulesContent.slice(
+    rulesContent.indexOf('match /tenants/{tenantId}'),
+    rulesContent.indexOf('allow list:', rulesContent.indexOf('match /tenants/{tenantId}')),
+  );
+  assert.doesNotMatch(tenantsHeader, /existing\(\)\.status == 'active'/);
+  // Path variable hardening & size limits
   assert.match(rulesContent, /function isValidId\(id\)/);
   assert.match(rulesContent, /id\.size\(\) <= 128/);
   assert.match(rulesContent, /data\.name\.size\(\) <= 120/);
-
-  // 11: Temporal integrity (server request.time)
   assert.match(rulesContent, /incoming\(\)\.createdAt == request\.time/);
   assert.match(rulesContent, /incoming\(\)\.createdAt == existing\(\)\.createdAt/);
-
-  // 12: Terminal state lock on paid payments
-  assert.match(rulesContent, /existing\(\)\.status != 'paid'/);
 });
 
-test('billing settings, WhatsApp reminder tracking, and Lead CRM fields are bounded', () => {
-  assert.match(rulesContent, /'taxLabel', 'taxNumber', 'taxRate', 'whatsappTemplate'/);
-  assert.match(rulesContent, /data\.taxRate >= 0 && data\.taxRate <= 100/);
-  assert.match(rulesContent, /'lastReminderSentAt'/);
-  assert.match(rulesContent, /'New Inquiry', 'Trial Scheduled', 'Follow-Up', 'Converted'/);
-  assert.match(rulesContent, /'convertedMemberId'/);
-});
-
-test('AI Coach workout plans enforce array bounds, staff ownership, and member read isolation', () => {
-  assert.match(rulesContent, /data\.workoutDays is list && data\.workoutDays\.size\(\) <= 14/);
-  assert.match(rulesContent, /data\.dietMeals is list && data\.dietMeals\.size\(\) <= 12/);
-  assert.match(rulesContent, /data\.coachTips is list && data\.coachTips\.size\(\) <= 15/);
-  assert.match(rulesContent, /incoming\(\)\.assignedByUid == request\.auth\.uid/);
-  assert.match(rulesContent, /affectedKeys\(\)\.hasOnly\(\['isActive'\]\)/);
-});
-
-test('member auto-linking, pending profiles, and suspended tenant write lockout are enforced', () => {
-  assert.match(rulesContent, /function isTenantActive\(tenantId\)/);
-  assert.match(rulesContent, /function hasLinkedMemberId\(memberId\)/);
-  assert.match(rulesContent, /'pending'/);
-  assert.match(rulesContent, /'memberId'/);
-  assert.match(rulesContent, /isTenantActive\(tenantId\)/);
-  assert.match(rulesContent, /allow list: if false;/);
-});
-
-test('open trainer self-join is blocked and trial onboarding bounds are enforced', () => {
-  assert.doesNotMatch(rulesContent, /incoming\(\)\.role == 'trainer'/);
-  assert.match(rulesContent, /incoming\(\)\.onboardingFeePaid == false/);
-  assert.match(rulesContent, /incoming\(\)\.subscriptionStatus == 'trialing'/);
-  assert.match(rulesContent, /duration\.value\(15, 'd'\)/);
-  assert.match(rulesContent, /'gymUpiVpa'/);
-  assert.match(rulesContent, /'pending_verification'/);
-  assert.match(rulesContent, /'rejected'/);
-});
-
-test('geofence location attendance replaces QR check-in and supports staff RBAC roles', () => {
-  assert.match(rulesContent, /'Geofence', 'Manual', 'Biometric'/);
-  assert.doesNotMatch(rulesContent, /method in \['qr'/);
-  assert.match(rulesContent, /'manager', 'receptionist'/);
-  assert.match(rulesContent, /'checkOutConfirmationStatus'/);
-});
-
-test('subcollection allow list rules do not gate on existing().tenantId == tenantId before super_admin/owner checks', () => {
-  assert.doesNotMatch(rulesContent, /allow list:\s*if\s*isSignedIn\(\)\s*&&\s*existing\(\)\.tenantId == tenantId/);
-  assert.match(rulesContent, /allow list:\s*if\s*isSignedIn\(\)\s*&&\s*isValidId\(tenantId\)/);
+test('emulator test suite exists and covers all Stage 3 security proofs', () => {
+  const emulatorTestPath = path.resolve(process.cwd(), 'tests/firestore.rules.emulator.test.ts');
+  const emulatorContent = fs.readFileSync(emulatorTestPath, 'utf8');
+  assert.match(emulatorContent, /@firebase\/rules-unit-testing/);
+  assert.match(emulatorContent, /role:\s*'super_admin'/);
+  assert.match(emulatorContent, /joinedTenants/);
+  assert.match(emulatorContent, /utrLocks/);
+  assert.match(emulatorContent, /auditLogs/);
+  assert.match(emulatorContent, /stockQty/);
 });

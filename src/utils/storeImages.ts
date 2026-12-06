@@ -1,7 +1,7 @@
-import storeWheyImg from '../assets/images/store_whey_protein_1796489516545.jpg';
-import storeCreatineImg from '../assets/images/store_creatine_preworkout_1796489517219.jpg';
-import storeGearImg from '../assets/images/store_gym_gear_shaker_1796489518330.jpg';
-import storeApparelImg from '../assets/images/store_athletic_apparel_1796489519278.jpg';
+import storeWheyImg from '../assets/images/store_whey_protein_1796489516545.webp';
+import storeCreatineImg from '../assets/images/store_creatine_preworkout_1796489517219.webp';
+import storeGearImg from '../assets/images/store_gym_gear_shaker_1796489518330.webp';
+import storeApparelImg from '../assets/images/store_athletic_apparel_1796489519278.webp';
 import type { StoreImagePreset } from '../types/schema';
 
 export const STORE_PRESET_IMAGES: Record<StoreImagePreset, { src: string; label: string }> = {

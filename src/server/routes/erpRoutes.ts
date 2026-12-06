@@ -1,3 +1,4 @@
+import type { Firestore } from 'firebase-admin/firestore';
 import { z } from 'zod';
 import { isCloudSqlConfigured, sanitizeSqlError } from '../../db/index.js';
 import {
@@ -22,11 +23,21 @@ import {
   upsertPosProduct,
 } from '../../db/erpRepositories.js';
 import { getOrCreateUser } from '../../db/users.js';
-import { authenticateRequest, type AuthenticatedUser } from '../firebaseAdmin.js';
+import type { Tenant } from '../../types/schema.js';
+import {
+  getTenantWorkspaceMode,
+  hasProFeatureAccess,
+  isTenantAccessBlocked,
+  type ProFeatureKey,
+} from '../../utils/tenant.js';
+import { authenticateRequest, getAdminDb, type AuthenticatedUser } from '../firebaseAdmin.js';
+import { assertNotInspectReadOnly } from '../inspectGuard.js';
 import type { RouteContext, RouteResult } from './billingRoutes.js';
 
 export interface ErpRouteDeps {
+  db?: Firestore;
   authenticate?: (authHeader: string | string[] | undefined) => Promise<AuthenticatedUser>;
+  now?: () => Date;
 }
 
 function isStaffOrOwner(role: string): boolean {
@@ -41,6 +52,57 @@ function isStaffOrOwner(role: string): boolean {
 
 function isOwnerOrManager(role: string): boolean {
   return role === 'super_admin' || role === 'owner' || role === 'manager';
+}
+
+function tryResolveDb(deps?: ErpRouteDeps): Firestore | null {
+  if (deps?.db) return deps.db;
+  try {
+    return getAdminDb();
+  } catch {
+    return null;
+  }
+}
+
+async function checkErpTenantGuard(
+  tenantId: string,
+  options: {
+    deps?: ErpRouteDeps;
+    requiredFeature?: ProFeatureKey;
+    allowReadOnlyTrial?: boolean;
+  },
+): Promise<RouteResult | null> {
+  const db = tryResolveDb(options.deps);
+  if (!db) return null;
+  const now = (options.deps?.now ?? (() => new Date()))();
+  const snap = await db.collection('tenants').doc(tenantId).get();
+  if (!snap.exists) {
+    return { status: 404, body: { error: 'Gym workspace not found.' } };
+  }
+  const tenant = snap.data() as Tenant;
+  const mode = getTenantWorkspaceMode(tenant, now);
+  if (mode === 'suspended' || mode === 'subscription_blocked') {
+    return { status: 403, body: { error: 'Gym workspace is suspended or billing-expired.' } };
+  }
+  if (!options.allowReadOnlyTrial && isTenantAccessBlocked(tenant, now).blocked) {
+    return {
+      status: 403,
+      body: {
+        error:
+          'Your 14-day free trial has ended. Workspace is in read-only mode — upgrade your plan to make changes.',
+      },
+    };
+  }
+  if (options.requiredFeature && !hasProFeatureAccess(tenant, options.requiredFeature)) {
+    return {
+      status: 403,
+      body: {
+        error: 'This module requires the Fixia GymOS Pro plan or an enabled feature override.',
+        code: 'PRO_FEATURE_REQUIRED',
+        feature: options.requiredFeature,
+      },
+    };
+  }
+  return null;
 }
 
 async function resolveErpActor(
@@ -78,6 +140,12 @@ export async function handleGetErpOverview(
     typeof ctx.query?.tenantId === 'string' ? ctx.query.tenantId.trim() : undefined;
   const { actor, tenantId, error } = await resolveErpActor(ctx.authHeader, reqTenantId, deps);
   if (error || !actor || !tenantId) return error!;
+
+  const tenantGuard = await checkErpTenantGuard(tenantId, {
+    deps,
+    allowReadOnlyTrial: true,
+  });
+  if (tenantGuard) return tenantGuard;
 
   if (!isCloudSqlConfigured()) {
     return {
@@ -170,6 +238,9 @@ const ExpenseMutationSchema = z.discriminatedUnion('action', [
 ]);
 
 export async function handleErpExpenses(ctx: RouteContext, deps?: ErpRouteDeps): Promise<RouteResult> {
+  const inspectErr = assertNotInspectReadOnly(ctx);
+  if (inspectErr) return inspectErr;
+
   const parsed = ExpenseMutationSchema.safeParse(ctx.body);
   if (!parsed.success) {
     return { status: 400, body: { error: parsed.error.issues[0]?.message || 'Invalid expense request.' } };
@@ -184,6 +255,12 @@ export async function handleErpExpenses(ctx: RouteContext, deps?: ErpRouteDeps):
   if (!isOwnerOrManager(actor.role)) {
     return { status: 403, body: { error: 'Owner or manager permission required for expenses.' } };
   }
+
+  const tenantGuard = await checkErpTenantGuard(tenantId, {
+    deps,
+    requiredFeature: 'erpFinance',
+  });
+  if (tenantGuard) return tenantGuard;
 
   try {
     await getOrCreateUser({
@@ -234,6 +311,9 @@ export async function handleErpPtSettlements(
   ctx: RouteContext,
   deps?: ErpRouteDeps,
 ): Promise<RouteResult> {
+  const inspectErr = assertNotInspectReadOnly(ctx);
+  if (inspectErr) return inspectErr;
+
   const parsed = PtSettlementSchema.safeParse(ctx.body);
   if (!parsed.success) {
     return { status: 400, body: { error: 'Invalid trainer payout settlement data.' } };
@@ -248,6 +328,12 @@ export async function handleErpPtSettlements(
   if (!isOwnerOrManager(actor.role)) {
     return { status: 403, body: { error: 'Owner or manager permission required to settle payouts.' } };
   }
+
+  const tenantGuard = await checkErpTenantGuard(tenantId, {
+    deps,
+    requiredFeature: 'erpFinance',
+  });
+  if (tenantGuard) return tenantGuard;
 
   try {
     await getOrCreateUser({
@@ -307,6 +393,9 @@ export async function handleErpInstallments(
   ctx: RouteContext,
   deps?: ErpRouteDeps,
 ): Promise<RouteResult> {
+  const inspectErr = assertNotInspectReadOnly(ctx);
+  if (inspectErr) return inspectErr;
+
   const parsed = InstallmentMutationSchema.safeParse(ctx.body);
   if (!parsed.success) {
     return { status: 400, body: { error: 'Invalid installment schedule request.' } };
@@ -321,6 +410,12 @@ export async function handleErpInstallments(
   if (!isStaffOrOwner(actor.role)) {
     return { status: 403, body: { error: 'Staff access required for installments.' } };
   }
+
+  const tenantGuard = await checkErpTenantGuard(tenantId, {
+    deps,
+    requiredFeature: 'erpFinance',
+  });
+  if (tenantGuard) return tenantGuard;
 
   try {
     await getOrCreateUser({
@@ -391,6 +486,9 @@ const PosMutationSchema = z.discriminatedUnion('action', [
 ]);
 
 export async function handleErpPos(ctx: RouteContext, deps?: ErpRouteDeps): Promise<RouteResult> {
+  const inspectErr = assertNotInspectReadOnly(ctx);
+  if (inspectErr) return inspectErr;
+
   const parsed = PosMutationSchema.safeParse(ctx.body);
   if (!parsed.success) {
     return { status: 400, body: { error: parsed.error.issues[0]?.message || 'Invalid POS request.' } };
@@ -405,6 +503,12 @@ export async function handleErpPos(ctx: RouteContext, deps?: ErpRouteDeps): Prom
   if (!isStaffOrOwner(actor.role)) {
     return { status: 403, body: { error: 'Staff access required for POS & Wallet.' } };
   }
+
+  const tenantGuard = await checkErpTenantGuard(tenantId, {
+    deps,
+    requiredFeature: 'posStore',
+  });
+  if (tenantGuard) return tenantGuard;
 
   try {
     await getOrCreateUser({
@@ -497,6 +601,9 @@ export async function handleErpOperations(
   ctx: RouteContext,
   deps?: ErpRouteDeps,
 ): Promise<RouteResult> {
+  const inspectErr = assertNotInspectReadOnly(ctx);
+  if (inspectErr) return inspectErr;
+
   const parsed = OperationsErpMutationSchema.safeParse(ctx.body);
   if (!parsed.success) {
     return { status: 400, body: { error: 'Invalid locker or equipment request.' } };
@@ -508,6 +615,9 @@ export async function handleErpOperations(
     deps,
   );
   if (error || !actor || !tenantId) return error!;
+
+  const tenantGuard = await checkErpTenantGuard(tenantId, { deps });
+  if (tenantGuard) return tenantGuard;
 
   try {
     await getOrCreateUser({

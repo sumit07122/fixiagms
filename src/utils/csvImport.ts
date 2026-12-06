@@ -1,5 +1,6 @@
 import type { Plan } from '../types/schema.js';
 import { addDaysToIsoDate, formatLocalDateIso, normalizeEmail } from './gymOperations.js';
+import { sanitizePlainText } from './securityHelpers.js';
 
 export interface ParsedCsvMemberRow {
   rowNumber: number;
@@ -139,15 +140,21 @@ export function parseMembersCsv(
 
   for (let i = 1; i < lines.length; i += 1) {
     const cells = parseCsvLine(lines[i]);
-    const name = getCell(cells, ['name', 'fullname', 'membername', 'member']).slice(0, 120);
-    const phone = getCell(cells, ['phone', 'mobile', 'phonenumber', 'whatsapp', 'contact']).slice(
-      0,
+    const name = sanitizePlainText(
+      getCell(cells, ['name', 'fullname', 'membername', 'member']).replace(/^[=+\-@]+/, ''),
+      120,
+    );
+    const phone = sanitizePlainText(
+      getCell(cells, ['phone', 'mobile', 'phonenumber', 'whatsapp', 'contact']),
       30,
     );
     const email = normalizeEmail(
       getCell(cells, ['email', 'emailaddress', 'mail']),
     ).slice(0, 254);
-    const rawPlan = getCell(cells, ['plan', 'planname', 'membership', 'package']);
+    const rawPlan = sanitizePlainText(
+      getCell(cells, ['plan', 'planname', 'membership', 'package']),
+      100,
+    );
     const rawStart = getCell(cells, ['startdate', 'joined', 'joiningdate', 'start']);
     const rawExpiry = getCell(cells, ['expirydate', 'expiry', 'enddate', 'validuntil']);
     const rawAmount = getCell(cells, ['amount', 'amountpaid', 'fee', 'price', 'paid']);

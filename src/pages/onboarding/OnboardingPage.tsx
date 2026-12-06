@@ -10,15 +10,23 @@ import {
   ShieldCheck,
   Users,
 } from 'lucide-react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
-import { CURRENCY_OPTIONS, type CurrencyCode } from '../../types/schema';
+import { CURRENCY_OPTIONS, MEMBER_CLAIM_POLICY, type CurrencyCode } from '../../types/schema';
+import { normalizeSixDigitClaimCode } from '../../utils/privacyAndClaim';
 import { getDefaultRouteForRole, slugifyGymName } from '../../utils/tenant';
 
 type OnboardingStep = 'choose' | 'owner' | 'join' | 'claim';
 
 export function OnboardingPage() {
-  const { firebaseUser, registerNewGym, joinExistingGym, claimOwnerInvite, logout } = useAuth();
+  const {
+    firebaseUser,
+    registerNewGym,
+    joinExistingGym,
+    claimMemberWithCode,
+    claimOwnerInvite,
+    logout,
+  } = useAuth();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
 
@@ -33,9 +41,12 @@ export function OnboardingPage() {
 
   const [gymCode, setGymCode] = useState('');
   const [joinRole, setJoinRole] = useState<'member' | 'trainer'>('member');
+  const [memberJoinMode, setMemberJoinMode] = useState<'claim_code' | 'gym_phone'>('claim_code');
+  const [memberClaimCode, setMemberClaimCode] = useState('');
   const [joinPhone, setJoinPhone] = useState('');
   const [trainerInviteCode, setTrainerInviteCode] = useState('');
   const [claimCode, setClaimCode] = useState(initialClaim.toUpperCase());
+  const [dpdpConfirmed, setDpdpConfirmed] = useState(true);
 
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -68,14 +79,26 @@ export function OnboardingPage() {
   const handleJoinSubmit = async (e: FormEvent) => {
     e.preventDefault();
     setError(null);
+    if (!dpdpConfirmed) {
+      setError('Please confirm DPDP consent for optional location check-in and health/body metrics.');
+      return;
+    }
     setSubmitting(true);
     try {
-      await joinExistingGym({
-        gymCode: joinRole === 'member' ? gymCode : '',
-        role: joinRole,
-        phone: joinRole === 'member' ? joinPhone : undefined,
-        inviteCode: joinRole === 'trainer' ? trainerInviteCode : undefined,
-      });
+      if (joinRole === 'member' && memberJoinMode === 'claim_code') {
+        await claimMemberWithCode({
+          gymCode,
+          claimCode: memberClaimCode,
+          dpdpConsentAccepted: dpdpConfirmed,
+        });
+      } else {
+        await joinExistingGym({
+          gymCode: joinRole === 'member' ? gymCode : '',
+          role: joinRole,
+          phone: joinRole === 'member' ? joinPhone : undefined,
+          inviteCode: joinRole === 'trainer' ? trainerInviteCode : undefined,
+        });
+      }
       navigate(getDefaultRouteForRole(joinRole), { replace: true });
     } catch (err) {
       setError(
@@ -489,6 +512,39 @@ export function OnboardingPage() {
 
                 {joinRole === 'member' ? (
                   <>
+                    <div className="grid grid-cols-2 gap-2 p-1 rounded-xl bg-zinc-100 dark:bg-zinc-900">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMemberJoinMode('claim_code');
+                          setError(null);
+                        }}
+                        className={[
+                          'h-9 rounded-lg text-xs font-semibold transition-colors cursor-pointer',
+                          memberJoinMode === 'claim_code'
+                            ? 'bg-white dark:bg-[#12151c] text-zinc-950 dark:text-zinc-50 shadow-xs'
+                            : 'text-zinc-600 dark:text-zinc-400',
+                        ].join(' ')}
+                      >
+                        6-Digit Claim Code
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMemberJoinMode('gym_phone');
+                          setError(null);
+                        }}
+                        className={[
+                          'h-9 rounded-lg text-xs font-semibold transition-colors cursor-pointer',
+                          memberJoinMode === 'gym_phone'
+                            ? 'bg-white dark:bg-[#12151c] text-zinc-950 dark:text-zinc-50 shadow-xs'
+                            : 'text-zinc-600 dark:text-zinc-400',
+                        ].join(' ')}
+                      >
+                        Gym Code + Phone
+                      </button>
+                    </div>
+
                     <div className="space-y-1.5">
                       <label
                         htmlFor="join-gym-code"
@@ -503,32 +559,80 @@ export function OnboardingPage() {
                         maxLength={128}
                         value={gymCode}
                         onChange={(e) => setGymCode(e.target.value)}
-                        placeholder="e.g. ironforge-fitness-club"
+                        placeholder="e.g. ironforge-bengaluru"
                         className="w-full h-11 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-[#0a0c10] px-3.5 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-[#82cb15]"
                       />
                     </div>
 
-                    <div className="space-y-1.5">
-                      <label
-                        htmlFor="join-phone"
-                        className="block text-sm font-medium text-zinc-700 dark:text-zinc-300"
-                      >
-                        Registered Phone Number (Optional)
-                      </label>
+                    {memberJoinMode === 'claim_code' ? (
+                      <div className="space-y-1.5">
+                        <label
+                          htmlFor="member-claim-code"
+                          className="flex items-center gap-1.5 text-sm font-medium text-zinc-700 dark:text-zinc-300"
+                        >
+                          <KeyRound className="h-4 w-4 text-[#82cb15]" />
+                          6-Digit Front-Desk Claim Code
+                        </label>
+                        <input
+                          id="member-claim-code"
+                          data-testid="member-claim-code-input"
+                          type="text"
+                          inputMode="numeric"
+                          required
+                          maxLength={6}
+                          value={memberClaimCode}
+                          onChange={(e) =>
+                            setMemberClaimCode(normalizeSixDigitClaimCode(e.target.value))
+                          }
+                          placeholder="e.g. 482910"
+                          className="w-full h-11 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-[#0a0c10] px-3.5 text-base font-mono tracking-[0.28em] focus:outline-none focus:ring-2 focus:ring-[#82cb15]"
+                        />
+                        <p className="text-xs text-zinc-500 dark:text-zinc-400">
+                          Codes expire after {MEMBER_CLAIM_POLICY.expiryMinutes} minutes. After{' '}
+                          {MEMBER_CLAIM_POLICY.maxAttempts} incorrect attempts, claiming locks for{' '}
+                          {MEMBER_CLAIM_POLICY.lockoutMinutes} minutes.
+                        </p>
+                      </div>
+                    ) : (
+                      <div className="space-y-1.5">
+                        <label
+                          htmlFor="join-phone"
+                          className="block text-sm font-medium text-zinc-700 dark:text-zinc-300"
+                        >
+                          Registered Phone Number (Optional)
+                        </label>
+                        <input
+                          id="join-phone"
+                          type="tel"
+                          maxLength={30}
+                          value={joinPhone}
+                          onChange={(e) => setJoinPhone(e.target.value)}
+                          placeholder="+91 98765 43210"
+                          className="w-full h-11 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-[#0a0c10] px-3.5 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-[#82cb15]"
+                        />
+                        <p className="text-xs text-zinc-500 dark:text-zinc-400">
+                          We match your email or phone to automatically connect your membership pass
+                          and training plans.
+                        </p>
+                      </div>
+                    )}
+
+                    <label className="flex items-start gap-2.5 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900/60 p-3 text-xs text-zinc-600 dark:text-zinc-400 cursor-pointer">
                       <input
-                        id="join-phone"
-                        type="tel"
-                        maxLength={30}
-                        value={joinPhone}
-                        onChange={(e) => setJoinPhone(e.target.value)}
-                        placeholder="+91 98765 43210"
-                        className="w-full h-11 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-[#0a0c10] px-3.5 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-[#82cb15]"
+                        type="checkbox"
+                        checked={dpdpConfirmed}
+                        onChange={(e) => setDpdpConfirmed(e.target.checked)}
+                        className="mt-0.5 h-4 w-4 accent-[#82cb15] shrink-0"
                       />
-                      <p className="text-xs text-zinc-500 dark:text-zinc-400">
-                        We match your email or phone to automatically connect your membership pass
-                        and training plans.
-                      </p>
-                    </div>
+                      <span>
+                        I acknowledge DPDP consent for optional location check-in and health/body
+                        metrics under the{' '}
+                        <Link to="/privacy" className="text-[#65a30d] dark:text-[#82cb15] underline">
+                          Privacy Policy
+                        </Link>
+                        .
+                      </span>
+                    </label>
                   </>
                 ) : (
                   <div className="space-y-2">

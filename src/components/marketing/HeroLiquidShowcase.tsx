@@ -10,7 +10,7 @@ import {
   TrendingUp,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
-import wheyStudioImg from '../../assets/images/store_whey_protein_1796489516545.jpg';
+import wheyStudioImg from '../../assets/images/store_whey_protein_1796489516545.webp';
 import { WhatsAppIcon } from '../WhatsAppIcon';
 
 type ShowcaseMode = 'pulse' | 'radar' | 'member';
@@ -359,6 +359,9 @@ export function HeroLiquidShowcase() {
                       alt="Whey Protein Isolate in Fixia Gym Store"
                       className="w-full h-full object-cover"
                       loading="eager"
+                      decoding="async"
+                      width={480}
+                      height={270}
                     />
                     <span className="absolute top-2 left-2 rounded-md bg-[#080B0A]/85 border border-white/15 px-2 py-0.5 text-[10px] font-semibold text-[#82CB15]">
                       In-Club Store

@@ -33,14 +33,15 @@ import {
   getActiveWorkoutForMember,
 } from '../../utils/aiCoach';
 import { buildWhatsAppUrl } from '../../utils/billing';
-import { canCreateAiWorkoutPlan } from '../../utils/tenant';
+import { canCreateAiWorkoutPlan, hasProFeatureAccess } from '../../utils/tenant';
+import { ProFeatureGateCard } from '../../components/billing/ProFeatureGateCard';
 import { GlassCard, PageHeader, SolidPanel } from '../../components/ui/LiquidGlass';
 import { useToast } from '../../components/ui/ToastProvider';
 
 type CoachResultTab = 'workout' | 'diet' | 'tips';
 
 export function AICoachPage() {
-  const { tenant, firebaseUser } = useAuth();
+  const { tenant, firebaseUser, inspectSession, realRole } = useAuth();
   const { pushToast } = useToast();
   const { members, workouts, loading, assignWorkoutPlan } =
     useOutletContext<TrainerOutletContext>();
@@ -117,6 +118,7 @@ export function AICoachPage() {
     try {
       const headers: Record<string, string> = {
         'Content-Type': 'application/json',
+        ...(inspectSession?.sessionId ? { 'X-Inspect-Session-Id': inspectSession.sessionId } : {}),
       };
       if (firebaseUser) {
         const token = await firebaseUser.getIdToken();
@@ -231,12 +233,26 @@ export function AICoachPage() {
         description="Generate personalized weekly splits and meal plans, then assign directly to your client's app."
       />
 
-      {tenant?.saasPlan === 'starter' && !aiQuota.allowed && (
+      {!hasProFeatureAccess(tenant, 'aiCoach') ? (
+        <ProFeatureGateCard
+          feature="aiCoach"
+          canUpgrade={realRole === 'owner' || realRole === 'super_admin'}
+          currentPlanLabel={tenant?.saasPlan === 'starter' ? 'Starter Plan' : 'Current Plan'}
+        />
+      ) : aiQuota.limit !== null && (
         <div
           data-testid="starter-ai-quota-banner"
-          className="rounded-2xl border border-amber-500/35 bg-amber-500/12 p-3.5 text-xs text-amber-800 dark:text-amber-200"
+          className={[
+            'rounded-2xl border p-3.5 text-xs',
+            aiQuota.allowed
+              ? 'border-black/10 dark:border-white/10 bg-black/[0.025] dark:bg-white/[0.03] text-[#1E2422] dark:text-[#D9E0DC]'
+              : 'border-amber-500/35 bg-amber-500/12 text-amber-800 dark:text-amber-200',
+          ].join(' ')}
         >
-          Monthly workout builder limit reached on legacy plan. Ask your gym owner to activate All-Inclusive Fixia GymOS.
+          {aiQuota.allowed
+            ? `Starter Monthly AI Plan Quota: ${aiQuota.usedThisMonth} / ${aiQuota.limit} generated this month. Upgrade to Fixia Pro for unlimited plans.`
+            : aiQuota.reason ||
+              'Monthly AI plan limit (2/month) reached on Starter. Upgrade to Fixia Pro for unlimited plans.'}
         </div>
       )}
 

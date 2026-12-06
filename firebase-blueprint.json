@@ -50,6 +50,37 @@
           "maxLength": 40,
           "description": "Consumed owner claim invite code when claiming a pre-provisioned gym."
         },
+        "joinedTenants": {
+          "type": "array",
+          "description": "Server-managed list of gyms this user belongs to (max 25 entries; immutable by client)."
+        },
+        "dpdpConsentAcceptedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "ISO timestamp when the user accepted DPDP consent for location and health/body data."
+        },
+        "dpdpConsentLocation": {
+          "type": "boolean",
+          "description": "Explicit DPDP consent flag for optional location check-in data."
+        },
+        "dpdpConsentHealthData": {
+          "type": "boolean",
+          "description": "Explicit DPDP consent flag for health/body metrics and workout records."
+        },
+        "dpdpConsentVersion": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "Policy version identifier accepted at signup."
+        },
+        "isDeleted": {
+          "type": "boolean",
+          "description": "True when the user profile has been anonymized via DPDP account deletion."
+        },
+        "deletedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "ISO timestamp when account anonymization completed."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time",
@@ -392,7 +423,7 @@
         },
         "status": {
           "type": "string",
-          "enum": ["paid", "pending", "failed"]
+          "enum": ["paid", "pending", "pending_verification", "failed", "rejected"]
         },
         "paidAt": {
           "type": "string",
@@ -401,6 +432,29 @@
         "invoiceNo": {
           "type": "string",
           "maxLength": 60
+        },
+        "gatewayPaymentId": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "verifiedBy": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "verifiedByEmail": {
+          "type": "string",
+          "maxLength": 254
+        },
+        "verifiedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "verifiedAmount": {
+          "type": "number"
+        },
+        "rejectionReason": {
+          "type": "string",
+          "maxLength": 240
         },
         "createdAt": {
           "type": "string",
@@ -765,7 +819,13 @@
         "tenantId": { "type": "string", "maxLength": 128 },
         "amountInr": { "type": "number" },
         "gateway": { "type": "string", "enum": ["manual_upi", "upi_micro_gateway", "cashfree"] },
-        "status": { "type": "string" }
+        "status": { "type": "string" },
+        "utr": { "type": "string", "maxLength": 40 },
+        "verifiedBy": { "type": "string", "maxLength": 128 },
+        "verifiedByEmail": { "type": "string", "maxLength": 254 },
+        "verifiedAt": { "type": "string", "format": "date-time" },
+        "verifiedAmount": { "type": "number" },
+        "rejectionReason": { "type": "string", "maxLength": 240 }
       },
       "required": ["orderId", "tenantId", "amountInr", "gateway", "status"]
     },
@@ -953,6 +1013,11 @@
         "utrReference": { "type": "string", "maxLength": 40 },
         "paymentStatus": { "type": "string", "enum": ["pending_verification", "pay_at_desk", "paid", "rejected"] },
         "fulfillmentStatus": { "type": "string", "enum": ["placed", "ready_for_pickup", "completed", "cancelled"] },
+        "verifiedBy": { "type": "string", "maxLength": 128 },
+        "verifiedByEmail": { "type": "string", "maxLength": 254 },
+        "verifiedAt": { "type": "string", "format": "date-time" },
+        "verifiedAmount": { "type": "number" },
+        "rejectionReason": { "type": "string", "maxLength": 240 },
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["tenantId", "orderCode", "memberId", "memberUid", "memberName", "items", "subtotalInr", "paymentMethod", "paymentStatus", "fulfillmentStatus", "createdAt"]
@@ -1014,6 +1079,114 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["tenantId", "memberId", "memberUid", "personalWorkoutId", "workoutTitle", "dateIso", "durationMinutes", "totalVolumeKg", "completedSets", "totalSets", "musclesTrained", "entries", "createdAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Server-write-only immutable security and financial audit trail entry.",
+      "type": "object",
+      "properties": {
+        "actorUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "actorEmail": { "type": "string", "maxLength": 254 },
+        "actorRole": { "type": "string", "maxLength": 40 },
+        "action": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "targetTenantId": { "type": "string", "maxLength": 128 },
+        "targetEntityId": { "type": "string", "maxLength": 128 },
+        "details": { "type": "object" },
+        "ip": { "type": "string", "maxLength": 80 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["actorUid", "actorRole", "action", "createdAt"]
+    },
+    "UtrLock": {
+      "title": "UtrLock",
+      "description": "Server-only immutable uniqueness lock preventing duplicate UPI UTR reuse across payments.",
+      "type": "object",
+      "properties": {
+        "utr": { "type": "string", "minLength": 6, "maxLength": 40 },
+        "tenantId": { "type": "string", "maxLength": 128 },
+        "paymentId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "lockedByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "status": { "type": "string", "maxLength": 40 },
+        "verifiedBy": { "type": "string", "maxLength": 128 },
+        "verifiedAt": { "type": "string", "format": "date-time" },
+        "rejectionReason": { "type": "string", "maxLength": 240 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["utr", "paymentId", "lockedByUid", "createdAt"]
+    },
+    "RateLimitBucket": {
+      "title": "RateLimitBucket",
+      "description": "Server-only distributed serverless rate-limiting counter with TTL expiration.",
+      "type": "object",
+      "properties": {
+        "count": { "type": "number" },
+        "windowStartMs": { "type": "number" },
+        "resetAtMs": { "type": "number" },
+        "expiresAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["count", "windowStartMs", "resetAtMs", "expiresAt"]
+    },
+    "InvoiceCounter": {
+      "title": "InvoiceCounter",
+      "description": "Server-only transactional counter for sequential daily GST invoice numbers.",
+      "type": "object",
+      "properties": {
+        "dateKey": { "type": "string", "minLength": 8, "maxLength": 16 },
+        "seq": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["dateKey", "seq", "updatedAt"]
+    },
+    "AiMonthlyUsage": {
+      "title": "AiMonthlyUsage",
+      "description": "Server-only monthly AI Coach generation counter enforcing Starter 2-plan/month cap.",
+      "type": "object",
+      "properties": {
+        "tenantId": { "type": "string", "maxLength": 128 },
+        "monthKey": { "type": "string", "maxLength": 16 },
+        "generatedCount": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["tenantId", "monthKey", "generatedCount", "updatedAt"]
+    },
+    "InspectSession": {
+      "title": "InspectSession",
+      "description": "Server-write-only timeboxed 30-minute Super Admin support inspection session.",
+      "type": "object",
+      "properties": {
+        "sessionId": { "type": "string", "maxLength": 128 },
+        "adminUid": { "type": "string", "maxLength": 128 },
+        "adminEmail": { "type": "string", "maxLength": 254 },
+        "tenantId": { "type": "string", "maxLength": 128 },
+        "tenantName": { "type": "string", "maxLength": 120 },
+        "mode": { "type": "string", "enum": ["read_assist_only"] },
+        "status": { "type": "string", "enum": ["active", "stopped", "expired"] },
+        "durationMinutes": { "type": "number" },
+        "startedAt": { "type": "string", "format": "date-time" },
+        "expiresAt": { "type": "string", "format": "date-time" },
+        "stoppedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["sessionId", "adminUid", "tenantId", "mode", "status", "durationMinutes", "startedAt", "expiresAt"]
+    },
+    "MemberClaimCode": {
+      "title": "MemberClaimCode",
+      "description": "Server-only hashed 6-digit member claim code with 10-minute expiry, 5-attempt cap, and 1-hour lockout.",
+      "type": "object",
+      "properties": {
+        "memberId": { "type": "string", "maxLength": 128 },
+        "tenantId": { "type": "string", "maxLength": 128 },
+        "memberName": { "type": "string", "maxLength": 120 },
+        "codeSalt": { "type": "string", "maxLength": 64 },
+        "codeHash": { "type": "string", "maxLength": 128 },
+        "createdByUid": { "type": "string", "maxLength": 128 },
+        "expiresAt": { "type": "string", "format": "date-time" },
+        "failedAttempts": { "type": "number" },
+        "lockedUntil": { "type": "string", "format": "date-time" },
+        "usedAt": { "type": "string", "format": "date-time" },
+        "usedByUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["memberId", "tenantId", "codeSalt", "codeHash", "expiresAt", "failedAttempts", "createdAt"]
     }
   },
   "firestore": {
@@ -1148,6 +1321,42 @@
     "/onboardingInquiries/{inquiryId}": {
       "schema": { "$ref": "#/entities/OnboardingInquiry" },
       "description": "Public demo and onboarding leads submitted via /contact."
+    },
+    "/auditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Platform-wide immutable server-write-only security and billing audit trail."
+    },
+    "/tenants/{tenantId}/auditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Tenant-scoped immutable server-write-only audit trail."
+    },
+    "/utrLocks/{lockId}": {
+      "schema": { "$ref": "#/entities/UtrLock" },
+      "description": "Global server-only immutable UTR uniqueness locks."
+    },
+    "/tenants/{tenantId}/utrLocks/{lockId}": {
+      "schema": { "$ref": "#/entities/UtrLock" },
+      "description": "Tenant-scoped server-only immutable UTR uniqueness locks."
+    },
+    "/rateLimits/{key}": {
+      "schema": { "$ref": "#/entities/RateLimitBucket" },
+      "description": "Server-only distributed serverless rate-limiter counter documents."
+    },
+    "/tenants/{tenantId}/invoiceCounters/{dateKey}": {
+      "schema": { "$ref": "#/entities/InvoiceCounter" },
+      "description": "Server-only transactional daily sequential invoice counter per tenant."
+    },
+    "/tenants/{tenantId}/aiMonthlyUsage/{monthKey}": {
+      "schema": { "$ref": "#/entities/AiMonthlyUsage" },
+      "description": "Server-only monthly AI Coach usage counter enforcing plan quotas."
+    },
+    "/inspectSessions/{sessionId}": {
+      "schema": { "$ref": "#/entities/InspectSession" },
+      "description": "Server-write-only 30-minute read/assist-only Super Admin inspect sessions."
+    },
+    "/tenants/{tenantId}/memberClaimCodes/{claimId}": {
+      "schema": { "$ref": "#/entities/MemberClaimCode" },
+      "description": "Server-only hashed 6-digit member claim codes and 1-hour brute-force lockout counters."
     }
   }
 }

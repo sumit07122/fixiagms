@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { useOutletContext, useSearchParams } from 'react-router-dom';
 import {
+  AlertTriangle,
   CheckCircle2,
   Clock,
   CreditCard,
@@ -46,6 +47,11 @@ import { formatCurrency } from '../../utils/tenant';
 
 type MethodFilter = 'All' | ModalPaymentMethod;
 const MANUAL_METHODS: ModalPaymentMethod[] = ['UPI', 'Cash', 'Card'];
+const UTR_REJECT_PRESETS = [
+  'UTR not found in bank statement',
+  'Amount mismatch against plan fee',
+  'Duplicate or invalid UTR reference',
+];
 const INPUT_CLASS =
   'w-full h-10 rounded-xl bg-white dark:bg-[#0A0C10] border border-black/10 dark:border-white/10 px-3.5 text-sm text-[#0A0C10] dark:text-[#F5F7F5] focus:outline-none focus:border-[#82CB15] transition-colors';
 
@@ -61,6 +67,9 @@ export function PaymentsPage() {
   const [searchQuery, setSearchQuery] = useState('');
   const [receiptPayment, setReceiptPayment] = useState<Payment | null>(null);
   const [reviewingId, setReviewingId] = useState<string | null>(null);
+  const [rejectTarget, setRejectTarget] = useState<Payment | null>(null);
+  const [rejectReason, setRejectReason] = useState(UTR_REJECT_PRESETS[0]);
+  const [rejectSubmitting, setRejectSubmitting] = useState(false);
 
   const [manualOpen, setManualOpen] = useState(false);
   const [selectedMemberId, setSelectedMemberId] = useState('');
@@ -69,6 +78,7 @@ export function PaymentsPage() {
   const [planId, setPlanId] = useState<string>('');
   const [amount, setAmount] = useState('');
   const [method, setMethod] = useState<ModalPaymentMethod>('UPI');
+  const [manualUtr, setManualUtr] = useState('');
   const [paidDate, setPaidDate] = useState(() => formatLocalDateIso());
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
@@ -82,6 +92,7 @@ export function PaymentsPage() {
     setPlanName(firstPlan?.name ?? 'Personal Training / Walk-In');
     setAmount(firstPlan ? String(firstPlan.price) : '');
     setMethod('UPI');
+    setManualUtr('');
     setPaidDate(formatLocalDateIso());
     setFormError(null);
     setManualOpen(true);
@@ -135,10 +146,14 @@ export function PaymentsPage() {
     toast.success('Exported GSTR-1 invoice ledger CSV.');
   };
 
-  const handleReviewUpi = async (paymentId: string, decision: 'approve' | 'reject') => {
+  const handleReviewUpi = async (
+    paymentId: string,
+    decision: 'approve' | 'reject',
+    rejectionReason?: string,
+  ) => {
     setReviewingId(paymentId);
     try {
-      await reviewMemberUpiPayment(paymentId, decision);
+      await reviewMemberUpiPayment(paymentId, decision, rejectionReason);
       toast.success(
         decision === 'approve'
           ? 'UPI payment approved & membership extended.'
@@ -148,6 +163,23 @@ export function PaymentsPage() {
       toast.error(err instanceof Error ? err.message : 'Unable to review payment.');
     } finally {
       setReviewingId(null);
+    }
+  };
+
+  const handleConfirmReject = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!rejectTarget) return;
+    const cleanReason = rejectReason.trim();
+    if (cleanReason.length < 3) {
+      toast.error('Please enter a short reason for rejecting this UTR.');
+      return;
+    }
+    setRejectSubmitting(true);
+    try {
+      await handleReviewUpi(rejectTarget.id, 'reject', cleanReason);
+      setRejectTarget(null);
+    } finally {
+      setRejectSubmitting(false);
     }
   };
 
@@ -209,6 +241,12 @@ export function PaymentsPage() {
       return;
     }
 
+    const cleanedUtr = method === 'UPI' ? manualUtr.trim() : '';
+    if (cleanedUtr && !/^\d{12}$/.test(cleanedUtr)) {
+      setFormError('Optional UPI UTR reference must be an exact 12-digit number.');
+      return;
+    }
+
     setSubmitting(true);
     setFormError(null);
     try {
@@ -219,6 +257,7 @@ export function PaymentsPage() {
         planName: planName.trim(),
         amount: numericAmount,
         method,
+        utrReference: cleanedUtr || null,
         paidAt: paidDate ? `${paidDate}T12:00:00.000Z` : undefined,
       });
       setManualOpen(false);
@@ -257,27 +296,53 @@ export function PaymentsPage() {
     },
     {
       key: 'method',
-      header: 'Mode',
+      header: 'Mode / UTR',
       sortBy: (p) => normalizePaymentMethodLabel(p.method),
-      render: (p) => <StatusBadge label={normalizePaymentMethodLabel(p.method)} tone="neutral" />,
+      render: (p) => (
+        <div className="space-y-0.5">
+          <StatusBadge label={normalizePaymentMethodLabel(p.method)} tone="neutral" />
+          {p.gatewayPaymentId && (
+            <p className="font-mono text-[10px] text-[#525E56] dark:text-[#9AA39C]">
+              UTR {p.gatewayPaymentId}
+            </p>
+          )}
+        </div>
+      ),
     },
     {
       key: 'status',
-      header: 'Status',
+      header: 'Status & Audit',
       sortBy: (p) => p.status,
-      render: (p) => (
-        <StatusBadge
-          label={p.status === 'paid' ? 'Paid' : p.status.replace('_', ' ')}
-          tone={
-            p.status === 'paid'
-              ? 'green'
-              : p.status === 'pending_verification'
-                ? 'amber'
-                : 'rose'
-          }
-          dot
-        />
-      ),
+      render: (p) => {
+        const verifiedDt = extractTimestampDate(p.verifiedAt);
+        return (
+          <div className="space-y-1">
+            <StatusBadge
+              label={p.status === 'paid' ? 'Paid' : p.status.replace('_', ' ')}
+              tone={
+                p.status === 'paid'
+                  ? 'green'
+                  : p.status === 'pending_verification'
+                    ? 'amber'
+                    : 'rose'
+              }
+              dot
+            />
+            {p.rejectionReason && (
+              <p className="text-[11px] text-rose-600 dark:text-rose-400 max-w-[220px] truncate" title={p.rejectionReason}>
+                Reason: {p.rejectionReason}
+              </p>
+            )}
+            {(p.verifiedByEmail || p.verifiedByName) && (
+              <p className="text-[10px] font-mono text-[#525E56] dark:text-[#9AA39C]">
+                {p.status === 'rejected' ? 'Rejected' : 'Verified'} by{' '}
+                {p.verifiedByEmail || p.verifiedByName}
+                {verifiedDt ? ` · ${verifiedDt.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}` : ''}
+              </p>
+            )}
+          </div>
+        );
+      },
     },
     {
       key: 'date',
@@ -373,9 +438,17 @@ export function PaymentsPage() {
                 Pending Member UPI Approvals ({pendingUpiApprovals.length})
               </h3>
               <p className="text-xs text-[#525E56] dark:text-[#9AA39C]">
-                Match each 12-digit UTR in your bank app, then approve to extend membership immediately.
+                Approving locks the 12-digit UTR permanently and extends the member&apos;s pass.
               </p>
             </div>
+          </div>
+
+          <div
+            role="note"
+            className="rounded-xl border border-amber-500/40 bg-amber-500/10 px-3.5 py-2.5 flex items-center gap-2.5 text-xs font-semibold text-amber-800 dark:text-amber-300"
+          >
+            <AlertTriangle className="h-4 w-4 shrink-0" />
+            <span>Verify this UTR in your bank app before approving</span>
           </div>
 
           <div className="space-y-2.5">
@@ -412,7 +485,10 @@ export function PaymentsPage() {
                     size="sm"
                     icon={XCircle}
                     disabled={reviewingId === pay.id}
-                    onClick={() => void handleReviewUpi(pay.id, 'reject')}
+                    onClick={() => {
+                      setRejectTarget(pay);
+                      setRejectReason(UTR_REJECT_PRESETS[0]);
+                    }}
                   >
                     Reject
                   </ActionButton>
@@ -514,12 +590,24 @@ export function PaymentsPage() {
                   <p className="text-sm font-bold truncate">{p.memberName}</p>
                   <p className="text-xs text-[#525E56] dark:text-[#9AA39C] truncate">
                     {p.planName || 'Membership'} · {normalizePaymentMethodLabel(p.method)}
+                    {p.gatewayPaymentId ? ` · UTR ${p.gatewayPaymentId}` : ''}
                   </p>
                 </div>
                 <span className="font-mono text-sm font-bold tabular-nums text-[#4D7C0F] dark:text-[#82CB15] shrink-0">
                   {formatCurrency(p.amount, p.currency || currency)}
                 </span>
               </div>
+              {p.rejectionReason && (
+                <p className="text-xs text-rose-600 dark:text-rose-400">
+                  Rejected: {p.rejectionReason}
+                </p>
+              )}
+              {(p.verifiedByEmail || p.verifiedByName) && (
+                <p className="text-[11px] font-mono text-[#525E56] dark:text-[#9AA39C]">
+                  {p.status === 'rejected' ? 'Rejected' : 'Verified'} by{' '}
+                  {p.verifiedByEmail || p.verifiedByName}
+                </p>
+              )}
               <div className="flex items-center justify-between pt-2 border-t border-black/6 dark:border-white/6 text-xs">
                 <span className="font-mono text-[#525E56] dark:text-[#9AA39C]">
                   {p.invoiceNo || p.id.slice(0, 8)} · {dt ? dt.toLocaleDateString('en-IN') : 'Today'}
@@ -662,6 +750,24 @@ export function PaymentsPage() {
             </div>
           </div>
 
+          {method === 'UPI' && (
+            <FormField
+              label="12-Digit UTR / Reference ID (Optional — prevents duplicate claims)"
+              htmlFor="manual-utr-ref"
+            >
+              <input
+                id="manual-utr-ref"
+                type="text"
+                inputMode="numeric"
+                maxLength={12}
+                value={manualUtr}
+                onChange={(e) => setManualUtr(e.target.value.replace(/\D/g, ''))}
+                placeholder="e.g. 432198765432"
+                className={`${INPUT_CLASS} font-mono tracking-wider`}
+              />
+            </FormField>
+          )}
+
           <div className="flex items-center justify-end gap-2 pt-2 border-t border-black/8 dark:border-white/10">
             <ActionButton variant="secondary" size="sm" onClick={() => setManualOpen(false)}>
               Cancel
@@ -674,6 +780,75 @@ export function PaymentsPage() {
               disabled={submitting}
             >
               Save &amp; View Receipt
+            </ActionButton>
+          </div>
+        </form>
+      </Dialog>
+
+      {/* Reject Member UPI Dialog */}
+      <Dialog
+        open={Boolean(rejectTarget)}
+        onClose={() => {
+          if (!rejectSubmitting) setRejectTarget(null);
+        }}
+        title="Reject UPI Submission"
+        subtitle={
+          rejectTarget
+            ? `${rejectTarget.memberName} · UTR ${rejectTarget.gatewayPaymentId || '—'} · ${formatCurrency(rejectTarget.amount, rejectTarget.currency || currency)}`
+            : undefined
+        }
+        maxWidth="max-w-md"
+      >
+        <form onSubmit={(e) => void handleConfirmReject(e)} className="space-y-4">
+          <div className="flex flex-wrap gap-1.5">
+            {UTR_REJECT_PRESETS.map((preset) => (
+              <button
+                key={preset}
+                type="button"
+                onClick={() => setRejectReason(preset)}
+                className={[
+                  'px-2.5 py-1 rounded-lg border text-[11px] font-medium cursor-pointer transition-colors',
+                  rejectReason === preset
+                    ? 'border-[#82CB15] bg-[#82CB15]/15 text-[#4D7C0F] dark:text-[#82CB15]'
+                    : 'border-black/10 dark:border-white/12 text-[#525E56] dark:text-[#9AA39C]',
+                ].join(' ')}
+              >
+                {preset}
+              </button>
+            ))}
+          </div>
+
+          <FormField label="Rejection Reason (Recorded in Audit Log)" htmlFor="reject-upi-reason">
+            <input
+              id="reject-upi-reason"
+              type="text"
+              required
+              minLength={3}
+              maxLength={240}
+              value={rejectReason}
+              onChange={(e) => setRejectReason(e.target.value)}
+              placeholder="Explain why this UTR is rejected"
+              className={INPUT_CLASS}
+            />
+          </FormField>
+
+          <div className="flex items-center justify-end gap-2 pt-2 border-t border-black/8 dark:border-white/10">
+            <ActionButton
+              variant="secondary"
+              size="sm"
+              disabled={rejectSubmitting}
+              onClick={() => setRejectTarget(null)}
+            >
+              Cancel
+            </ActionButton>
+            <ActionButton
+              type="submit"
+              variant="danger"
+              size="sm"
+              icon={rejectSubmitting ? Loader2 : XCircle}
+              disabled={rejectSubmitting}
+            >
+              Confirm Rejection
             </ActionButton>
           </div>
         </form>

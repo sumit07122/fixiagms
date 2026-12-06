@@ -21,25 +21,33 @@ export interface MobileTabItem {
   badgeCount?: number;
 }
 
+export type MobilePortalTheme = 'trainer' | 'member';
+
 interface MobileShellProps {
   title: string;
   subtitle: string;
+  portalTheme?: MobilePortalTheme;
   tabs: MobileTabItem[];
+  topBanner?: ReactNode;
   commandEntries?: CommandPaletteEntry[];
   notifications?: AppNotificationItem[];
   quickActions?: ShellQuickAction[];
   fabLabel?: string;
+  headerAction?: ReactNode;
   children: ReactNode;
 }
 
 export function MobileShell({
   title,
   subtitle,
+  portalTheme = 'member',
   tabs,
+  topBanner,
   commandEntries = [],
   notifications = [],
   quickActions = [],
   fabLabel = 'Quick Actions',
+  headerAction,
   children,
 }: MobileShellProps) {
   const { profile, logout } = useAuth();
@@ -47,6 +55,26 @@ export function MobileShell({
   const navigate = useNavigate();
   const [commandOpen, setCommandOpen] = useState(false);
   const [quickSheetOpen, setQuickSheetOpen] = useState(false);
+
+  const isTrainer = portalTheme === 'trainer';
+  const activeTabBg = isTrainer
+    ? 'bg-[#FF8A3D] text-[#0B0F14] font-semibold shadow-sm shadow-[#FF8A3D]/30'
+    : 'bg-[#3DD6FF] text-[#0B0F14] font-semibold shadow-sm shadow-[#3DD6FF]/30';
+  const dockPillBg = isTrainer
+    ? 'bg-[#FF8A3D] shadow-[#FF8A3D]/30'
+    : 'bg-[#3DD6FF] shadow-[#3DD6FF]/30';
+  const brandIconClass = isTrainer
+    ? 'bg-[#FF8A3D] text-[#0B0F14]'
+    : 'bg-[#0B0F14] dark:bg-[#3DD6FF] text-[#3DD6FF] dark:text-[#0B0F14]';
+  const accentTextClass = isTrainer
+    ? 'text-[#D96518] dark:text-[#FF8A3D]'
+    : 'text-[#0284C7] dark:text-[#3DD6FF]';
+  const accentTileClass = isTrainer
+    ? 'bg-[#FF8A3D]/15 text-[#D96518] dark:text-[#FF8A3D]'
+    : 'bg-[#3DD6FF]/15 text-[#0284C7] dark:text-[#3DD6FF]';
+  const fabBgClass = isTrainer
+    ? 'bg-[#FF8A3D] hover:bg-[#f27b2d] text-[#0B0F14] shadow-[#FF8A3D]/35'
+    : 'bg-[#C6FF3D] hover:bg-[#A8E01F] text-[#0B0F14] shadow-[#C6FF3D]/35';
 
   useEffect(() => {
     if (commandEntries.length === 0) return;
@@ -67,17 +95,22 @@ export function MobileShell({
   };
 
   return (
-    <div className="min-h-screen flex bg-[#EEF2EF] dark:bg-[#080B0A] fixia-ambient-canvas text-[#0A0C10] dark:text-[#F5F7F5]">
-      {/* Tablet & Desktop Adaptive Glass Navigation Rail */}
+    <div
+      data-portal={portalTheme}
+      className="min-h-screen flex bg-[#F5F7FA] dark:bg-[#0B0F14] fixia-ambient-canvas text-[#0B0F14] dark:text-[#F5F7FA]"
+    >
+      {/* Tablet & Desktop Adaptive Navigation Rail */}
       <aside className="hidden md:flex flex-col w-60 shrink-0 sticky top-0 h-screen p-3">
         <div className="flex-1 flex flex-col glass-chrome rounded-2xl overflow-hidden">
-          <div className="h-16 px-4 border-b border-black/8 dark:border-white/8 flex items-center gap-2.5">
-            <div className="h-9 w-9 rounded-xl bg-[#0A0C10] dark:bg-[#82CB15] text-[#82CB15] dark:text-[#0A0C10] flex items-center justify-center shrink-0 shadow-sm shadow-[#82CB15]/25">
+          <div className="h-15 px-4 border-b border-black/8 dark:border-white/8 flex items-center gap-2.5">
+            <div
+              className={`h-8 w-8 rounded-xl ${brandIconClass} flex items-center justify-center shrink-0`}
+            >
               <Dumbbell className="h-4 w-4" aria-hidden="true" />
             </div>
             <div className="min-w-0">
               <p className="font-display text-sm font-bold truncate">{title}</p>
-              <p className="text-[11px] text-[#525E56] dark:text-[#9AA39C] truncate">
+              <p className="font-mono text-[10px] text-[#526071] dark:text-[#8B97A6] truncate">
                 {subtitle}
               </p>
             </div>
@@ -94,15 +127,15 @@ export function MobileShell({
                     [
                       'flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition-all duration-150 whitespace-nowrap',
                       isActive
-                        ? 'bg-[#82CB15] text-[#0A0C10] font-semibold shadow-sm shadow-[#82CB15]/25'
-                        : 'text-[#525E56] dark:text-[#9AA39C] hover:bg-black/5 dark:hover:bg-white/8 hover:text-[#0A0C10] dark:hover:text-[#F5F7F5]',
+                        ? activeTabBg
+                        : 'text-[#526071] dark:text-[#8B97A6] hover:bg-black/5 dark:hover:bg-white/8 hover:text-[#0B0F14] dark:hover:text-[#F5F7FA]',
                     ].join(' ')
                   }
                 >
                   <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
                   <span className="truncate flex-1">{tab.label}</span>
                   {typeof tab.badgeCount === 'number' && tab.badgeCount > 0 && (
-                    <span className="px-1.5 py-0.5 rounded-full text-[10px] font-mono font-bold bg-[#0A0C10]/15 dark:bg-white/15">
+                    <span className="px-1.5 py-0.5 rounded-full text-[10px] font-mono font-bold bg-[#0B0F14]/15 dark:bg-white/15">
                       {tab.badgeCount > 99 ? '99+' : tab.badgeCount}
                     </span>
                   )}
@@ -115,7 +148,7 @@ export function MobileShell({
             <div className="flex items-center justify-between gap-2 p-2 rounded-xl bg-black/[0.03] dark:bg-white/[0.04]">
               <div className="min-w-0">
                 <p className="text-xs font-bold truncate">{profile?.name || 'Account'}</p>
-                <p className="text-[11px] text-[#525E56] dark:text-[#9AA39C] truncate">
+                <p className="text-[11px] text-[#526071] dark:text-[#8B97A6] truncate">
                   {profile?.email || ''}
                 </p>
               </div>
@@ -123,7 +156,7 @@ export function MobileShell({
                 type="button"
                 onClick={() => void logout()}
                 aria-label="Sign out"
-                className="h-8 w-8 rounded-lg inline-flex items-center justify-center text-[#525E56] hover:text-rose-500 cursor-pointer shrink-0"
+                className="h-8 w-8 rounded-lg inline-flex items-center justify-center text-[#526071] hover:text-rose-500 cursor-pointer shrink-0"
               >
                 <LogOut className="h-4 w-4" />
               </button>
@@ -138,14 +171,16 @@ export function MobileShell({
         <header className="sticky top-0 z-30 pt-safe px-3 sm:px-5 pt-2.5 pb-1">
           <div className="glass-chrome rounded-2xl h-14 px-3 sm:px-4 flex items-center justify-between gap-2">
             <div className="flex items-center gap-2.5 min-w-0">
-              <div className="md:hidden h-8 w-8 rounded-xl bg-[#0A0C10] dark:bg-[#82CB15] text-[#82CB15] dark:text-[#0A0C10] flex items-center justify-center shrink-0">
+              <div
+                className={`md:hidden h-8 w-8 rounded-xl ${brandIconClass} flex items-center justify-center shrink-0`}
+              >
                 <Dumbbell className="h-4 w-4" aria-hidden="true" />
               </div>
               <div className="min-w-0 leading-tight">
                 <h1 className="font-display text-sm sm:text-base font-bold tracking-tight truncate">
                   {title}
                 </h1>
-                <p className="text-[11px] text-[#525E56] dark:text-[#9AA39C] truncate">
+                <p className="text-[11px] text-[#526071] dark:text-[#8B97A6] truncate">
                   {subtitle}
                 </p>
               </div>
@@ -158,9 +193,9 @@ export function MobileShell({
                     type="button"
                     onClick={() => setCommandOpen(true)}
                     aria-label="Search workspace"
-                    className="hidden sm:inline-flex items-center gap-2 h-9 px-3 rounded-xl bg-black/[0.04] dark:bg-white/[0.06] border border-black/8 dark:border-white/10 text-xs text-[#525E56] dark:text-[#9AA39C] cursor-pointer"
+                    className="hidden sm:inline-flex items-center gap-2 h-9 px-3 rounded-xl bg-black/[0.04] dark:bg-white/[0.06] border border-black/8 dark:border-white/10 text-xs text-[#526071] dark:text-[#8B97A6] cursor-pointer"
                   >
-                    <Search className="h-3.5 w-3.5 text-[#4D7C0F] dark:text-[#82CB15]" />
+                    <Search className={`h-3.5 w-3.5 ${accentTextClass}`} />
                     <span>Search</span>
                     <kbd className="inline-flex items-center gap-0.5 px-1 rounded bg-black/6 dark:bg-white/10 font-mono text-[10px]">
                       <Command className="h-2.5 w-2.5" />K
@@ -178,11 +213,14 @@ export function MobileShell({
               )}
 
               {notifications.length > 0 && <NotificationCenter items={notifications} />}
+              {headerAction}
               <PWAInstallButton compact />
               <RolePreviewSwitcher compact />
             </div>
           </div>
         </header>
+
+        {topBanner && <div className="px-3 sm:px-5 pt-2 max-w-5xl w-full mx-auto">{topBanner}</div>}
 
         <main className="flex-1 px-3 sm:px-5 pt-4 pb-28 md:pb-8 max-w-5xl w-full mx-auto">
           <motion.div
@@ -202,13 +240,13 @@ export function MobileShell({
           type="button"
           onClick={() => setQuickSheetOpen(true)}
           aria-label={fabLabel}
-          className="md:hidden fixed right-4 bottom-[calc(5.25rem+env(safe-area-inset-bottom,0px))] z-40 h-12 w-12 rounded-2xl bg-[#82CB15] hover:bg-[#73b610] text-[#0A0C10] shadow-lg shadow-[#82CB15]/35 flex items-center justify-center cursor-pointer active:scale-95 transition-transform"
+          className={`md:hidden fixed right-4 bottom-[calc(5.25rem+env(safe-area-inset-bottom,0px))] z-40 h-12 w-12 rounded-2xl shadow-lg flex items-center justify-center cursor-pointer active:scale-95 transition-transform ${fabBgClass}`}
         >
           <Plus className="h-5 w-5 stroke-[2.5]" aria-hidden="true" />
         </button>
       )}
 
-      {/* Floating Frosted-Glass Bottom Navigation (Mobile — Supports 4 or 5 Primary Destinations) */}
+      {/* Floating Frosted-Glass Bottom Navigation (Trainer: 4 tabs, Member: 5 tabs) */}
       <nav
         aria-label="Mobile navigation"
         className="md:hidden fixed left-3 right-3 bottom-dock-offset z-40"
@@ -229,8 +267,8 @@ export function MobileShell({
                   [
                     'relative h-12 flex flex-col items-center justify-center gap-1 rounded-xl transition-all duration-150 whitespace-nowrap',
                     isActive
-                      ? 'text-[#0A0C10] font-bold'
-                      : 'text-[#525E56] dark:text-[#9AA39C] hover:text-[#0A0C10] dark:hover:text-[#F5F7F5]',
+                      ? 'text-[#0B0F14] font-bold'
+                      : 'text-[#526071] dark:text-[#8B97A6] hover:text-[#0B0F14] dark:hover:text-[#F5F7FA]',
                   ].join(' ')
                 }
               >
@@ -240,7 +278,7 @@ export function MobileShell({
                       <motion.span
                         layoutId="mobile-shell-dock-pill"
                         transition={{ duration: 0.18, ease: 'easeOut' }}
-                        className="absolute inset-x-0.5 inset-y-0.5 rounded-xl bg-[#82CB15] shadow-sm shadow-[#82CB15]/30"
+                        className={`absolute inset-x-0.5 inset-y-0.5 rounded-xl shadow-sm ${dockPillBg}`}
                       />
                     )}
                     <span className="relative z-10 inline-flex">
@@ -250,8 +288,8 @@ export function MobileShell({
                           className={[
                             'absolute -top-1.5 -right-2.5 min-w-[15px] h-[15px] px-1 rounded-full text-[9px] font-mono font-bold flex items-center justify-center',
                             isActive
-                              ? 'bg-[#0A0C10] text-[#82CB15]'
-                              : 'bg-[#82CB15] text-[#0A0C10]',
+                              ? 'bg-[#0B0F14] text-[#C6FF3D]'
+                              : 'bg-[#C6FF3D] text-[#0B0F14]',
                           ].join(' ')}
                         >
                           {tab.badgeCount > 9 ? '9+' : tab.badgeCount}
@@ -283,17 +321,19 @@ export function MobileShell({
                 key={act.id}
                 type="button"
                 onClick={() => handleQuickAction(act)}
-                className="solid-surface rounded-2xl p-3.5 flex items-center gap-3 text-left hover:border-[#82CB15]/45 transition-colors cursor-pointer"
+                className="solid-surface rounded-2xl p-3.5 flex items-center gap-3 text-left hover:border-[#C6FF3D]/55 transition-colors cursor-pointer"
               >
-                <div className="h-10 w-10 rounded-xl bg-[#82CB15]/15 text-[#4D7C0F] dark:text-[#82CB15] flex items-center justify-center shrink-0">
+                <div
+                  className={`h-10 w-10 rounded-xl ${accentTileClass} flex items-center justify-center shrink-0`}
+                >
                   <Icon className="h-4 w-4" aria-hidden="true" />
                 </div>
                 <div className="min-w-0">
-                  <p className="text-sm font-bold text-[#0A0C10] dark:text-[#F5F7F5] truncate">
+                  <p className="text-sm font-bold text-[#0B0F14] dark:text-[#F5F7FA] truncate">
                     {act.label}
                   </p>
                   {act.hint && (
-                    <p className="text-xs text-[#525E56] dark:text-[#9AA39C] truncate">
+                    <p className="text-xs text-[#526071] dark:text-[#8B97A6] truncate">
                       {act.hint}
                     </p>
                   )}

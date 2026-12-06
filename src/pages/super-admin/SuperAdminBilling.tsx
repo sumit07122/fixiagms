@@ -1,6 +1,7 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useState, type FormEvent } from 'react';
 import { Link, useOutletContext } from 'react-router-dom';
 import {
+  AlertTriangle,
   Building2,
   CheckCircle2,
   Clock,
@@ -16,7 +17,9 @@ import type { SaasPayment } from '../../types/schema';
 import type { SuperAdminOutletContext } from './SuperAdminLayout';
 import {
   ActionButton,
+  Dialog,
   EmptyState,
+  FormField,
   GlassCard,
   PageHeader,
   SolidPanel,
@@ -24,6 +27,12 @@ import {
 } from '../../components/ui/LiquidGlass';
 import { DataTable, type DataTableColumn } from '../../components/ui/DataTable';
 import { useToast } from '../../components/ui/ToastProvider';
+
+const SAAS_REJECT_PRESETS = [
+  'UTR not received in Fixia bank account',
+  'Transfer amount mismatch',
+  'Invalid or duplicate 12-digit UTR',
+];
 
 export function SuperAdminBilling() {
   const {
@@ -38,6 +47,8 @@ export function SuperAdminBilling() {
 
   const [error, setError] = useState<string | null>(null);
   const [copiedUtr, setCopiedUtr] = useState<string | null>(null);
+  const [rejectTarget, setRejectTarget] = useState<SaasPayment | null>(null);
+  const [rejectReason, setRejectReason] = useState(SAAS_REJECT_PRESETS[0]);
 
   const sortedPayments = useMemo(
     () =>
@@ -58,10 +69,14 @@ export function SuperAdminBilling() {
     [inquiries],
   );
 
-  const handleReview = async (orderId: string, decision: 'approve' | 'reject') => {
+  const handleReview = async (
+    orderId: string,
+    decision: 'approve' | 'reject',
+    rejectionReason?: string,
+  ) => {
     setError(null);
     try {
-      await reviewSaasUtr(orderId, decision);
+      await reviewSaasUtr(orderId, decision, rejectionReason);
       toast(
         decision === 'approve'
           ? `Approved order ${orderId} & extended subscription.`
@@ -73,6 +88,18 @@ export function SuperAdminBilling() {
       setError(msg);
       toast(msg, 'error');
     }
+  };
+
+  const handleConfirmReject = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!rejectTarget) return;
+    const cleaned = rejectReason.trim();
+    if (cleaned.length < 3) {
+      toast('Please provide a clear rejection reason.', 'error');
+      return;
+    }
+    await handleReview(rejectTarget.id, 'reject', cleaned);
+    setRejectTarget(null);
   };
 
   const paymentColumns: DataTableColumn<SaasPayment>[] = [
@@ -130,22 +157,34 @@ export function SuperAdminBilling() {
     },
     {
       key: 'status',
-      header: 'Status',
+      header: 'Status & Audit',
       sortable: true,
       sortValue: (p) => p.status,
-      csvValue: (p) => p.status,
+      csvValue: (p) => `${p.status}${p.rejectionReason ? ` (${p.rejectionReason})` : ''}`,
       cell: (p) => (
-        <StatusBadge
-          tone={
-            p.status === 'paid'
-              ? 'lime'
-              : p.status === 'pending_verification'
-                ? 'amber'
-                : 'danger'
-          }
-        >
-          {p.status.replace('_', ' ')}
-        </StatusBadge>
+        <div className="space-y-1">
+          <StatusBadge
+            tone={
+              p.status === 'paid'
+                ? 'lime'
+                : p.status === 'pending_verification'
+                  ? 'amber'
+                  : 'danger'
+            }
+          >
+            {p.status.replace('_', ' ')}
+          </StatusBadge>
+          {p.rejectionReason && (
+            <p className="text-[11px] text-rose-600 dark:text-rose-400 max-w-[220px] truncate" title={p.rejectionReason}>
+              {p.rejectionReason}
+            </p>
+          )}
+          {(p.verifiedByEmail || p.verifiedByName) && (
+            <p className="text-[10px] font-mono text-zinc-500 dark:text-[#9AA39C]">
+              {p.status === 'rejected' ? 'Rejected' : 'Verified'} by {p.verifiedByEmail || p.verifiedByName}
+            </p>
+          )}
+        </div>
       ),
     },
   ];
@@ -187,8 +226,9 @@ export function SuperAdminBilling() {
               <h3 className="text-sm font-bold text-zinc-950 dark:text-[#F5F7F5]">
                 Pending UPI Approvals ({pendingApprovals.length})
               </h3>
-              <p className="text-xs text-zinc-500 dark:text-[#9AA39C]">
-                Match 12-digit UTR in your bank app before activating
+              <p className="text-xs text-amber-700 dark:text-amber-300 font-medium inline-flex items-center gap-1.5">
+                <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                Verify this UTR in your bank app before approving
               </p>
             </div>
           </div>
@@ -257,7 +297,10 @@ export function SuperAdminBilling() {
                       size="sm"
                       variant="danger"
                       disabled={busy}
-                      onClick={() => void handleReview(pay.id, 'reject')}
+                      onClick={() => {
+                        setRejectTarget(pay);
+                        setRejectReason(SAAS_REJECT_PRESETS[0]);
+                      }}
                     >
                       <XCircle className="h-3.5 w-3.5" />
                       Reject
@@ -320,6 +363,16 @@ export function SuperAdminBilling() {
                   ₹{Number(pay.amountInr).toLocaleString('en-IN')}
                 </span>
               </div>
+              {pay.rejectionReason && (
+                <p className="text-xs text-rose-600 dark:text-rose-400">
+                  Rejected: {pay.rejectionReason}
+                </p>
+              )}
+              {(pay.verifiedByEmail || pay.verifiedByName) && (
+                <p className="text-[11px] font-mono text-zinc-500 dark:text-[#9AA39C]">
+                  {pay.status === 'rejected' ? 'Rejected' : 'Verified'} by {pay.verifiedByEmail || pay.verifiedByName}
+                </p>
+              )}
             </div>
           )}
         />
@@ -422,6 +475,60 @@ export function SuperAdminBilling() {
           </div>
         )}
       </SolidPanel>
+
+      <Dialog
+        open={Boolean(rejectTarget)}
+        onClose={() => setRejectTarget(null)}
+        title="Reject SaaS UPI Submission"
+        subtitle={
+          rejectTarget
+            ? `${rejectTarget.tenantName} · Order ${rejectTarget.orderId} · UTR ${rejectTarget.utr || '—'}`
+            : undefined
+        }
+        maxWidth="max-w-md"
+      >
+        <form onSubmit={(e) => void handleConfirmReject(e)} className="space-y-4">
+          <div className="flex flex-wrap gap-1.5">
+            {SAAS_REJECT_PRESETS.map((preset) => (
+              <button
+                key={preset}
+                type="button"
+                onClick={() => setRejectReason(preset)}
+                className={[
+                  'px-2.5 py-1 rounded-lg border text-[11px] font-medium cursor-pointer transition-colors',
+                  rejectReason === preset
+                    ? 'border-[#82CB15] bg-[#82CB15]/15 text-[#4D7C0F] dark:text-[#82CB15]'
+                    : 'border-black/10 dark:border-white/12 text-zinc-600 dark:text-[#9AA39C]',
+                ].join(' ')}
+              >
+                {preset}
+              </button>
+            ))}
+          </div>
+
+          <FormField label="Rejection Reason (Shown to Gym Owner)" htmlFor="saas-reject-reason">
+            <input
+              id="saas-reject-reason"
+              type="text"
+              required
+              minLength={3}
+              maxLength={240}
+              value={rejectReason}
+              onChange={(e) => setRejectReason(e.target.value)}
+              className="w-full h-10 rounded-xl bg-white dark:bg-[#0A0C10] border border-black/10 dark:border-white/10 px-3.5 text-sm text-zinc-950 dark:text-[#F5F7F5] focus:outline-none focus:border-[#82CB15]"
+            />
+          </FormField>
+
+          <div className="flex items-center justify-end gap-2 pt-2 border-t border-black/8 dark:border-white/10">
+            <ActionButton variant="secondary" size="sm" onClick={() => setRejectTarget(null)}>
+              Cancel
+            </ActionButton>
+            <ActionButton type="submit" variant="danger" size="sm" icon={XCircle}>
+              Confirm Rejection
+            </ActionButton>
+          </div>
+        </form>
+      </Dialog>
     </div>
   );
 }

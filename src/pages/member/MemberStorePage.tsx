@@ -20,7 +20,7 @@ import QRCode from 'qrcode';
 import { useAuth } from '../../context/AuthContext';
 import type { MemberOutletContext } from './MemberLayout';
 import type { StoreItem, StoreOrder, StoreOrderPaymentMethod } from '../../types/schema';
-import { formatCurrency } from '../../utils/tenant';
+import { formatCurrency, hasProFeatureAccess } from '../../utils/tenant';
 import { resolveStoreItemImage } from '../../utils/storeImages';
 import {
   buildSupplementRefillReminders,
@@ -32,6 +32,7 @@ import {
   Drawer,
   PageHeader,
 } from '../../components/ui/LiquidGlass';
+import { ProFeatureGateCard } from '../../components/billing/ProFeatureGateCard';
 import { useToast } from '../../components/ui/ToastProvider';
 
 export function MemberStorePage() {
@@ -241,6 +242,23 @@ export function MemberStorePage() {
   const getQtyInCart = (itemId: string) =>
     cart.find((c) => c.itemId === itemId)?.quantity ?? 0;
 
+  if (!hasProFeatureAccess(tenant, 'posStore')) {
+    return (
+      <div className="space-y-6">
+        <PageHeader
+          eyebrow={tenant?.name ? `${tenant.name} Pro Shop` : 'Club Store'}
+          title="Gym Store"
+          description="Authentic club-stocked protein, creatine, hydration, lifting gear & apparel."
+        />
+        <ProFeatureGateCard
+          feature="posStore"
+          canUpgrade={false}
+          currentPlanLabel={tenant?.saasPlan === 'starter' ? 'Starter Plan' : 'Current Plan'}
+        />
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-6">
       {/* Apple-Inspired Liquid Glass Storefront Header */}
@@ -393,6 +411,10 @@ export function MemberStorePage() {
                     <img
                       src={resolveStoreItemImage(refill.item.imageUrl, refill.item.imagePreset)}
                       alt={refill.item.name}
+                      loading="lazy"
+                      decoding="async"
+                      width={56}
+                      height={56}
                       className="h-14 w-14 rounded-xl object-cover bg-[#080B0A] shrink-0"
                     />
                     <div className="min-w-0 flex-1">
@@ -454,6 +476,8 @@ export function MemberStorePage() {
                   <img
                     src={resolveStoreItemImage(featuredItem.imageUrl, featuredItem.imagePreset)}
                     alt={featuredItem.name}
+                    loading="eager"
+                    decoding="async"
                     className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-500"
                   />
                 </button>

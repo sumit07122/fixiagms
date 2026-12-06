@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Download, Share, X } from 'lucide-react';
 import { usePWAInstall } from '../hooks/usePWAInstall';
+import { useMemberLocale } from '../context/MemberLocaleContext';
 
 interface PWAInstallButtonProps {
   compact?: boolean;
@@ -9,6 +10,7 @@ interface PWAInstallButtonProps {
 
 export function PWAInstallButton({ compact = false, className = '' }: PWAInstallButtonProps) {
   const { canInstall, isIosGuide, promptInstall } = usePWAInstall();
+  const { t } = useMemberLocale();
   const [showIosModal, setShowIosModal] = useState(false);
 
   if (!canInstall) {
@@ -36,7 +38,7 @@ export function PWAInstallButton({ compact = false, className = '' }: PWAInstall
         ].join(' ')}
       >
         <Download className="h-3.5 w-3.5 shrink-0 text-[#4D7C0F] dark:text-[#82CB15]" aria-hidden="true" />
-        <span>{compact ? 'Install' : 'Install App'}</span>
+        <span>{compact ? t('pwa.install') : t('pwa.installApp')}</span>
       </button>
 
       {showIosModal && (

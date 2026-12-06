@@ -361,7 +361,11 @@ export function SuperAdminOverview() {
                   </StatusBadge>
                   <button
                     type="button"
-                    onClick={() => inspectTenantAsOwner(item)}
+                    onClick={() =>
+                      void inspectTenantAsOwner(item).catch((err) =>
+                        toast(err instanceof Error ? err.message : 'Unable to start inspect session.', 'error'),
+                      )
+                    }
                     className="h-8 px-2.5 rounded-lg border border-black/10 dark:border-white/10 text-xs font-semibold text-zinc-700 dark:text-zinc-200 hover:border-[#82CB15]/50 inline-flex items-center gap-1 cursor-pointer transition-colors"
                   >
                     <Eye className="h-3.5 w-3.5" />

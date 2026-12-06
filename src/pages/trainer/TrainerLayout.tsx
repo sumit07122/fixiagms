@@ -10,11 +10,11 @@ import {
   serverTimestamp,
   updateDoc,
   where,
-  writeBatch,
 } from 'firebase/firestore';
 import { MobileShell, type MobileTabItem } from '../../layouts/MobileShell';
 import type { ShellQuickAction } from '../../layouts/DesktopShell';
 import { useAuth } from '../../context/AuthContext';
+import { WorkspaceStatusBanners } from '../../components/banners/WorkspaceStatusBanners';
 import { db, handleFirestoreError, OperationType } from '../../lib/firebase';
 import type {
   BodyMetric,
@@ -34,7 +34,11 @@ import type {
 } from '../../types/schema';
 import { addDaysToIsoDate, computeMemberValidity, formatLocalDateIso } from '../../utils/gymOperations';
 import { buildDevPreviewWorkout, sanitizePlanForFirestore } from '../../utils/aiCoach';
-import { canCreateAiWorkoutPlan, isTenantAccessBlocked } from '../../utils/tenant';
+import {
+  canCreateAiWorkoutPlan,
+  isTenantAccessBlocked,
+  isTrialExpiredReadOnly,
+} from '../../utils/tenant';
 import type { AppNotificationItem, CommandPaletteEntry } from '../../utils/dashboardAnalytics';
 
 export interface CreatePtSessionInput {
@@ -116,7 +120,7 @@ export interface TrainerOutletContext {
 const TRAINER_TABS: MobileTabItem[] = [
   { to: '/trainer/clients', label: 'Clients', icon: Users },
   { to: '/trainer/sessions', label: 'Sessions', icon: Calendar },
-  { to: '/trainer/ai-coach', label: 'AI Coach', icon: Bot },
+  { to: '/trainer/ai-coach', label: 'Workouts', icon: Bot },
   { to: '/trainer/profile', label: 'Profile', icon: User },
 ];
 
@@ -363,7 +367,16 @@ function buildTrainerPreviewSeeds(tenantId: string): {
 }
 
 export function TrainerLayout() {
-  const { firebaseUser, profile, realRole, tenant, tenantId, isDevPreviewSession } = useAuth();
+  const {
+    firebaseUser,
+    profile,
+    realRole,
+    tenant,
+    tenantId,
+    isDevPreviewSession,
+    inspectSession,
+    isInspectReadOnly,
+  } = useAuth();
   const [members, setMembers] = useState<Member[]>([]);
   const [workouts, setWorkouts] = useState<WorkoutPlan[]>([]);
   const [workoutLogs, setWorkoutLogs] = useState<WorkoutLog[]>([]);
@@ -545,6 +558,12 @@ export function TrainerLayout() {
   const assignWorkoutPlan = useCallback(
     async ({ member, plan, meta }: AssignWorkoutInput): Promise<WorkoutPlan> => {
       if (!tenantId) throw new Error('Active gym workspace is missing.');
+      if (isInspectReadOnly) {
+        throw new Error('Read & Assist Only: Super-admin inspection blocks edits.');
+      }
+      if (isTrialExpiredReadOnly(tenant)) {
+        throw new Error('14-Day Free Trial ended. Ask your gym owner to upgrade to resume edits.');
+      }
       if (isTenantAccessBlocked(tenant).blocked) {
         throw new Error('Workspace paused. Ask your gym owner to renew Fixia GMS.');
       }
@@ -552,7 +571,7 @@ export function TrainerLayout() {
       if (!aiQuota.allowed) {
         throw new Error(
           aiQuota.reason ||
-            'Monthly plan limit reached. Upgrade to Fixia GMS All-Inclusive for unlimited plans.',
+            'Monthly plan limit reached. Upgrade to Fixia GymOS Pro for unlimited plans.',
         );
       }
 
@@ -589,59 +608,41 @@ export function TrainerLayout() {
         throw new Error('You must be signed in to assign workout plans.');
       }
 
-      const batch = writeBatch(db);
-      for (const existing of workouts) {
-        if (existing.memberId === member.id && existing.isActive) {
-          batch.update(doc(db, 'tenants', tenantId, 'workouts', existing.id), {
-            isActive: false,
-          });
-        }
-      }
-
-      const newWorkoutRef = doc(collection(db, 'tenants', tenantId, 'workouts'));
-      batch.set(newWorkoutRef, {
-        tenantId,
-        memberId: member.id,
-        memberUid: member.uid ?? null,
-        memberName: safeMemberName,
-        assignedByUid: firebaseUser.uid,
-        ...sanitized,
-        goal: meta.goal,
-        experienceLevel: meta.experienceLevel,
-        daysPerWeek: meta.daysPerWeek,
-        dietPreference: meta.dietPreference,
-        isActive: true,
-        createdAt: serverTimestamp(),
+      const token = await firebaseUser.getIdToken();
+      const res = await fetch('/api/trainer/workouts/assign', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+          ...(inspectSession?.sessionId ? { 'X-Inspect-Session-Id': inspectSession.sessionId } : {}),
+        },
+        body: JSON.stringify({
+          memberId: member.id,
+          plan: sanitized,
+          meta,
+        }),
       });
-
-      try {
-        await batch.commit();
-      } catch (err) {
-        handleFirestoreError(err, OperationType.WRITE, `tenants/${tenantId}/workouts`);
-      }
-
-      return {
-        id: newWorkoutRef.id,
-        tenantId,
-        memberId: member.id,
-        memberUid: member.uid ?? null,
-        memberName: safeMemberName,
-        assignedByUid: firebaseUser.uid,
-        ...sanitized,
-        goal: meta.goal,
-        experienceLevel: meta.experienceLevel,
-        daysPerWeek: meta.daysPerWeek,
-        dietPreference: meta.dietPreference,
-        isActive: true,
-        createdAt: nowIso,
+      const data = (await res.json().catch(() => ({}))) as {
+        error?: string;
+        workout?: WorkoutPlan;
       };
+      if (!res.ok || !data.workout) {
+        throw new Error(data.error || 'Could not assign workout plan on server.');
+      }
+      return data.workout;
     },
-    [tenantId, tenant, firebaseUser, isDevPreviewSession, workouts],
+    [tenantId, tenant, firebaseUser, isDevPreviewSession, isInspectReadOnly, inspectSession?.sessionId, workouts],
   );
 
   const createPtSession = useCallback(
     async (input: CreatePtSessionInput): Promise<PtSession> => {
       if (!tenantId) throw new Error('Active gym workspace is missing.');
+      if (isInspectReadOnly) {
+        throw new Error('Read & Assist Only: Super-admin inspection blocks edits.');
+      }
+      if (isTrialExpiredReadOnly(tenant)) {
+        throw new Error('14-Day Free Trial ended. Ask your gym owner to upgrade to resume edits.');
+      }
       if (isTenantAccessBlocked(tenant).blocked) {
         throw new Error('Workspace paused. Renew Fixia GMS to schedule PT sessions.');
       }
@@ -711,6 +712,9 @@ export function TrainerLayout() {
   const updatePtSessionStatus = useCallback(
     async (sessionId: string, status: SessionStatus) => {
       if (!tenantId) return;
+      if (isInspectReadOnly || isTrialExpiredReadOnly(tenant)) {
+        throw new Error('Workspace is in Read-Only Mode.');
+      }
       if (isDevPreviewSession) {
         setPtSessions((prev) =>
           prev.map((s) => (s.id === sessionId ? { ...s, status } : s)),
@@ -719,12 +723,15 @@ export function TrainerLayout() {
       }
       await updateDoc(doc(db, 'tenants', tenantId, 'ptSessions', sessionId), { status });
     },
-    [tenantId, isDevPreviewSession],
+    [tenantId, tenant, isInspectReadOnly, isDevPreviewSession],
   );
 
   const logBodyMetric = useCallback(
     async (input: LogBodyMetricInput): Promise<BodyMetric> => {
       if (!tenantId) throw new Error('Active gym workspace is missing.');
+      if (isInspectReadOnly || isTrialExpiredReadOnly(tenant)) {
+        throw new Error('Workspace is in Read-Only Mode.');
+      }
       const nowIso = new Date().toISOString();
       const recordedByUid = firebaseUser?.uid || 'dev-preview-user';
       const entry: BodyMetric = {
@@ -756,12 +763,15 @@ export function TrainerLayout() {
       });
       return { ...entry, id: ref.id };
     },
-    [tenantId, firebaseUser, isDevPreviewSession],
+    [tenantId, tenant, firebaseUser, isInspectReadOnly, isDevPreviewSession],
   );
 
   const createPtPack = useCallback(
     async (input: CreatePtPackInput): Promise<PtPack> => {
       if (!tenantId) throw new Error('Active gym workspace is missing.');
+      if (isInspectReadOnly || isTrialExpiredReadOnly(tenant)) {
+        throw new Error('Workspace is in Read-Only Mode.');
+      }
       const nowIso = new Date().toISOString();
       const total = Math.max(1, Math.min(200, Math.round(input.totalSessions)));
       const entry: PtPack = {
@@ -791,12 +801,15 @@ export function TrainerLayout() {
       });
       return { ...entry, id: ref.id };
     },
-    [tenantId, firebaseUser, profile?.name, isDevPreviewSession],
+    [tenantId, tenant, firebaseUser, profile?.name, isInspectReadOnly, isDevPreviewSession],
   );
 
   const deductPtPackSession = useCallback(
     async (packId: string) => {
       if (!tenantId) return;
+      if (isInspectReadOnly || isTrialExpiredReadOnly(tenant)) {
+        throw new Error('Workspace is in Read-Only Mode.');
+      }
       const target = ptPacks.find((p) => p.id === packId);
       if (!target || target.remainingSessions <= 0) return;
       const nextRemaining = Math.max(0, target.remainingSessions - 1);
@@ -817,12 +830,15 @@ export function TrainerLayout() {
         status: nextStatus,
       });
     },
-    [tenantId, ptPacks, isDevPreviewSession],
+    [tenantId, tenant, ptPacks, isInspectReadOnly, isDevPreviewSession],
   );
 
   const saveWorkoutTemplate = useCallback(
     async (input: SaveWorkoutTemplateInput): Promise<WorkoutTemplate> => {
       if (!tenantId) throw new Error('Active gym workspace is missing.');
+      if (isInspectReadOnly || isTrialExpiredReadOnly(tenant)) {
+        throw new Error('Workspace is in Read-Only Mode.');
+      }
       const nowIso = new Date().toISOString();
       const tpl: WorkoutTemplate = {
         id: `tpl_${Date.now().toString(36)}`,
@@ -847,33 +863,43 @@ export function TrainerLayout() {
       });
       return { ...tpl, id: ref.id };
     },
-    [tenantId, firebaseUser, isDevPreviewSession],
+    [tenantId, tenant, firebaseUser, isInspectReadOnly, isDevPreviewSession],
   );
 
   const recordClassCheckIn = useCallback(
-    async ({ memberId, memberName }: { memberId: string; memberName: string }) => {
+    async ({ memberId, memberName: _memberName }: { memberId: string; memberName: string }) => {
       if (!tenantId) return;
-      const now = new Date();
-      const todayIso = formatLocalDateIso(now);
+      if (isInspectReadOnly || isTrialExpiredReadOnly(tenant)) {
+        throw new Error('Workspace is in Read-Only Mode.');
+      }
       if (isDevPreviewSession) {
         setClassBookings((prev) =>
           prev.map((b) => (b.memberId === memberId ? { ...b, status: 'attended' } : b)),
         );
         return;
       }
-      await addDoc(collection(db, 'tenants', tenantId, 'attendance'), {
-        tenantId,
-        memberId,
-        memberName,
-        method: 'Manual',
-        status: 'checked_in',
-        dateIso: todayIso,
-        checkInTime: now.toISOString(),
-        checkedInAt: serverTimestamp(),
-        createdAt: serverTimestamp(),
+      if (!firebaseUser) {
+        throw new Error('Trainer authentication required to check in a member.');
+      }
+      const token = await firebaseUser.getIdToken();
+      const res = await fetch('/api/attendance/checkin', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+          ...(inspectSession?.sessionId ? { 'X-Inspect-Session-Id': inspectSession.sessionId } : {}),
+        },
+        body: JSON.stringify({
+          memberId,
+          method: 'Manual',
+        }),
       });
+      if (!res.ok) {
+        const body = (await res.json().catch(() => ({}))) as { error?: string };
+        throw new Error(body.error || 'Unable to record class check-in.');
+      }
     },
-    [tenantId, isDevPreviewSession],
+    [tenantId, tenant, isInspectReadOnly, inspectSession?.sessionId, isDevPreviewSession, firebaseUser],
   );
 
   const commandEntries = useMemo<CommandPaletteEntry[]>(() => {
@@ -995,8 +1021,10 @@ export function TrainerLayout() {
   return (
     <MobileShell
       title={tenant?.name || 'Fixia GymOS'}
-      subtitle="Trainer Workspace"
+      subtitle="Trainer Coaching Workspace"
+      portalTheme="trainer"
       tabs={TRAINER_TABS}
+      topBanner={<WorkspaceStatusBanners />}
       commandEntries={commandEntries}
       notifications={notifications}
       quickActions={TRAINER_QUICK_ACTIONS}

@@ -1,13 +1,12 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Outlet, useLocation, useNavigate } from 'react-router-dom';
-import { Building2, LayoutDashboard, Plus, Settings, WalletCards } from 'lucide-react';
+import { Building2, LayoutDashboard, Plus, Settings, ShieldCheck, WalletCards } from 'lucide-react';
 import {
   collection,
   doc,
   getDoc,
   onSnapshot,
   query,
-  runTransaction,
   serverTimestamp,
   setDoc,
   Timestamp,
@@ -16,7 +15,7 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import { DesktopShell, type DesktopNavItem } from '../../layouts/DesktopShell';
-import { useAuth } from '../../context/AuthContext';
+import { PREVIEW_INSPECT_AUDIT_STORAGE_KEY, useAuth } from '../../context/AuthContext';
 import { db, handleFirestoreError, OperationType } from '../../lib/firebase';
 import {
   SAAS_FLAT_PRICING_INR,
@@ -111,7 +110,7 @@ export interface SuperAdminOutletContext {
   provisionGym: (input: ProvisionGymInput) => Promise<ProvisionGymResult>;
   extendTenantSubscription: (input: ExtendTenantInput) => Promise<void>;
   fetchAuditLogs: (tenantId?: string) => Promise<AuditLogRecord[]>;
-  inspectTenantAsOwner: (tenant: Tenant) => void;
+  inspectTenantAsOwner: (tenant: Tenant) => Promise<void>;
   seedDemoData: () => Promise<{ createdDocs: number }>;
 }
 
@@ -133,6 +132,7 @@ const SUPER_ADMIN_NAV: DesktopNavItem[] = [
   { to: '/super-admin/overview', label: 'Overview', icon: LayoutDashboard },
   { to: '/super-admin/tenants', label: 'Gyms & Map', icon: Building2 },
   { to: '/super-admin/billing', label: 'Billing & Approvals', icon: WalletCards },
+  { to: '/super-admin/audit-log', label: 'Audit Log', icon: ShieldCheck },
   { to: '/super-admin/settings', label: 'Platform Settings', icon: Settings },
 ];
 
@@ -256,7 +256,7 @@ export function SuperAdminLayout() {
     firebaseUser,
     realRole,
     isDevPreviewSession,
-    setInspectTenantId,
+    startInspectSession,
     patchDevPreviewTenant,
   } = useAuth();
   const navigate = useNavigate();
@@ -466,14 +466,25 @@ export function SuperAdminLayout() {
     rejectionReason?: string,
   ) => {
     setNotice(null);
+    const cleanReason = rejectionReason?.trim() || null;
     if (isDevPreviewSession) {
+      const nowIso = new Date().toISOString();
       setSaasPayments((prev) =>
         prev.map((p) =>
           p.id === orderId
             ? {
                 ...p,
                 status: decision === 'approve' ? 'paid' : 'rejected',
-                rejectionReason: rejectionReason || null,
+                paidAt: decision === 'approve' ? nowIso : p.paidAt,
+                verifiedBy: 'dev-super-admin',
+                verifiedByEmail: 'krishna0202thakur@gmail.com',
+                verifiedByName: 'Fixia Super Admin',
+                verifiedAt: nowIso,
+                verifiedAmount: Number(p.amountInr) || 0,
+                rejectionReason:
+                  decision === 'reject'
+                    ? cleanReason || 'Rejected by platform admin after bank statement check.'
+                    : null,
               }
             : p,
         ),
@@ -492,69 +503,22 @@ export function SuperAdminLayout() {
 
     setUpdatingId(orderId);
     try {
-      let handledByServer = false;
-      try {
-        const token = await firebaseUser.getIdToken();
-        const res = await fetch('/api/admin/billing/review-utr', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${token}`,
-          },
-          body: JSON.stringify({ orderId, decision, rejectionReason }),
-        });
-        const data = (await res.json().catch(() => ({}))) as { error?: string };
-        if (res.ok) {
-          handledByServer = true;
-        } else if (res.status < 500 && res.status !== 404) {
-          throw new Error(data.error || 'Could not review UTR order.');
-        }
-      } catch (err) {
-        if (!(err instanceof TypeError) && err instanceof Error && !err.message.includes('review UTR')) {
-          throw err;
-        }
-      }
-
-      if (!handledByServer) {
-        await runTransaction(db, async (tx) => {
-          const payRef = doc(db, 'saasPayments', orderId);
-          const paySnap = await tx.get(payRef);
-          if (!paySnap.exists()) {
-            throw new Error(`SaaS payment order ${orderId} not found.`);
-          }
-          const payData = paySnap.data() as SaasPayment;
-          const now = new Date();
-          if (decision === 'approve') {
-            const tenantRef = doc(db, 'tenants', payData.tenantId);
-            const tenantSnap = await tx.get(tenantRef);
-            const currentEnd = tenantSnap.exists()
-              ? (tenantSnap.data() as Tenant).currentPeriodEnd
-              : null;
-            const nextEnd = calculateSubscriptionPeriodEnd(currentEnd, 30, now);
-
-            tx.update(payRef, {
-              status: 'paid',
-              verifiedBy: firebaseUser.uid,
-              paidAt: Timestamp.fromDate(now),
-              invoiceNo: payData.invoiceNo || `FIXIA-${now.getFullYear()}-${orderId.slice(-4)}`,
-            });
-            if (tenantSnap.exists()) {
-              tx.update(tenantRef, {
-                status: 'active',
-                subscriptionStatus: 'active',
-                onboardingFeePaid: true,
-                currentPeriodEnd: Timestamp.fromDate(nextEnd),
-                lastPaymentAt: Timestamp.fromDate(now),
-              });
-            }
-          } else {
-            tx.update(payRef, {
-              status: 'rejected',
-              verifiedBy: firebaseUser.uid,
-              rejectionReason: rejectionReason || 'Rejected by platform admin.',
-            });
-          }
-        });
+      const token = await firebaseUser.getIdToken();
+      const res = await fetch('/api/admin/billing/review-utr', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          orderId,
+          decision,
+          rejectionReason: decision === 'reject' ? cleanReason || undefined : undefined,
+        }),
+      });
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) {
+        throw new Error(data.error || 'Could not review UTR order.');
       }
 
       setNotice(
@@ -815,20 +779,6 @@ export function SuperAdminLayout() {
             createdAt: serverTimestamp(),
           });
         }
-        batch2.set(doc(db, 'tenants', tenantId, 'branches', `${tenantId}_main`), {
-          tenantId,
-          name: `${input.gymName.trim()} — Main Branch`,
-          city: input.city.trim(),
-          address: input.address || input.formattedAddress || null,
-          formattedAddress: input.formattedAddress || input.address || null,
-          placeId: input.placeId || null,
-          lat: typeof input.lat === 'number' ? input.lat : null,
-          lng: typeof input.lng === 'number' ? input.lng : null,
-          geofenceRadiusMeters: input.geofenceRadiusMeters ?? 120,
-          phone: input.phone || null,
-          isDefault: true,
-          createdAt: serverTimestamp(),
-        });
         batch2.set(doc(db, 'ownerClaimInvites', claimCode), {
           id: claimCode,
           code: claimCode,
@@ -1002,9 +952,25 @@ export function SuperAdminLayout() {
   const fetchAuditLogs = useCallback(
     async (targetTenantId?: string): Promise<AuditLogRecord[]> => {
       if (isDevPreviewSession) {
+        let previewInspectLogs: AuditLogRecord[] = [];
+        try {
+          const raw =
+            typeof window !== 'undefined'
+              ? window.sessionStorage.getItem(PREVIEW_INSPECT_AUDIT_STORAGE_KEY)
+              : null;
+          if (raw) {
+            const parsed = JSON.parse(raw) as unknown;
+            if (Array.isArray(parsed)) {
+              previewInspectLogs = parsed as AuditLogRecord[];
+            }
+          }
+        } catch {
+          previewInspectLogs = [];
+        }
+        const merged = [...previewInspectLogs, ...DEV_PREVIEW_AUDIT_LOGS];
         return targetTenantId
-          ? DEV_PREVIEW_AUDIT_LOGS.filter((l) => l.targetTenantId === targetTenantId)
-          : DEV_PREVIEW_AUDIT_LOGS;
+          ? merged.filter((l) => l.targetTenantId === targetTenantId)
+          : merged;
       }
       if (!firebaseUser) return [];
       try {
@@ -1050,14 +1016,14 @@ export function SuperAdminLayout() {
   }, [firebaseUser, isDevPreviewSession]);
 
   const inspectTenantAsOwner = useCallback(
-    (target: Tenant) => {
-      setInspectTenantId(target.id);
+    async (target: Tenant) => {
+      await startInspectSession(target);
       if (isDevPreviewSession) {
         patchDevPreviewTenant(target);
       }
       navigate(`/owner/dashboard${location.search}`);
     },
-    [setInspectTenantId, isDevPreviewSession, patchDevPreviewTenant, navigate, location.search],
+    [startInspectSession, isDevPreviewSession, patchDevPreviewTenant, navigate, location.search],
   );
 
   const outletContext: SuperAdminOutletContext = {
@@ -1114,6 +1080,14 @@ export function SuperAdminLayout() {
         to: '/super-admin/billing',
       },
       {
+        id: 'sa-route-audit',
+        group: 'Navigation',
+        title: 'Immutable Audit Log',
+        subtitle: 'UTR approvals, inspect sessions & role changes',
+        keywords: 'audit log history security trail',
+        to: '/super-admin/audit-log',
+      },
+      {
         id: 'sa-route-settings',
         group: 'Navigation',
         title: 'Platform Settings',
@@ -1130,7 +1104,7 @@ export function SuperAdminLayout() {
         subtitle: `${t.city} · ${t.slug}`,
         badge: t.status === 'active' ? 'Active' : 'Suspended',
         keywords: `${t.name} ${t.city} ${t.slug}`,
-        to: `/super-admin/tenants?q=${encodeURIComponent(t.slug)}`,
+        to: `/super-admin/tenants/${encodeURIComponent(t.id)}`,
       });
     }
     return entries;
@@ -1141,21 +1115,28 @@ export function SuperAdminLayout() {
       {
         id: 'sa-provision',
         label: 'Provision New Gym',
-        description: 'Create club workspace & claim code',
+        hint: 'Create club workspace & claim code',
         icon: Plus,
         onClick: () => navigate(`/super-admin/tenants?action=provision${location.search ? `&${location.search.slice(1)}` : ''}`),
       },
       {
         id: 'sa-billing',
         label: 'Review Pending UTRs',
-        description: `${saasPayments.filter((p) => p.status === 'pending_verification').length} awaiting verification`,
+        hint: `${saasPayments.filter((p) => p.status === 'pending_verification').length} awaiting verification`,
         icon: WalletCards,
         onClick: () => navigate(`/super-admin/billing${location.search}`),
       },
       {
+        id: 'sa-audit',
+        label: 'Open Audit Log',
+        hint: 'Inspect admin actions & approval trail',
+        icon: ShieldCheck,
+        onClick: () => navigate(`/super-admin/audit-log${location.search}`),
+      },
+      {
         id: 'sa-settings',
         label: 'Platform Settings',
-        description: 'Merchant UPI & support config',
+        hint: 'Merchant UPI & support config',
         icon: Settings,
         onClick: () => navigate(`/super-admin/settings${location.search}`),
       },
@@ -1166,6 +1147,8 @@ export function SuperAdminLayout() {
   return (
     <DesktopShell
       brandTitle="Fixia GymOS Admin"
+      portalTheme="super_admin"
+      mobileNavMode="drawer"
       sectionLabel="Super Admin"
       navItems={SUPER_ADMIN_NAV}
       mobilePrimaryItems={SUPER_ADMIN_NAV}

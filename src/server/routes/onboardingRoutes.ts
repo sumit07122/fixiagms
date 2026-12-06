@@ -3,8 +3,16 @@ import { z } from 'zod';
 import { isCloudSqlConfigured } from '../../db/index.js';
 import { insertAuditLog } from '../../db/erpRepositories.js';
 import type { OwnerClaimInvite, Plan, Tenant } from '../../types/schema.js';
-import { SlidingWindowRateLimiter } from '../../utils/securityHelpers.js';
+import { sanitizePlainText } from '../../utils/securityHelpers.js';
+import { writeAuditLog } from '../auditLog.js';
 import { getAdminDb, verifyRequestTokenOnly } from '../firebaseAdmin.js';
+import { assertNotInspectReadOnly } from '../inspectGuard.js';
+import {
+  buildRateLimitExceededResponse,
+  enforceRateLimit,
+  RATE_LIMIT_POLICIES,
+  type DistributedRateLimitStore,
+} from '../rateLimit.js';
 import type { RouteContext, RouteResult } from './billingRoutes.js';
 
 export interface OnboardingRouteDeps {
@@ -12,10 +20,9 @@ export interface OnboardingRouteDeps {
   verifyTokenOnly?: (
     authHeader: string | string[] | undefined,
   ) => Promise<{ uid: string; email: string; emailVerified: boolean }>;
+  rateLimitStore?: DistributedRateLimitStore;
   now?: () => Date;
 }
-
-const micrositeLeadLimiter = new SlidingWindowRateLimiter(15, 60 * 60 * 1000);
 
 const ClaimOwnerSchema = z.object({
   claimCode: z.string().trim().min(4).max(40),
@@ -26,6 +33,8 @@ export async function handleClaimOwnerInvite(
   ctx: RouteContext,
   deps?: OnboardingRouteDeps,
 ): Promise<RouteResult> {
+  const inspectBlocked = assertNotInspectReadOnly(ctx);
+  if (inspectBlocked) return inspectBlocked;
   let tokenUser: { uid: string; email: string; emailVerified: boolean };
   try {
     const verifyFn = deps?.verifyTokenOnly ?? verifyRequestTokenOnly;
@@ -35,14 +44,27 @@ export async function handleClaimOwnerInvite(
     return { status, body: { error: err instanceof Error ? err.message : 'Unauthorized.' } };
   }
 
+  const db = deps?.db ?? getAdminDb();
+  const now = (deps?.now ?? (() => new Date()))();
+
+  const claimRate = await enforceRateLimit({
+    policy: RATE_LIMIT_POLICIES.claimCode,
+    userId: tokenUser.uid,
+    ip: ctx.ip,
+    db,
+    store: deps?.rateLimitStore,
+    nowMs: now.getTime(),
+  });
+  if (!claimRate.allowed) {
+    return buildRateLimitExceededResponse(claimRate, 'Too many claim attempts');
+  }
+
   const parsed = ClaimOwnerSchema.safeParse(ctx.body);
   if (!parsed.success) {
     return { status: 400, body: { error: 'Valid claim code is required.' } };
   }
 
   const cleanCode = parsed.data.claimCode.trim().toUpperCase();
-  const db = deps?.db ?? getAdminDb();
-  const now = (deps?.now ?? (() => new Date()))();
   const tsNow = Timestamp.fromDate(now);
 
   const inviteSnap = await db
@@ -106,6 +128,20 @@ export async function handleClaimOwnerInvite(
     });
   });
 
+  await writeAuditLog(
+    {
+      actorUid: tokenUser.uid,
+      actorEmail: tokenUser.email,
+      actorRole: 'owner',
+      action: 'CLAIM_OWNER_INVITE',
+      targetTenantId: invite.tenantId,
+      targetEntityId: inviteDoc.id,
+      details: { claimCode: cleanCode },
+      ip: ctx.ip ?? null,
+    },
+    { db, now },
+  );
+
   if (isCloudSqlConfigured()) {
     await insertAuditLog({
       actorUid: tokenUser.uid,
@@ -129,15 +165,26 @@ export async function handleClaimOwnerInvite(
   };
 }
 
+const PublicClubQuerySchema = z.object({
+  slug: z
+    .string()
+    .trim()
+    .toLowerCase()
+    .regex(/^[a-z0-9-]{2,80}$/, 'Valid gym slug is required.'),
+});
+
 export async function handleGetPublicClub(
   ctx: { query?: Record<string, string | string[] | undefined> },
   deps?: OnboardingRouteDeps,
 ): Promise<RouteResult> {
   const rawSlug = ctx.query?.slug;
-  const slug = typeof rawSlug === 'string' ? rawSlug.trim().toLowerCase() : '';
-  if (!slug || !/^[a-z0-9-]{2,80}$/.test(slug)) {
+  const parsed = PublicClubQuerySchema.safeParse({
+    slug: Array.isArray(rawSlug) ? rawSlug[0] : rawSlug,
+  });
+  if (!parsed.success) {
     return { status: 400, body: { error: 'Valid gym slug is required.' } };
   }
+  const { slug } = parsed.data;
 
   try {
     const db = deps?.db ?? getAdminDb();
@@ -215,13 +262,24 @@ const PublicTrialLeadSchema = z.object({
 });
 
 export async function handleSubmitClubTrialLead(
-  ctx: { authHeader?: string | string[]; body: unknown; ip?: string },
+  ctx: { authHeader?: string | string[]; inspectSessionId?: string | string[]; body: unknown; ip?: string },
   deps?: OnboardingRouteDeps,
 ): Promise<RouteResult> {
+  const inspectBlocked = assertNotInspectReadOnly(ctx);
+  if (inspectBlocked) return inspectBlocked;
+  const db = deps?.db ?? getAdminDb();
+  const now = (deps?.now ?? (() => new Date()))();
   const clientIp = ctx.ip || 'unknown';
-  const rate = micrositeLeadLimiter.check(clientIp);
+
+  const rate = await enforceRateLimit({
+    policy: RATE_LIMIT_POLICIES.leadCapture,
+    ip: clientIp,
+    db,
+    store: deps?.rateLimitStore,
+    nowMs: now.getTime(),
+  });
   if (!rate.allowed) {
-    return { status: 429, body: { error: 'Too many trial requests submitted. Please try later.' } };
+    return buildRateLimitExceededResponse(rate, 'Too many trial requests submitted');
   }
 
   const parsed = PublicTrialLeadSchema.safeParse(ctx.body);
@@ -229,27 +287,27 @@ export async function handleSubmitClubTrialLead(
     return { status: 400, body: { error: parsed.error.issues[0]?.message || 'Invalid trial inquiry.' } };
   }
 
-  const db = deps?.db ?? getAdminDb();
   const slug = parsed.data.slug.toLowerCase();
   const slugSnap = await db.collection('tenantSlugs').doc(slug).get();
   if (!slugSnap.exists) {
     return { status: 404, body: { error: 'Gym club not found.' } };
   }
   const { tenantId } = slugSnap.data() as { tenantId: string };
-  const now = (deps?.now ?? (() => new Date()))();
 
   const leadRef = db.collection('tenants').doc(tenantId).collection('leads').doc();
   await leadRef.set({
     tenantId,
-    name: parsed.data.name,
-    phone: parsed.data.phone,
-    email: parsed.data.email || null,
+    name: sanitizePlainText(parsed.data.name, 120),
+    phone: sanitizePlainText(parsed.data.phone, 30),
+    email: parsed.data.email ? parsed.data.email.trim().toLowerCase() : null,
     source: 'Microsite',
     status: 'New Inquiry',
-    interestPlanId: parsed.data.interestPlanId || null,
-    interestPlanName: parsed.data.interestPlanName || null,
+    interestPlanId: parsed.data.interestPlanId ? sanitizePlainText(parsed.data.interestPlanId, 128) : null,
+    interestPlanName: parsed.data.interestPlanName ? sanitizePlainText(parsed.data.interestPlanName, 100) : null,
     followUpDate: now.toISOString().slice(0, 10),
-    notes: parsed.data.notes || 'Requested free day pass via public club page.',
+    notes: parsed.data.notes
+      ? sanitizePlainText(parsed.data.notes, 400)
+      : 'Requested free day pass via public club page.',
     convertedMemberId: null,
     createdAt: Timestamp.fromDate(now),
   });

@@ -4,6 +4,7 @@ import {
   ArrowRight,
   BookOpen,
   Bot,
+  Building2,
   Calendar,
   CheckCircle2,
   Clock,
@@ -667,14 +668,84 @@ export function TrainerSessionsPage() {
 }
 
 export function TrainerProfilePage() {
-  const { profile, tenant, logout } = useAuth();
+  const { profile, tenant, tenantId, switchGymWorkspace, joinExistingGym, logout } = useAuth();
+  const { pushToast } = useToast();
+
+  const [showJoinModal, setShowJoinModal] = useState(false);
+  const [inviteCode, setInviteCode] = useState('');
+  const [switchingGymId, setSwitchingGymId] = useState<string | null>(null);
+  const [joiningBusy, setJoiningBusy] = useState(false);
+
+  const joinedClubs = useMemo(() => {
+    const list = profile?.joinedTenants ?? [];
+    if (list.length > 0) return list;
+    if (tenantId) {
+      return [
+        {
+          tenantId,
+          gymName: tenant?.name || tenantId,
+          gymSlug: tenant?.slug || tenantId,
+          role: profile?.role || ('trainer' as const),
+          memberId: null,
+        },
+      ];
+    }
+    return [];
+  }, [profile?.joinedTenants, profile?.role, tenantId, tenant?.name, tenant?.slug]);
+
+  const handleSwitchClub = async (targetTenantId: string, gymLabel: string) => {
+    if (targetTenantId === tenantId) return;
+    setSwitchingGymId(targetTenantId);
+    try {
+      await switchGymWorkspace(targetTenantId);
+      pushToast({
+        tone: 'success',
+        title: `Switched to ${gymLabel}`,
+        detail: 'Your PT sessions, class roster, and member assignments now reflect this club.',
+      });
+    } catch (err) {
+      pushToast({
+        tone: 'error',
+        title: err instanceof Error ? err.message : 'Unable to switch club.',
+      });
+    } finally {
+      setSwitchingGymId(null);
+    }
+  };
+
+  const handleJoinAnotherGym = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!inviteCode.trim()) return;
+    setJoiningBusy(true);
+    try {
+      const joined = await joinExistingGym({
+        gymCode: inviteCode.trim(),
+        role: 'trainer',
+        inviteCode: inviteCode.trim(),
+      });
+      setShowJoinModal(false);
+      setInviteCode('');
+      pushToast({
+        tone: 'success',
+        title: `Joined ${joined.name} as Trainer`,
+        detail: 'Added to your multi-gym switcher and set as active club.',
+      });
+    } catch (err) {
+      pushToast({
+        tone: 'error',
+        title: err instanceof Error ? err.message : 'Unable to join club.',
+      });
+    } finally {
+      setJoiningBusy(false);
+    }
+  };
 
   return (
     <div className="space-y-5">
       <PageHeader
         eyebrow="Coach Account"
         title="Trainer Profile"
-        description="Account details, club code, and PT commission split."
+        description="Account details, multi-gym club switcher, and PT commission split."
       />
 
       <SolidPanel padding="none" className="divide-y divide-black/8 dark:divide-white/10 text-sm">
@@ -687,7 +758,7 @@ export function TrainerProfilePage() {
           <span className="font-mono text-xs truncate">{profile?.email || '—'}</span>
         </div>
         <div className="p-4 flex items-center justify-between gap-3">
-          <span className="text-[#525E56] dark:text-[#9AA39C]">Gym</span>
+          <span className="text-[#525E56] dark:text-[#9AA39C]">Active Gym</span>
           <span className="font-bold truncate">{tenant?.name || '—'}</span>
         </div>
         <div className="p-4 flex items-center justify-between gap-3">
@@ -699,6 +770,92 @@ export function TrainerProfilePage() {
           <Badge tone="lime">{tenant?.defaultPtSplitPct ?? 60}% Coach</Badge>
         </div>
       </SolidPanel>
+
+      <GlassCard padding="md">
+        <div data-testid="trainer-multi-gym-panel" className="space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <h3 className="text-xs font-bold uppercase tracking-wider flex items-center gap-1.5">
+                <Building2 className="h-3.5 w-3.5 text-[#4D7C0F] dark:text-[#82CB15]" />
+                My Clubs &amp; Multi-Gym Switcher
+              </h3>
+              <p className="text-[11px] text-[#525E56] dark:text-[#9AA39C] mt-0.5">
+                Coach across multiple studios and switch active rosters in one tap.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowJoinModal(true)}
+              data-testid="trainer-open-join-gym-btn"
+              className="h-8 px-3 rounded-xl bg-[#82CB15] text-[#0A0C10] text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer shrink-0"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              Join Club
+            </button>
+          </div>
+
+          <div className="divide-y divide-black/8 dark:divide-white/10">
+            {joinedClubs.map((club) => {
+              const isCurrent = club.tenantId === tenantId;
+              return (
+                <div
+                  key={club.tenantId}
+                  className="py-2.5 flex items-center justify-between gap-3 text-xs"
+                >
+                  <div className="min-w-0">
+                    <p className="font-bold truncate">{club.gymName || club.tenantId}</p>
+                    <p className="text-[11px] font-mono text-[#525E56] dark:text-[#9AA39C] truncate">
+                      Code: {club.gymSlug || club.tenantId}
+                    </p>
+                  </div>
+                  {isCurrent ? (
+                    <Badge tone="lime">Active Studio</Badge>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={switchingGymId === club.tenantId}
+                      onClick={() =>
+                        void handleSwitchClub(club.tenantId, club.gymName || club.tenantId)
+                      }
+                      className="h-8 px-3 rounded-xl border border-black/12 dark:border-white/15 hover:border-[#82CB15]/60 text-[11px] font-bold cursor-pointer shrink-0"
+                    >
+                      {switchingGymId === club.tenantId ? 'Switching...' : 'Switch'}
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      </GlassCard>
+
+      <Dialog
+        open={showJoinModal}
+        onClose={() => setShowJoinModal(false)}
+        title="Join Another Gym as Trainer"
+        subtitle="Enter the Trainer Invite Code generated by the gym owner."
+      >
+        <form onSubmit={(e) => void handleJoinAnotherGym(e)} className="space-y-3">
+          <div>
+            <label className="block text-xs font-semibold mb-1">Trainer Invite Code</label>
+            <input
+              type="text"
+              required
+              value={inviteCode}
+              onChange={(e) => setInviteCode(e.target.value.toUpperCase())}
+              placeholder="e.g. TRAIN-IF92"
+              className="w-full h-10 rounded-xl border border-black/10 dark:border-white/12 bg-white dark:bg-[#0A0C10] px-3 text-sm font-mono"
+            />
+          </div>
+          <button
+            type="submit"
+            disabled={joiningBusy}
+            className="w-full h-11 rounded-xl bg-[#82CB15] hover:bg-[#73b610] text-[#0A0C10] text-xs font-bold cursor-pointer"
+          >
+            {joiningBusy ? 'Linking Studio...' : 'Link & Switch Studio'}
+          </button>
+        </form>
+      </Dialog>
 
       <button
         type="button"

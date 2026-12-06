@@ -10,6 +10,9 @@ import {
   handleJoinTrainerWithInvite,
   handleGeofenceAttendance,
   handleMemberFreezeRequest,
+  handleMemberUnfreezeRequest,
+  handleCreateStoreOrder,
+  handleOwnerReviewStoreOrder,
   type OperationsRouteDeps,
 } from './operationsRoutes';
 
@@ -450,16 +453,45 @@ describe('operationsRoutes', () => {
       }),
     };
 
-    // Outside radius -> rejected
+    // Missing GPS accuracy -> rejected 400
+    const missingAcc = await handleGeofenceAttendance(
+      { authHeader: 'Bearer m', body: { action: 'auto_check_in', lat: 12.9353, lng: 77.6246 } },
+      deps,
+    );
+    assert.equal(missingAcc.status, 400);
+
+    // Poor GPS accuracy (> 100m) -> rejected 400
+    const badAcc = await handleGeofenceAttendance(
+      {
+        authHeader: 'Bearer m',
+        body: { action: 'auto_check_in', lat: 12.9353, lng: 77.6246, accuracyM: 135 },
+      },
+      deps,
+    );
+    assert.equal(badAcc.status, 400);
+
+    // Outside radius with spoofed client distanceMeters: 5 -> server ignores client distance & rejects 403
     const farAttempt = await handleGeofenceAttendance(
-      { authHeader: 'Bearer m', body: { action: 'auto_check_in', lat: 12.95, lng: 77.64 } },
+      {
+        authHeader: 'Bearer m',
+        body: {
+          action: 'auto_check_in',
+          lat: 12.95,
+          lng: 77.64,
+          accuracyM: 18,
+          distanceMeters: 5,
+        } as any,
+      },
       deps,
     );
     assert.equal(farAttempt.status, 403);
 
-    // Inside gym radius -> auto check-in succeeds
+    // Inside gym radius with valid accuracy -> auto check-in succeeds with server Haversine distance
     const insideAttempt = await handleGeofenceAttendance(
-      { authHeader: 'Bearer m', body: { action: 'auto_check_in', lat: 12.9353, lng: 77.6246 } },
+      {
+        authHeader: 'Bearer m',
+        body: { action: 'auto_check_in', lat: 12.9353, lng: 77.6246, accuracyM: 18 },
+      },
       deps,
     );
     assert.equal(insideAttempt.status, 201);
@@ -473,7 +505,13 @@ describe('operationsRoutes', () => {
     const leaveAttempt = await handleGeofenceAttendance(
       {
         authHeader: 'Bearer m',
-        body: { action: 'auto_check_out', lat: 12.9385, lng: 77.6285, attendanceId: attId },
+        body: {
+          action: 'auto_check_out',
+          lat: 12.9385,
+          lng: 77.6285,
+          accuracyM: 20,
+          attendanceId: attId,
+        },
       },
       deps,
     );
@@ -584,6 +622,143 @@ describe('operationsRoutes', () => {
     assert.equal(freezeRes.status, 200);
     assert.equal(store['tenants/gym_1/members/mem_1'].status, 'paused');
     assert.equal(store['tenants/gym_1/members/mem_1'].expiryDate, '2027-01-10');
+
+    // Member resumes early via handleMemberUnfreezeRequest
+    const unfreezeRes = await handleMemberUnfreezeRequest(
+      { authHeader: 'Bearer 1', body: {} },
+      {
+        db,
+        now: () => fixedNow,
+        authenticate: async () => ({
+          uid: 'u_1',
+          email: 'u1@gym.in',
+          emailVerified: true,
+          role: 'member',
+          tenantId: 'gym_1',
+          memberId: 'mem_1',
+        }),
+      },
+    );
+    assert.equal(unfreezeRes.status, 200);
+    assert.equal(store['tenants/gym_1/members/mem_1'].status, 'active');
+    assert.equal(store['tenants/gym_1/members/mem_1'].freezeUntil, null);
+  });
+
+  it('validates store order stock, locks 12-digit UPI UTR in utrLocks, and deducts stock on owner approval', async () => {
+    const fixedNow = new Date('2026-12-05T11:00:00.000Z');
+    const { db, store } = createNestedMockDb({
+      'tenants/gym_1': {
+        name: 'IronForge',
+        status: 'active',
+        subscriptionStatus: 'active',
+        onboardingFeePaid: true,
+        currentPeriodEnd: '2027-01-15T00:00:00.000Z',
+        ownerUid: 'owner_1',
+        taxRate: 18,
+      },
+      'tenants/gym_1/members/mem_1': {
+        tenantId: 'gym_1',
+        uid: 'u_1',
+        name: 'Aarav',
+        email: 'aarav@gym.in',
+        status: 'active',
+        expiryDate: '2027-02-01',
+      },
+      'tenants/gym_1/storeItems/prod_whey': {
+        tenantId: 'gym_1',
+        name: 'Gold Whey Isolate 2kg',
+        priceInr: 5499,
+        stockQty: 3,
+        isActive: true,
+        categorySlug: 'supplements',
+      },
+    });
+
+    const memberDeps: OperationsRouteDeps = {
+      db,
+      now: () => fixedNow,
+      authenticate: async () => ({
+        uid: 'u_1',
+        email: 'aarav@gym.in',
+        emailVerified: true,
+        role: 'member',
+        tenantId: 'gym_1',
+        memberId: 'mem_1',
+      }),
+    };
+
+    // Place valid UPI store order
+    const orderRes = await handleCreateStoreOrder(
+      {
+        authHeader: 'Bearer m',
+        body: {
+          items: [
+            {
+              itemId: 'prod_whey',
+              name: 'Gold Whey Isolate 2kg',
+              qty: 2,
+              unitPriceInr: 5499,
+            },
+          ],
+          paymentMethod: 'direct_upi',
+          utrReference: '998877665544',
+          notes: 'Leave at reception desk',
+        },
+      },
+      memberDeps,
+    );
+    assert.equal(orderRes.status, 201);
+    const createdOrder = (orderRes.body as any).order;
+    assert.equal(createdOrder.paymentStatus, 'pending_verification');
+    assert.equal(createdOrder.fulfillmentStatus, 'placed');
+    assert.equal(createdOrder.subtotalInr, 10998);
+    assert.equal(Boolean(store['tenants/gym_1/utrLocks/998877665544']), true);
+
+    // Reusing the same 12-digit UTR must fail with 409 CONFLICT
+    const dupUtrOrder = await handleCreateStoreOrder(
+      {
+        authHeader: 'Bearer m',
+        body: {
+          items: [
+            {
+              itemId: 'prod_whey',
+              name: 'Gold Whey Isolate 2kg',
+              qty: 1,
+              unitPriceInr: 5499,
+            },
+          ],
+          paymentMethod: 'direct_upi',
+          utrReference: '998877665544',
+        },
+      },
+      memberDeps,
+    );
+    assert.equal(dupUtrOrder.status, 409);
+
+    // Owner approves UPI payment -> stock is atomically deducted from 3 to 1
+    const approveRes = await handleOwnerReviewStoreOrder(
+      {
+        authHeader: 'Bearer owner',
+        body: { orderId: createdOrder.id, action: 'approve_upi' },
+      },
+      {
+        db,
+        now: () => fixedNow,
+        authenticate: async () => ({
+          uid: 'owner_1',
+          email: 'owner@gym.in',
+          emailVerified: true,
+          role: 'owner',
+          tenantId: 'gym_1',
+        }),
+      },
+    );
+    assert.equal(approveRes.status, 200);
+    assert.equal(store[`tenants/gym_1/storeOrders/${createdOrder.id}`].paymentStatus, 'paid');
+    assert.equal(store[`tenants/gym_1/storeOrders/${createdOrder.id}`].fulfillmentStatus, 'ready_for_pickup');
+    assert.equal(store[`tenants/gym_1/storeOrders/${createdOrder.id}`].stockDeducted, true);
+    assert.equal(store['tenants/gym_1/storeItems/prod_whey'].stockQty, 1);
   });
 });
+
 

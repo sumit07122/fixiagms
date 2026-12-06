@@ -109,6 +109,52 @@ export function isTenantBillingExpired(
   return false;
 }
 
+export type ProFeatureKey =
+  | 'aiCoach'
+  | 'erpFinance'
+  | 'posStore'
+  | 'multiBranch'
+  | 'biometricBridge';
+
+export const PRO_ONLY_FEATURES: readonly ProFeatureKey[] = [
+  'erpFinance',
+  'posStore',
+  'multiBranch',
+  'biometricBridge',
+] as const;
+
+export function hasProFeatureAccess(
+  tenant: Partial<Tenant> | null | undefined,
+  feature: ProFeatureKey,
+): boolean {
+  if (!tenant) return true;
+  if (tenant.featureFlags?.[feature] === false) {
+    return false;
+  }
+  if (feature !== 'aiCoach' && tenant.saasPlan === 'starter') {
+    return false;
+  }
+  return true;
+}
+
+export function getTenantWorkspaceMode(
+  tenant: Partial<Tenant> | null | undefined,
+  now: Date = new Date(),
+): 'active' | 'trial_readonly' | 'subscription_blocked' | 'suspended' {
+  const access = isTenantAccessBlocked(tenant, now);
+  if (!access.blocked) return 'active';
+  if (access.reason === 'trial_expired') return 'trial_readonly';
+  if (access.reason === 'admin_suspended') return 'suspended';
+  return 'subscription_blocked';
+}
+
+export function isTrialExpiredReadOnly(
+  tenant: Partial<Tenant> | null | undefined,
+  now: Date = new Date(),
+): boolean {
+  return getTenantWorkspaceMode(tenant, now) === 'trial_readonly';
+}
+
 export function isTenantAccessBlocked(
   tenant: Partial<Tenant> | null | undefined,
   now: Date = new Date(),

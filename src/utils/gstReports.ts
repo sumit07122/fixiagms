@@ -12,6 +12,7 @@ import {
   extractTimestampDate,
   formatLocalDateIso,
 } from './gymOperations.js';
+import { sanitizeCsvFormulaCell } from './securityHelpers.js';
 
 export interface GstTaxSplit {
   subtotal: number;
@@ -86,7 +87,7 @@ export function computeGstTaxSplit(input: {
 }
 
 function escapeCsvCell(value: string | number | null | undefined): string {
-  const raw = String(value ?? '');
+  const raw = sanitizeCsvFormulaCell(value);
   if (/[",\n\r]/.test(raw)) {
     return `"${raw.replaceAll('"', '""')}"`;
   }
@@ -286,3 +287,26 @@ export function computeCheckInStreak(attendance: Attendance[], now: Date = new D
   }
   return streak;
 }
+
+export function shouldAutoResumeFrozenMember(
+  member: Pick<Member, 'status' | 'freezeUntil' | 'frozenUntil'> | null | undefined,
+  todayIso: string = formatLocalDateIso(),
+): boolean {
+  if (!member || member.status !== 'paused') return false;
+  const untilIso = (member.freezeUntil || member.frozenUntil || '').trim().slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(untilIso)) return false;
+  return untilIso <= todayIso;
+}
+
+export function formatGpsVerificationBadge(
+  entry: Partial<Pick<Attendance, 'method' | 'checkInDistanceM' | 'checkInLat' | 'checkInLng'>>,
+): string {
+  if (typeof entry.checkInDistanceM === 'number' && Number.isFinite(entry.checkInDistanceM)) {
+    return `GPS Geofence · ${Math.round(entry.checkInDistanceM)}m`;
+  }
+  if (typeof entry.checkInLat === 'number' && typeof entry.checkInLng === 'number') {
+    return 'GPS Geofence Verified';
+  }
+  return 'GPS Geofence Pass';
+}
+

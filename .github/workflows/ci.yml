@@ -1,0 +1,90 @@
+name: Fixia GymOS CI
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main, develop]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint-unit-and-build:
+    name: Typecheck, Rules Lint, Unit & Server Tests, Production Build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: TypeScript typecheck
+        run: npm run lint
+
+      - name: Firestore security rules ESLint audit
+        run: npm run lint:rules
+
+      - name: Run Vitest core unit tests
+        run: npm run test:unit
+
+      - name: Run server route & security test suite
+        run: npm run test:server
+
+      - name: Production Vite build
+        run: npm run build
+        env:
+          NODE_ENV: production
+
+      - name: Verify production bundle excludes dev-only simulator & secrets
+        run: |
+          if grep -rnE "VITE_GEMINI_API_KEY|FIREBASE_SERVICE_ACCOUNT_JSON|__test_crash|DevSeed" dist/; then
+            echo "ERROR: Dev-only probe or private secret reference detected in production dist/ bundle!"
+            exit 1
+          fi
+          echo "Production bundle hygiene check passed."
+
+  e2e-playwright:
+    name: Playwright E2E Suite (Desktop + Mobile)
+    runs-on: ubuntu-latest
+    needs: lint-unit-and-build
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Install Playwright Chromium browser
+        run: npx playwright install --with-deps chromium
+
+      - name: Run Playwright E2E tests
+        run: npm run test:e2e
+        env:
+          CI: 'true'
+
+      - name: Upload Playwright HTML report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-e2e-report
+          path: playwright-report/
+          retention-days: 14

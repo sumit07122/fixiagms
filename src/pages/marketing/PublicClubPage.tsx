@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { MemberClubDirectionsMap } from '../../components/maps/MemberClubDirectionsMap';
 import type { CurrencyCode } from '../../types/schema';
+import { sanitizePhoneHref } from '../../utils/securityHelpers';
 import { formatCurrency } from '../../utils/tenant';
 
 interface PublicClubPlan {
@@ -257,10 +258,10 @@ export function PublicClubPage() {
                   <span>{club.operatingHours}</span>
                 </p>
               )}
-              {club.phone && (
+              {club.phone && sanitizePhoneHref(club.phone) && (
                 <p className="flex items-center gap-2">
                   <Phone className="h-4 w-4 text-[#65a30d] dark:text-[#82cb15] shrink-0" />
-                  <a href={`tel:${club.phone}`} className="hover:underline font-mono">
+                  <a href={`tel:${sanitizePhoneHref(club.phone)}`} className="hover:underline font-mono">
                     {club.phone}
                   </a>
                 </p>

@@ -56,6 +56,11 @@ test('dispatchVercelApiRequest rejects unauthenticated protected routes with 401
     '/api/classes/cancel',
     '/api/onboarding/join-trainer',
     '/api/ai/generate-plan',
+    '/api/attendance/checkin',
+    '/api/attendance/checkout',
+    '/api/members/enroll',
+    '/api/members/renew',
+    '/api/staff/role',
   ];
 
   for (const route of routes) {

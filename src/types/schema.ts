@@ -45,20 +45,37 @@ export type GymClassCategory =
   | 'Cardio';
 export type GymClassStatus = 'scheduled' | 'cancelled';
 export type ClassBookingStatus = 'booked' | 'cancelled' | 'attended' | 'no_show';
-export type AttendanceMethod = 'Geofence' | 'Manual' | 'Biometric' | 'staff';
+export type AttendanceMethod = 'Geofence' | 'Pass' | 'Manual' | 'Biometric' | 'staff';
 export type AttendanceSessionStatus = 'checked_in' | 'checked_out';
 export type CheckOutConfirmationStatus = 'pending' | 'confirmed' | 'still_inside';
-export type LeadStage = 'New Inquiry' | 'Trial Scheduled' | 'Follow-Up' | 'Converted';
+export type LeadStage =
+  | 'New Inquiry'
+  | 'Follow-Up'
+  | 'Trial Scheduled'
+  | 'Visited'
+  | 'Converted'
+  | 'Lost';
 export type LeadStatus =
   | LeadStage
   | 'new'
   | 'contacted'
   | 'trial'
+  | 'trial_booked'
+  | 'visited'
   | 'converted'
   | 'lost';
 export type LeadSource = 'Walk-in' | 'Instagram' | 'Referral' | 'Google' | 'Microsite';
 export type SessionStatus = 'scheduled' | 'completed' | 'cancelled';
 export type InquiryStatus = 'new' | 'contacted' | 'onboarded';
+
+export interface UserGymMembership {
+  tenantId: string;
+  gymName?: string | null;
+  gymSlug?: string | null;
+  role: UserRole;
+  memberId?: string | null;
+  joinedAt?: string | null;
+}
 
 export interface UserProfile {
   uid: string;
@@ -69,6 +86,13 @@ export interface UserProfile {
   branchId?: string | null;
   memberId?: string | null;
   trainerInviteCode?: string | null;
+  joinedTenants?: UserGymMembership[];
+  dpdpConsentAcceptedAt?: string | null;
+  dpdpConsentLocation?: boolean;
+  dpdpConsentHealthData?: boolean;
+  dpdpConsentVersion?: string | null;
+  isDeleted?: boolean;
+  deletedAt?: string | null;
   createdAt: Timestamp | string;
 }
 
@@ -146,6 +170,7 @@ export interface Branch {
   geofenceRadiusMeters?: number;
   phone?: string | null;
   isDefault?: boolean;
+  isActive?: boolean;
   createdAt: Timestamp | string;
 }
 
@@ -217,8 +242,16 @@ export interface Member {
   parqCompleted?: boolean;
   parqCompletedAt?: string | null;
   leaderboardOptIn?: boolean;
+  address?: string | null;
+  emergencyContact?: string | null;
+  walletBalance?: number;
   assignedTrainerUid?: string | null;
   familyGroupId?: string | null;
+  dpdpConsentAcceptedAt?: string | null;
+  dpdpConsentLocation?: boolean;
+  dpdpConsentHealthData?: boolean;
+  isDeleted?: boolean;
+  deletedAt?: string | null;
   createdAt: Timestamp | string;
 }
 
@@ -273,6 +306,12 @@ export interface Payment {
   gateway?: string | null;
   gatewayOrderId?: string | null;
   gatewayPaymentId?: string | null;
+  verifiedBy?: string | null;
+  verifiedByEmail?: string | null;
+  verifiedByName?: string | null;
+  verifiedAt?: string | null;
+  verifiedAmount?: number | null;
+  rejectionReason?: string | null;
   createdAt: Timestamp | string;
 }
 
@@ -472,6 +511,12 @@ export interface StoreOrder {
   paymentStatus: StoreOrderPaymentStatus;
   fulfillmentStatus: StoreOrderFulfillmentStatus;
   notes?: string | null;
+  verifiedBy?: string | null;
+  verifiedByEmail?: string | null;
+  verifiedByName?: string | null;
+  verifiedAt?: string | null;
+  verifiedAmount?: number | null;
+  rejectionReason?: string | null;
   createdAt: Timestamp | string;
   updatedAt?: Timestamp | string | null;
 }
@@ -524,6 +569,10 @@ export interface SaasPayment {
   rejectionReason?: string | null;
   submittedByUid?: string | null;
   verifiedBy?: string | null;
+  verifiedByEmail?: string | null;
+  verifiedByName?: string | null;
+  verifiedAt?: string | null;
+  verifiedAmount?: number | null;
   submittedAt?: Timestamp | string | null;
   paidAt?: Timestamp | string | null;
   expiresAt?: Timestamp | string | null;
@@ -916,6 +965,54 @@ export const STARTER_PLAN_LIMITS = {
   maxActiveMembers: 75,
   maxMonthlyAiPlans: 2,
 } as const;
+
+export const INSPECT_MODE_DURATION_MINUTES = 30;
+
+export interface InspectSession {
+  id: string;
+  tenantId: string;
+  tenantName: string;
+  actorUid: string;
+  actorEmail?: string | null;
+  mode: 'read_assist_only';
+  durationMinutes: number;
+  status: 'active' | 'stopped' | 'expired';
+  stopReason?: 'manual' | 'expired' | null;
+  startedAt: Timestamp | string;
+  expiresAt: Timestamp | string;
+  stoppedAt?: Timestamp | string | null;
+}
+
+export const DPDP_CONSENT_VERSION = '2026-dpdp-v1';
+
+export const MEMBER_CLAIM_POLICY = {
+  codeLength: 6,
+  expiryMinutes: 10,
+  maxAttempts: 5,
+  lockoutMinutes: 60,
+} as const;
+
+export interface DpdpConsentRecord {
+  dpdpConsentAcceptedAt: string;
+  dpdpConsentLocation: boolean;
+  dpdpConsentHealthData: boolean;
+  dpdpConsentVersion: string;
+}
+
+export interface MemberClaimCodeDoc {
+  memberId: string;
+  tenantId: string;
+  memberName: string;
+  codeSalt: string;
+  codeHash: string;
+  createdByUid: string;
+  createdAt: Timestamp | string;
+  expiresAt: string;
+  failedAttempts: number;
+  lockedUntil?: string | null;
+  usedAt?: string | null;
+  usedByUid?: string | null;
+}
 
 export const SUPER_ADMIN_BOOTSTRAP_EMAILS: readonly string[] = [
   'krishna0202thakur@gmail.com',

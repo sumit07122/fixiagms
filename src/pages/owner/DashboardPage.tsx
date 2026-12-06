@@ -53,7 +53,7 @@ import {
   buildRenewalRadar,
   buildRevenueTrendSeries,
 } from '../../utils/dashboardAnalytics';
-import { computeChurnRiskMembers, formatAttendanceMethodLabel } from '../../utils/gstReports';
+import { computeChurnRiskMembers, formatGpsVerificationBadge } from '../../utils/gstReports';
 import {
   computeMemberValidity,
   extractTimestampDate,
@@ -142,6 +142,11 @@ export function DashboardPage() {
   const [freezeReason, setFreezeReason] = useState('Vacation / travel hold');
   const [freezing, setFreezing] = useState(false);
   const [receiptPayment, setReceiptPayment] = useState<Payment | null>(null);
+  const [batchWhatsAppOpen, setBatchWhatsAppOpen] = useState(false);
+  const [batchQueueIdx, setBatchQueueIdx] = useState(0);
+  const [batchTemplateMode, setBatchTemplateMode] = useState<'reminder_7d' | 'due_today' | 'overdue'>(
+    'reminder_7d',
+  );
 
   const toggleWidget = (key: WidgetKey) => {
     setWidgets((prev) => {
@@ -585,7 +590,7 @@ export function DashboardPage() {
                                 <Activity className="h-3.5 w-3.5 text-[#82CB15] shrink-0" />
                                 <span className="font-semibold truncate">{entry.memberName}</span>
                                 <span className="text-[11px] text-[#525E56] dark:text-[#9AA39C] hidden sm:inline">
-                                  · {formatAttendanceMethodLabel(entry.method)}
+                                  · {formatGpsVerificationBadge(entry)}
                                 </span>
                               </div>
                               <div className="flex items-center gap-2 shrink-0">
@@ -622,15 +627,29 @@ export function DashboardPage() {
                       Renewal Radar
                     </h3>
                     <p className="text-xs text-[#525E56] dark:text-[#9AA39C] mt-0.5">
-                      Actionable follow-ups with 1-tap WhatsApp reminders & instant renewal
+                      Actionable follow-ups with 1-tap WhatsApp reminders &amp; instant renewal
                     </p>
                   </div>
-                  <Link
-                    to="/owner/members?filter=expiring"
-                    className="text-xs font-semibold text-[#4D7C0F] dark:text-[#82CB15] inline-flex items-center gap-1 hover:underline"
-                  >
-                    Full Directory <ArrowRight className="h-3.5 w-3.5" />
-                  </Link>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setBatchQueueIdx(0);
+                        setBatchWhatsAppOpen(true);
+                      }}
+                      data-testid="open-batch-whatsapp-btn"
+                      className="h-8 px-2.5 rounded-lg bg-[#20D477]/15 text-[#15803D] dark:text-[#20D477] hover:bg-[#20D477]/25 text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <MessageCircle className="h-3.5 w-3.5" />
+                      Batch Queue ({renewalRadar.totalUrgent})
+                    </button>
+                    <Link
+                      to="/owner/members?filter=expiring"
+                      className="text-xs font-semibold text-[#4D7C0F] dark:text-[#82CB15] inline-flex items-center gap-1 hover:underline"
+                    >
+                      Full Directory <ArrowRight className="h-3.5 w-3.5" />
+                    </Link>
+                  </div>
                 </div>
 
                 <FilterBar<RadarTab>
@@ -1162,6 +1181,152 @@ export function DashboardPage() {
         tenant={tenant}
         onClose={() => setReceiptPayment(null)}
       />
+
+      {/* Batch WhatsApp Renewal Queue Modal */}
+      <Dialog
+        open={batchWhatsAppOpen}
+        onClose={() => setBatchWhatsAppOpen(false)}
+        title="Batch WhatsApp Renewal Queue"
+        subtitle="Step through expiring & overdue members with tailored WhatsApp renewal templates"
+      >
+        {(() => {
+          const batchList = [
+            ...renewalRadar.expiringToday,
+            ...renewalRadar.within3Days,
+            ...renewalRadar.within7Days,
+            ...renewalRadar.overdue,
+          ];
+          const uniqueMap = new Map<string, (typeof batchList)[number]>();
+          for (const item of batchList) {
+            if (!uniqueMap.has(item.member.id)) {
+              uniqueMap.set(item.member.id, item);
+            }
+          }
+          const queue = Array.from(uniqueMap.values());
+          const safeIdx = queue.length > 0 ? Math.min(batchQueueIdx, queue.length - 1) : 0;
+          const currentItem = queue[safeIdx] ?? null;
+
+          const templateText =
+            batchTemplateMode === 'due_today'
+              ? 'Hi {name}, your {plan} membership at {gym} expires today ({expiry}). Pay directly via UPI on your Fixia Digital Pass or at the front desk to keep your streak alive!'
+              : batchTemplateMode === 'overdue'
+                ? 'Hi {name}, we missed you at {gym}! Your {plan} expired on {expiry}. Renew this week via UPI or ask the front desk for our comeback renewal offer.'
+                : tenant?.whatsappTemplate ||
+                  'Hi {name}, heads up — your {plan} at {gym} expires on {expiry}. Renew online via Direct UPI in 30 seconds to avoid any pass interruption.';
+
+          const renderedMsg = currentItem
+            ? renderWhatsAppMessage(templateText, {
+                name: currentItem.member.name,
+                plan: currentItem.member.planName || 'Membership',
+                gym: tenant?.name || 'our gym',
+                expiry: currentItem.expiryDate,
+              })
+            : '';
+
+          const waHref =
+            currentItem?.member.phone
+              ? buildWhatsAppUrl(currentItem.member.phone, renderedMsg)
+              : null;
+
+          return (
+            <div data-testid="batch-whatsapp-queue-modal" className="space-y-4 text-xs">
+              <div className="flex flex-wrap items-center gap-1.5">
+                {(
+                  [
+                    { id: 'reminder_7d', label: '7-Day Reminder' },
+                    { id: 'due_today', label: 'Due Today' },
+                    { id: 'overdue', label: 'Overdue Win-Back' },
+                  ] as const
+                ).map((tpl) => (
+                  <button
+                    key={tpl.id}
+                    type="button"
+                    onClick={() => setBatchTemplateMode(tpl.id)}
+                    className={[
+                      'h-8 px-3 rounded-lg text-[11px] font-bold cursor-pointer border transition-colors',
+                      batchTemplateMode === tpl.id
+                        ? 'bg-[#82CB15] text-[#0A0C10] border-[#82CB15]'
+                        : 'border-black/10 dark:border-white/12 text-[#525E56] dark:text-[#9AA39C]',
+                    ].join(' ')}
+                  >
+                    {tpl.label}
+                  </button>
+                ))}
+              </div>
+
+              {!currentItem ? (
+                <div className="py-8 text-center text-[#525E56] dark:text-[#9AA39C]">
+                  No expiring or overdue members in the queue right now.
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  <div className="rounded-2xl border border-black/10 dark:border-white/12 p-3.5 space-y-2 bg-black/[0.02] dark:bg-white/[0.02]">
+                    <div className="flex items-center justify-between gap-2">
+                      <div>
+                        <p className="text-sm font-bold">{currentItem.member.name}</p>
+                        <p className="text-[11px] font-mono text-[#525E56] dark:text-[#9AA39C]">
+                          {currentItem.member.phone || 'No phone on file'} ·{' '}
+                          {currentItem.member.planName || 'Plan'} · Exp {currentItem.expiryDate}
+                        </p>
+                      </div>
+                      <span className="font-mono text-[11px] font-bold px-2.5 py-1 rounded-lg bg-[#82CB15]/15 text-[#4D7C0F] dark:text-[#82CB15]">
+                        {safeIdx + 1} / {queue.length}
+                      </span>
+                    </div>
+
+                    <div className="rounded-xl bg-white dark:bg-[#0A0C10] border border-black/8 dark:border-white/10 p-3 text-xs leading-relaxed text-[#2C3530] dark:text-[#D5DDD7]">
+                      {renderedMsg}
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2">
+                    <button
+                      type="button"
+                      disabled={safeIdx === 0}
+                      onClick={() => setBatchQueueIdx((i) => Math.max(0, i - 1))}
+                      className="h-10 px-3.5 rounded-xl border border-black/10 dark:border-white/12 font-bold cursor-pointer disabled:opacity-40"
+                    >
+                      Previous
+                    </button>
+
+                    <div className="flex items-center gap-2">
+                      {waHref && (
+                        <a
+                          href={waHref}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          onClick={() => {
+                            void markReminderSent(currentItem.member.id);
+                            if (safeIdx + 1 < queue.length) {
+                              setBatchQueueIdx(safeIdx + 1);
+                            }
+                          }}
+                          data-testid="batch-whatsapp-send-next-btn"
+                          className="h-10 px-4 rounded-xl bg-[#20D477] text-[#0A0C10] font-bold inline-flex items-center gap-1.5"
+                        >
+                          <MessageCircle className="h-3.5 w-3.5" />
+                          Send WhatsApp &amp; Next
+                        </a>
+                      )}
+                      <button
+                        type="button"
+                        disabled={safeIdx + 1 >= queue.length}
+                        onClick={() =>
+                          setBatchQueueIdx((i) => Math.min(queue.length - 1, i + 1))
+                        }
+                        data-testid="batch-whatsapp-skip-btn"
+                        className="h-10 px-3.5 rounded-xl border border-black/10 dark:border-white/12 font-bold cursor-pointer disabled:opacity-40"
+                      >
+                        Next Member
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+          );
+        })()}
+      </Dialog>
     </div>
   );
 }

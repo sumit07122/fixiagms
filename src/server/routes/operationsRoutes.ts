@@ -9,13 +9,20 @@ import type {
   Member,
   Payment,
   Plan,
+  StoreItem,
+  StoreOrder,
   Tenant,
   TrainerInvite,
+  UserGymMembership,
+  UserProfile,
 } from '../../types/schema.js';
+import { generateStoreOrderCode } from '../../utils/storeNutrition.js';
 import { buildPaymentTaxSnapshot } from '../../utils/billing.js';
 import {
   buildCheckInNotificationMessage,
   buildCheckOutConfirmationMessage,
+  calculateDistanceMeters,
+  clampGeofenceRadius,
   computeSessionDurationMinutes,
   evaluateGeofenceTransition,
 } from '../../utils/geofenceAttendance.js';
@@ -28,18 +35,30 @@ import {
   formatLocalDateIso,
   generateInvoiceNumber,
 } from '../../utils/gymOperations.js';
-import { isTenantAccessBlocked } from '../../utils/tenant.js';
+import {
+  sanitizePlainText,
+  verifyConstantTimeSecret,
+} from '../../utils/securityHelpers.js';
+import { hasProFeatureAccess, isTenantAccessBlocked } from '../../utils/tenant.js';
+import { writeAuditLog } from '../auditLog.js';
 import {
   authenticateRequest,
   getAdminDb,
   verifyRequestTokenOnly,
   type AuthenticatedUser,
 } from '../firebaseAdmin.js';
+import { assertNotInspectReadOnly } from '../inspectGuard.js';
 import {
   generateUpiPayload,
   generateUpiQrCode,
   verifyUtrFormat,
 } from '../payments/upiGateway.js';
+import {
+  buildRateLimitExceededResponse,
+  enforceRateLimit,
+  RATE_LIMIT_POLICIES,
+  type DistributedRateLimitStore,
+} from '../rateLimit.js';
 import type { RouteContext, RouteResult } from './billingRoutes.js';
 
 export interface OperationsRouteDeps {
@@ -48,6 +67,7 @@ export interface OperationsRouteDeps {
   verifyTokenOnly?: (
     authHeader: string | string[] | undefined,
   ) => Promise<{ uid: string; email: string; emailVerified: boolean }>;
+  rateLimitStore?: DistributedRateLimitStore;
   now?: () => Date;
 }
 
@@ -104,6 +124,8 @@ export async function handleMemberUpiCreateOrder(
 ): Promise<RouteResult> {
   const { actor, error } = await resolveActor(ctx.authHeader, deps);
   if (error || !actor) return error!;
+  const inspectBlocked = assertNotInspectReadOnly(ctx);
+  if (inspectBlocked) return inspectBlocked;
 
   if (actor.role !== 'member' || !actor.tenantId) {
     return { status: 403, body: { error: 'Member gym workspace access required.' } };
@@ -229,9 +251,27 @@ export async function handleMemberUpiVerifyUtr(
 ): Promise<RouteResult> {
   const { actor, error } = await resolveActor(ctx.authHeader, deps);
   if (error || !actor) return error!;
+  const inspectBlocked = assertNotInspectReadOnly(ctx);
+  if (inspectBlocked) return inspectBlocked;
 
   if (actor.role !== 'member' || !actor.tenantId) {
     return { status: 403, body: { error: 'Member access required.' } };
+  }
+
+  const db = deps?.db ?? getAdminDb();
+  const tenantId = actor.tenantId;
+  const now = (deps?.now ?? (() => new Date()))();
+
+  const utrRate = await enforceRateLimit({
+    policy: RATE_LIMIT_POLICIES.utrSubmit,
+    userId: actor.uid,
+    ip: ctx.ip,
+    db,
+    store: deps?.rateLimitStore,
+    nowMs: now.getTime(),
+  });
+  if (!utrRate.allowed) {
+    return buildRateLimitExceededResponse(utrRate, 'Too many UTR submission attempts');
   }
 
   const parsed = MemberVerifyUtrSchema.safeParse(ctx.body);
@@ -244,9 +284,6 @@ export async function handleMemberUpiVerifyUtr(
     return { status: 400, body: { error: 'Please enter an exact 12-digit numeric UTR number.' } };
   }
 
-  const db = deps?.db ?? getAdminDb();
-  const tenantId = actor.tenantId;
-  const now = (deps?.now ?? (() => new Date()))();
   const member = await resolveMemberForActor(db, actor, tenantId);
   if (!member) {
     return { status: 404, body: { error: 'Linked member profile not found.' } };
@@ -307,11 +344,16 @@ export async function handleMemberUpiVerifyUtr(
         tenantId,
         paymentId: parsed.data.orderId,
         utr: cleanUtr,
+        lockedByUid: actor.uid,
+        status: 'pending_verification',
+        amount: payment.amount,
         lockedAt: Timestamp.fromDate(now),
+        createdAt: now.toISOString(),
       });
       tx.update(paymentRef, {
         gatewayPaymentId: cleanUtr,
         status: 'pending_verification',
+        rejectionReason: null,
       });
       return { alreadyPaid: false };
     });
@@ -347,6 +389,7 @@ export async function handleMemberUpiVerifyUtr(
 const OwnerReviewMemberPaymentSchema = z.object({
   paymentId: z.string().trim().min(3).max(80),
   decision: z.enum(['approve', 'reject']),
+  rejectionReason: z.string().trim().max(240).optional(),
 });
 
 export async function handleOwnerReviewMemberPayment(
@@ -355,6 +398,8 @@ export async function handleOwnerReviewMemberPayment(
 ): Promise<RouteResult> {
   const { actor, error } = await resolveActor(ctx.authHeader, deps);
   if (error || !actor) return error!;
+  const inspectBlocked = assertNotInspectReadOnly(ctx);
+  if (inspectBlocked) return inspectBlocked;
 
   if (
     (actor.role !== 'owner' && actor.role !== 'manager' && actor.role !== 'super_admin') ||
@@ -372,6 +417,7 @@ export async function handleOwnerReviewMemberPayment(
   const tenantId = actor.tenantId;
   const now = (deps?.now ?? (() => new Date()))();
   const todayIso = formatLocalDateIso(now);
+  const isoNow = now.toISOString();
 
   try {
     const outcome = await db.runTransaction(async (tx) => {
@@ -396,8 +442,32 @@ export async function handleOwnerReviewMemberPayment(
         throw new Error('FORBIDDEN:Payment does not belong to your gym.');
       }
 
-      if (payment.status === 'paid') {
-        return { alreadyPaid: true, decision: 'approve' as const };
+      // Strictly idempotent handling for repeat approve or repeat reject requests
+      if (parsed.data.decision === 'approve' && payment.status === 'paid') {
+        return {
+          alreadyPaid: true,
+          alreadyRejected: false,
+          alreadyReviewed: true,
+          decision: 'approve' as const,
+          amount: Number(payment.amount) || 0,
+          verifiedAt: payment.verifiedAt ?? null,
+          utr: payment.gatewayPaymentId ?? null,
+        };
+      }
+      if (parsed.data.decision === 'reject' && payment.status === 'rejected') {
+        return {
+          alreadyPaid: false,
+          alreadyRejected: true,
+          alreadyReviewed: true,
+          decision: 'reject' as const,
+          amount: Number(payment.amount) || 0,
+          verifiedAt: payment.verifiedAt ?? null,
+          rejectionReason: payment.rejectionReason ?? null,
+          utr: payment.gatewayPaymentId ?? null,
+        };
+      }
+      if (parsed.data.decision === 'reject' && payment.status === 'paid') {
+        throw new Error('CONFLICT:Already paid transactions cannot be marked rejected.');
       }
       if (payment.status !== 'pending_verification') {
         throw new Error(
@@ -405,9 +475,74 @@ export async function handleOwnerReviewMemberPayment(
         );
       }
 
+      const cleanUtr = payment.gatewayPaymentId?.trim() || null;
+      const lockRef = cleanUtr ? tenantSub(db, tenantId, 'utrLocks').doc(cleanUtr) : null;
+      const lockSnap = lockRef ? await tx.get(lockRef) : null;
+      const prevLock = lockSnap?.exists ? (lockSnap.data() as Record<string, unknown>) : undefined;
+
+      if (lockRef && lockSnap?.exists && prevLock) {
+        const lockedPayId = typeof prevLock.paymentId === 'string' ? prevLock.paymentId : null;
+        if (lockedPayId && lockedPayId !== parsed.data.paymentId) {
+          const otherPaySnap = await tx.get(tenantSub(db, tenantId, 'payments').doc(lockedPayId));
+          const otherStatus = (otherPaySnap.data() as Payment | undefined)?.status;
+          if (otherPaySnap.exists && otherStatus !== 'rejected') {
+            throw new Error(
+              'CONFLICT:This 12-digit UTR has already been locked to another payment inside this gym.',
+            );
+          }
+        }
+      }
+
+      const verifiedAmount = Number(payment.amount) || 0;
+
       if (parsed.data.decision === 'reject') {
-        tx.update(payRef, { status: 'rejected' });
-        return { alreadyPaid: false, decision: 'reject' as const };
+        const rejectionReason =
+          sanitizePlainText(parsed.data.rejectionReason || '', 240) ||
+          'UTR could not be matched in bank statement.';
+
+        tx.update(payRef, {
+          status: 'rejected',
+          verifiedBy: actor.uid,
+          verifiedByEmail: actor.email,
+          verifiedByName: actor.name ?? actor.email,
+          verifiedAt: isoNow,
+          verifiedAmount,
+          rejectionReason,
+        });
+
+        if (lockRef && cleanUtr) {
+          tx.set(lockRef, {
+            tenantId,
+            paymentId: parsed.data.paymentId,
+            utr: cleanUtr,
+            lockedByUid:
+              (typeof prevLock?.lockedByUid === 'string' && prevLock.lockedByUid) ||
+              payment.memberId,
+            status: 'rejected',
+            amount: verifiedAmount,
+            verifiedBy: actor.uid,
+            verifiedByEmail: actor.email,
+            verifiedAt: isoNow,
+            rejectionReason,
+            lockedAt: prevLock?.lockedAt ?? Timestamp.fromDate(now),
+            createdAt: (typeof prevLock?.createdAt === 'string' && prevLock.createdAt) || isoNow,
+          });
+        }
+
+        return {
+          alreadyPaid: false,
+          alreadyRejected: false,
+          alreadyReviewed: false,
+          decision: 'reject' as const,
+          amount: verifiedAmount,
+          verifiedAt: isoNow,
+          rejectionReason,
+          utr: cleanUtr,
+        };
+      }
+
+      if (!Number.isFinite(verifiedAmount) || verifiedAmount <= 0) {
+        throw new Error('CONFLICT:Payment amount must be greater than zero before approval.');
       }
 
       const memberRef = tenantSub(db, tenantId, 'members').doc(payment.memberId);
@@ -426,9 +561,34 @@ export async function handleOwnerReviewMemberPayment(
       }
 
       const nextExpiry = calculateRenewalExpiryDate(member.expiryDate || todayIso, durationDays, now);
+
+      if (lockRef && cleanUtr) {
+        tx.set(lockRef, {
+          tenantId,
+          paymentId: parsed.data.paymentId,
+          utr: cleanUtr,
+          lockedByUid:
+            (typeof prevLock?.lockedByUid === 'string' && prevLock.lockedByUid) ||
+            payment.memberId,
+          status: 'approved',
+          amount: verifiedAmount,
+          verifiedBy: actor.uid,
+          verifiedByEmail: actor.email,
+          verifiedAt: isoNow,
+          lockedAt: prevLock?.lockedAt ?? Timestamp.fromDate(now),
+          createdAt: (typeof prevLock?.createdAt === 'string' && prevLock.createdAt) || isoNow,
+        });
+      }
+
       tx.update(payRef, {
         status: 'paid',
         paidAt: todayIso,
+        verifiedBy: actor.uid,
+        verifiedByEmail: actor.email,
+        verifiedByName: actor.name ?? actor.email,
+        verifiedAt: isoNow,
+        verifiedAmount,
+        rejectionReason: null,
       });
       tx.update(memberRef, {
         status: 'active',
@@ -437,8 +597,44 @@ export async function handleOwnerReviewMemberPayment(
         ...(payment.planName ? { planName: payment.planName } : {}),
       });
 
-      return { alreadyPaid: false, decision: 'approve' as const, nextExpiry };
+      return {
+        alreadyPaid: false,
+        alreadyRejected: false,
+        alreadyReviewed: false,
+        decision: 'approve' as const,
+        nextExpiry,
+        amount: verifiedAmount,
+        verifiedAt: isoNow,
+        utr: cleanUtr,
+      };
     });
+
+    if (!outcome.alreadyReviewed) {
+      await writeAuditLog(
+        {
+          actorUid: actor.uid,
+          actorEmail: actor.email,
+          actorRole: actor.role,
+          action:
+            outcome.decision === 'approve'
+              ? 'MEMBER_PAYMENT_UTR_APPROVED'
+              : 'MEMBER_PAYMENT_UTR_REJECTED',
+          targetTenantId: tenantId,
+          targetEntityId: parsed.data.paymentId,
+          details: {
+            utr: outcome.utr,
+            amount: outcome.amount,
+            verifiedBy: actor.uid,
+            verifiedByEmail: actor.email,
+            verifiedAt: outcome.verifiedAt,
+            ...('nextExpiry' in outcome ? { nextExpiry: outcome.nextExpiry } : {}),
+            ...('rejectionReason' in outcome ? { rejectionReason: outcome.rejectionReason } : {}),
+          },
+          ip: ctx.ip ?? null,
+        },
+        { db, now },
+      );
+    }
 
     return { status: 200, body: { ok: true, ...outcome } };
   } catch (err) {
@@ -466,6 +662,8 @@ export async function handleBookClass(
 ): Promise<RouteResult> {
   const { actor, error } = await resolveActor(ctx.authHeader, deps);
   if (error || !actor) return error!;
+  const inspectBlocked = assertNotInspectReadOnly(ctx);
+  if (inspectBlocked) return inspectBlocked;
 
   if (actor.role !== 'member' || !actor.tenantId) {
     return { status: 403, body: { error: 'Only gym members can book group classes.' } };
@@ -573,6 +771,8 @@ export async function handleCancelClassBooking(
 ): Promise<RouteResult> {
   const { actor, error } = await resolveActor(ctx.authHeader, deps);
   if (error || !actor) return error!;
+  const inspectBlocked = assertNotInspectReadOnly(ctx);
+  if (inspectBlocked) return inspectBlocked;
 
   if (!actor.tenantId) {
     return { status: 403, body: { error: 'Workspace membership required.' } };
@@ -677,6 +877,8 @@ export async function handleJoinClassWaitlist(
 ): Promise<RouteResult> {
   const { actor, error } = await resolveActor(ctx.authHeader, deps);
   if (error || !actor) return error!;
+  const inspectBlocked = assertNotInspectReadOnly(ctx);
+  if (inspectBlocked) return inspectBlocked;
   if (actor.role !== 'member' || !actor.tenantId) {
     return { status: 403, body: { error: 'Only gym members can join a class waitlist.' } };
   }
@@ -739,6 +941,8 @@ export async function handleJoinTrainerWithInvite(
   ctx: RouteContext,
   deps?: OperationsRouteDeps,
 ): Promise<RouteResult> {
+  const inspectBlocked = assertNotInspectReadOnly(ctx);
+  if (inspectBlocked) return inspectBlocked;
   let tokenUser: { uid: string; email: string; emailVerified: boolean };
   try {
     const verifyFn = deps?.verifyTokenOnly ?? verifyRequestTokenOnly;
@@ -755,14 +959,27 @@ export async function handleJoinTrainerWithInvite(
     };
   }
 
+  const db = deps?.db ?? getAdminDb();
+  const now = (deps?.now ?? (() => new Date()))();
+
+  const inviteRate = await enforceRateLimit({
+    policy: RATE_LIMIT_POLICIES.claimCode,
+    userId: tokenUser.uid,
+    ip: ctx.ip,
+    db,
+    store: deps?.rateLimitStore,
+    nowMs: now.getTime(),
+  });
+  if (!inviteRate.allowed) {
+    return buildRateLimitExceededResponse(inviteRate, 'Too many invite code attempts');
+  }
+
   const parsed = JoinTrainerSchema.safeParse(ctx.body);
   if (!parsed.success) {
     return { status: 400, body: { error: 'Valid trainer invite code is required.' } };
   }
 
   const normalizedCode = parsed.data.inviteCode.trim().toUpperCase();
-  const db = deps?.db ?? getAdminDb();
-  const now = (deps?.now ?? (() => new Date()))();
   const isoNow = now.toISOString();
   const tsNow = Timestamp.fromDate(now);
 
@@ -799,8 +1016,11 @@ export async function handleJoinTrainerWithInvite(
     await db.runTransaction(async (tx) => {
       const userRef = db.collection('users').doc(tokenUser.uid);
       const existingUserSnap = await tx.get(userRef);
-      if (existingUserSnap.exists) {
-        throw new Error('CONFLICT:User profile is already registered to a gym.');
+      const existingUser = existingUserSnap.exists
+        ? (existingUserSnap.data() as Partial<UserProfile>)
+        : null;
+      if (existingUser && existingUser.tenantId === invite.tenantId) {
+        throw new Error('CONFLICT:User profile is already registered to this gym.');
       }
 
       const inviteRef = tenantSub(db, invite.tenantId, 'trainerInvites').doc(inviteDoc.id);
@@ -815,6 +1035,40 @@ export async function handleJoinTrainerWithInvite(
           ? liveInvite.role
           : 'trainer';
 
+      const prevJoined = Array.isArray(existingUser?.joinedTenants)
+        ? existingUser.joinedTenants
+        : [];
+      const prevActiveEntry: UserGymMembership | null =
+        existingUser?.tenantId && existingUser.role
+          ? {
+              tenantId: existingUser.tenantId,
+              gymName: existingUser.tenantId,
+              gymSlug: existingUser.tenantId,
+              role: existingUser.role,
+              memberId: existingUser.memberId ?? null,
+              joinedAt: isoNow,
+            }
+          : null;
+      const newJoinedEntry: UserGymMembership = {
+        tenantId: invite.tenantId,
+        gymName: (tenantSnap.data() as Tenant).name,
+        gymSlug: (tenantSnap.data() as Tenant).slug,
+        role: staffRole,
+        memberId: null,
+        joinedAt: isoNow,
+      };
+      const mergedJoinedTenants: UserGymMembership[] = [
+        newJoinedEntry,
+        ...(prevActiveEntry && prevActiveEntry.tenantId !== invite.tenantId
+          ? [prevActiveEntry]
+          : []),
+        ...prevJoined.filter(
+          (item) =>
+            item.tenantId !== invite.tenantId &&
+            item.tenantId !== prevActiveEntry?.tenantId,
+        ),
+      ];
+
       tx.update(inviteRef, {
         isActive: false,
         usedByUid: tokenUser.uid,
@@ -823,11 +1077,16 @@ export async function handleJoinTrainerWithInvite(
 
       tx.set(userRef, {
         uid: tokenUser.uid,
-        name: parsed.data.name || tokenUser.email.split('@')[0] || 'Staff Member',
+        name:
+          parsed.data.name ||
+          existingUser?.name ||
+          tokenUser.email.split('@')[0] ||
+          'Staff Member',
         email: tokenUser.email,
         role: staffRole,
         tenantId: invite.tenantId,
         trainerInviteCode: normalizedCode,
+        joinedTenants: mergedJoinedTenants,
         createdAt: tsNow,
       });
     });
@@ -857,9 +1116,16 @@ export async function handleJoinTrainerWithInvite(
 }
 
 const GeofenceAttendanceSchema = z.object({
-  action: z.enum(['auto_check_in', 'auto_check_out', 'confirm_checkout', 'still_inside']),
-  lat: z.number().min(-90).max(90).optional(),
-  lng: z.number().min(-180).max(180).optional(),
+  action: z.enum([
+    'auto_check_in',
+    'auto_check_out',
+    'confirm_checkout',
+    'still_inside',
+    'trigger_prompt',
+  ]),
+  lat: z.number().finite().min(-90).max(90).optional(),
+  lng: z.number().finite().min(-180).max(180).optional(),
+  accuracyM: z.number().finite().min(0).max(50_000).optional(),
   attendanceId: z.string().trim().min(2).max(128).optional(),
 });
 
@@ -869,6 +1135,8 @@ export async function handleGeofenceAttendance(
 ): Promise<RouteResult> {
   const { actor, error } = await resolveActor(ctx.authHeader, deps);
   if (error || !actor) return error!;
+  const inspectBlocked = assertNotInspectReadOnly(ctx);
+  if (inspectBlocked) return inspectBlocked;
   if (actor.role !== 'member' || !actor.tenantId) {
     return { status: 403, body: { error: 'Member gym access required for location attendance.' } };
   }
@@ -899,7 +1167,11 @@ export async function handleGeofenceAttendance(
   const tenant = tenantSnap.data() as Tenant;
   const attCol = tenantSub(db, tenantId, 'attendance');
 
-  if (parsed.data.action === 'confirm_checkout' || parsed.data.action === 'still_inside') {
+  if (
+    parsed.data.action === 'confirm_checkout' ||
+    parsed.data.action === 'still_inside' ||
+    parsed.data.action === 'trigger_prompt'
+  ) {
     let targetDocId = parsed.data.attendanceId;
     if (!targetDocId) {
       const recentSnap = await attCol.where('memberId', '==', member.id).get();
@@ -918,15 +1190,90 @@ export async function handleGeofenceAttendance(
     if (!snap.exists || (snap.data() as Attendance).memberId !== member.id) {
       return { status: 404, body: { error: 'Attendance session not found for your account.' } };
     }
+    const existingSession = snap.data() as Attendance;
 
-    if (parsed.data.action === 'confirm_checkout') {
+    let serverComputedDistM: number | undefined;
+    if (typeof parsed.data.lat === 'number' || typeof parsed.data.lng === 'number') {
+      if (
+        typeof parsed.data.lat !== 'number' ||
+        typeof parsed.data.lng !== 'number' ||
+        typeof parsed.data.accuracyM !== 'number'
+      ) {
+        return {
+          status: 400,
+          body: { error: 'GPS coordinates (lat, lng) and accuracyM (<= 100m) must be provided together.' },
+        };
+      }
+      if (parsed.data.accuracyM > 100) {
+        return {
+          status: 400,
+          body: {
+            error: `GPS accuracy (${Math.round(parsed.data.accuracyM)}m) exceeds the 100m verification threshold.`,
+          },
+        };
+      }
+      if (typeof tenant.lat === 'number' && typeof tenant.lng === 'number') {
+        serverComputedDistM = calculateDistanceMeters(
+          { lat: parsed.data.lat, lng: parsed.data.lng },
+          { lat: tenant.lat, lng: tenant.lng },
+        );
+      }
+    }
+
+    if (parsed.data.action === 'trigger_prompt') {
+      const radiusM = clampGeofenceRadius(tenant.geofenceRadiusMeters);
+      const checkInIso = String(existingSession.checkInTime || isoNow);
+      const durationMinutes = computeSessionDurationMinutes(checkInIso, isoNow);
+      const exitDistM = serverComputedDistM ?? radiusM + 28;
+      const promptMessage = buildCheckOutConfirmationMessage({
+        memberName: member.name,
+        gymName: tenant.name,
+        distanceM: exitDistM,
+        durationMinutes,
+        template: tenant.checkOutPromptTemplate,
+      });
       await ref.update({
-        status: 'checked_out',
-        checkOutConfirmationStatus: 'confirmed',
+        checkOutDistanceM: exitDistM,
+        checkOutPromptMessage: promptMessage,
+        checkOutConfirmationStatus: 'pending',
       });
       return {
         status: 200,
-        body: { ok: true, attendanceId: targetDocId, status: 'checked_out', confirmationStatus: 'confirmed' },
+        body: {
+          ok: true,
+          attendanceId: targetDocId,
+          confirmationStatus: 'pending',
+          promptMessage,
+          distanceM: exitDistM,
+        },
+      };
+    }
+
+    if (parsed.data.action === 'confirm_checkout') {
+      const durationMinutes = computeSessionDurationMinutes(
+        String(existingSession.checkInTime || isoNow),
+        isoNow,
+      );
+      await ref.update({
+        status: 'checked_out',
+        checkOutTime: existingSession.checkOutTime ?? isoNow,
+        checkedOutAt: existingSession.checkedOutAt ?? tsNow,
+        durationMinutes: existingSession.durationMinutes ?? durationMinutes,
+        checkOutConfirmationStatus: 'confirmed',
+        ...(typeof parsed.data.lat === 'number' ? { checkOutLat: parsed.data.lat } : {}),
+        ...(typeof parsed.data.lng === 'number' ? { checkOutLng: parsed.data.lng } : {}),
+        ...(typeof serverComputedDistM === 'number' ? { checkOutDistanceM: serverComputedDistM } : {}),
+      });
+      return {
+        status: 200,
+        body: {
+          ok: true,
+          attendanceId: targetDocId,
+          status: 'checked_out',
+          confirmationStatus: 'confirmed',
+          durationMinutes: existingSession.durationMinutes ?? durationMinutes,
+          ...(typeof serverComputedDistM === 'number' ? { distanceM: serverComputedDistM } : {}),
+        },
       };
     }
 
@@ -935,6 +1282,7 @@ export async function handleGeofenceAttendance(
       checkOutTime: null,
       checkedOutAt: null,
       durationMinutes: null,
+      checkOutPromptMessage: null,
       checkOutConfirmationStatus: 'still_inside',
     });
     return {
@@ -943,8 +1291,25 @@ export async function handleGeofenceAttendance(
     };
   }
 
-  if (typeof parsed.data.lat !== 'number' || typeof parsed.data.lng !== 'number') {
-    return { status: 400, body: { error: 'Live GPS coordinates (lat, lng) are required.' } };
+  if (
+    typeof parsed.data.lat !== 'number' ||
+    typeof parsed.data.lng !== 'number' ||
+    typeof parsed.data.accuracyM !== 'number'
+  ) {
+    return {
+      status: 400,
+      body: {
+        error: 'Live GPS coordinates (lat, lng) and GPS accuracy (accuracyM <= 100m) are required.',
+      },
+    };
+  }
+  if (parsed.data.accuracyM > 100) {
+    return {
+      status: 400,
+      body: {
+        error: `GPS accuracy (${Math.round(parsed.data.accuracyM)}m) exceeds the 100m verification threshold. Please wait for a clearer GPS fix.`,
+      },
+    };
   }
 
   const validity = computeMemberValidity(member.expiryDate, member.status, now);
@@ -1118,6 +1483,8 @@ export async function handleBiometricCheckIn(
   ctx: RouteContext & { biometricSecretHeader?: string | string[] },
   deps?: OperationsRouteDeps,
 ): Promise<RouteResult> {
+  const inspectBlocked = assertNotInspectReadOnly(ctx);
+  if (inspectBlocked) return inspectBlocked;
   const parsed = BiometricCheckInSchema.safeParse(ctx.body);
   if (!parsed.success) {
     return { status: 400, body: { error: 'memberId and deviceId are required.' } };
@@ -1128,8 +1495,22 @@ export async function handleBiometricCheckIn(
     ? ctx.biometricSecretHeader[0]
     : ctx.biometricSecretHeader;
 
+  const db = deps?.db ?? getAdminDb();
+  const now = (deps?.now ?? (() => new Date()))();
+
+  const bioRate = await enforceRateLimit({
+    policy: RATE_LIMIT_POLICIES.biometricCheckin,
+    ip: ctx.ip || `device_${parsed.data.deviceId}`,
+    db,
+    store: deps?.rateLimitStore,
+    nowMs: now.getTime(),
+  });
+  if (!bioRate.allowed) {
+    return buildRateLimitExceededResponse(bioRate, 'Too many biometric check-in requests');
+  }
+
   let tenantId = parsed.data.tenantId;
-  if (expectedSecret && providedSecret === expectedSecret) {
+  if (verifyConstantTimeSecret(providedSecret, expectedSecret)) {
     if (!tenantId) {
       return { status: 400, body: { error: 'tenantId is required for hardware bridge calls.' } };
     }
@@ -1146,8 +1527,25 @@ export async function handleBiometricCheckIn(
     return { status: 400, body: { error: 'Target gym tenantId is required.' } };
   }
 
-  const db = deps?.db ?? getAdminDb();
-  const now = (deps?.now ?? (() => new Date()))();
+  const tenantSnap = await db.collection('tenants').doc(tenantId).get();
+  if (!tenantSnap.exists) {
+    return { status: 404, body: { error: 'Gym workspace not found.' } };
+  }
+  const tenant = tenantSnap.data() as Tenant;
+  if (isTenantAccessBlocked(tenant, now).blocked) {
+    return { status: 403, body: { error: 'Gym workspace is suspended or billing-expired.' } };
+  }
+  if (!hasProFeatureAccess(tenant, 'biometricBridge')) {
+    return {
+      status: 403,
+      body: {
+        error: 'Biometric turnstile sync is a Pro plan feature. Upgrade to enable hardware bridge check-ins.',
+        code: 'PRO_FEATURE_REQUIRED',
+        feature: 'biometricBridge',
+      },
+    };
+  }
+
   const tsNow = Timestamp.fromDate(now);
   const isoNow = now.toISOString();
   const todayIso = formatLocalDateIso(now);
@@ -1197,6 +1595,8 @@ export async function handleMemberFreezeRequest(
   if (error || !actor || !actor.tenantId) {
     return error ?? { status: 403, body: { error: 'Workspace authentication required.' } };
   }
+  const inspectBlocked = assertNotInspectReadOnly(ctx);
+  if (inspectBlocked) return inspectBlocked;
 
   const parsed = FreezeMemberSchema.safeParse(ctx.body);
   if (!parsed.success) {
@@ -1279,4 +1679,648 @@ export async function handleMemberFreezeRequest(
     },
   };
 }
+
+const UnfreezeMemberSchema = z.object({
+  memberId: z.string().trim().min(2).max(128).optional(),
+});
+
+export async function handleMemberUnfreezeRequest(
+  ctx: RouteContext,
+  deps?: OperationsRouteDeps,
+): Promise<RouteResult> {
+  const { actor, error } = await resolveActor(ctx.authHeader, deps);
+  if (error || !actor || !actor.tenantId) {
+    return error ?? { status: 403, body: { error: 'Workspace authentication required.' } };
+  }
+  const inspectBlocked = assertNotInspectReadOnly(ctx);
+  if (inspectBlocked) return inspectBlocked;
+
+  const parsed = UnfreezeMemberSchema.safeParse(ctx.body ?? {});
+  if (!parsed.success) {
+    return { status: 400, body: { error: 'Invalid unfreeze request payload.' } };
+  }
+
+  const db = deps?.db ?? getAdminDb();
+  const tenantId = actor.tenantId;
+  const now = (deps?.now ?? (() => new Date()))();
+  const isoNow = now.toISOString();
+
+  const tenantSnap = await db.collection('tenants').doc(tenantId).get();
+  if (!tenantSnap.exists || isTenantAccessBlocked(tenantSnap.data() as Tenant, now).blocked) {
+    return { status: 403, body: { error: 'Gym workspace is paused or expired.' } };
+  }
+
+  let targetMemberId = parsed.data.memberId;
+  if (actor.role === 'member') {
+    const member = await resolveMemberForActor(db, actor, tenantId);
+    if (!member) {
+      return { status: 404, body: { error: 'Member profile not linked to your account.' } };
+    }
+    targetMemberId = member.id;
+  } else if (!['owner', 'manager', 'receptionist', 'super_admin'].includes(actor.role)) {
+    return { status: 403, body: { error: 'Permission denied to unfreeze memberships.' } };
+  }
+
+  if (!targetMemberId) {
+    return { status: 400, body: { error: 'memberId is required.' } };
+  }
+
+  const memberRef = tenantSub(db, tenantId, 'members').doc(targetMemberId);
+  const memberSnap = await memberRef.get();
+  if (!memberSnap.exists) {
+    return { status: 404, body: { error: 'Member not found.' } };
+  }
+
+  await memberRef.update({
+    status: 'active',
+    freezeUntil: null,
+    frozenUntil: null,
+  });
+
+  return {
+    status: 200,
+    body: {
+      ok: true,
+      memberId: targetMemberId,
+      status: 'active',
+      resumedAt: isoNow,
+    },
+  };
+}
+
+const CreateStoreOrderSchema = z.object({
+  items: z
+    .array(
+      z.object({
+        itemId: z.string().trim().min(1).max(128),
+        name: z.string().trim().min(1).max(160),
+        variantLabel: z.string().trim().max(80).nullable().optional(),
+        qty: z.number().int().min(1).max(50),
+        unitPriceInr: z.number().min(1).max(500_000),
+      }),
+    )
+    .min(1)
+    .max(25),
+  paymentMethod: z.enum(['direct_upi', 'pay_at_desk']),
+  utrReference: z.string().trim().max(32).nullable().optional(),
+  notes: z.string().trim().max(240).nullable().optional(),
+});
+
+export async function handleCreateStoreOrder(
+  ctx: RouteContext,
+  deps?: OperationsRouteDeps,
+): Promise<RouteResult> {
+  const { actor, error } = await resolveActor(ctx.authHeader, deps);
+  if (error || !actor || !actor.tenantId) {
+    return error ?? { status: 403, body: { error: 'Gym member authentication required.' } };
+  }
+  const inspectBlocked = assertNotInspectReadOnly(ctx);
+  if (inspectBlocked) return inspectBlocked;
+
+  const parsed = CreateStoreOrderSchema.safeParse(ctx.body);
+  if (!parsed.success) {
+    return { status: 400, body: { error: 'Valid store cart items and payment method are required.' } };
+  }
+
+  const db = deps?.db ?? getAdminDb();
+  const tenantId = actor.tenantId;
+  const now = (deps?.now ?? (() => new Date()))();
+
+  const tenantSnap = await db.collection('tenants').doc(tenantId).get();
+  if (!tenantSnap.exists) {
+    return { status: 404, body: { error: 'Gym workspace not found.' } };
+  }
+  const tenant = tenantSnap.data() as Tenant;
+  if (isTenantAccessBlocked(tenant, now).blocked) {
+    return { status: 403, body: { error: 'Gym workspace is suspended or billing-expired.' } };
+  }
+  if (!hasProFeatureAccess(tenant, 'posStore')) {
+    return {
+      status: 403,
+      body: {
+        error: 'Gym Store & POS checkout is a Pro plan feature. Upgrade your gym subscription to enable online orders.',
+        code: 'PRO_FEATURE_REQUIRED',
+        feature: 'posStore',
+      },
+    };
+  }
+
+  const cleanUtr = parsed.data.utrReference?.trim() || null;
+  if (parsed.data.paymentMethod === 'direct_upi') {
+    if (!cleanUtr || !verifyUtrFormat(cleanUtr)) {
+      return {
+        status: 400,
+        body: { error: 'Please enter a valid 12-digit numeric UTR reference for Direct UPI orders.' },
+      };
+    }
+    const rate = await enforceRateLimit({
+      policy: RATE_LIMIT_POLICIES.utrSubmit,
+      userId: actor.uid,
+      ip: ctx.ip,
+      db,
+      store: deps?.rateLimitStore,
+      nowMs: now.getTime(),
+    });
+    if (!rate.allowed) {
+      return buildRateLimitExceededResponse(rate, 'Too many UTR attempts');
+    }
+  }
+
+  const isoNow = now.toISOString();
+  const tsNow = Timestamp.fromDate(now);
+
+  const member = await resolveMemberForActor(db, actor, tenantId);
+  const memberId = member?.id || actor.memberId || actor.uid;
+  const memberName = member?.name || actor.name || 'Member';
+  const memberPhone = member?.phone ?? null;
+  const orderCode = generateStoreOrderCode();
+  const orderId = `ord_${crypto.randomBytes(6).toString('hex')}`;
+
+  try {
+    let createdOrder: StoreOrder | null = null;
+    await db.runTransaction(async (tx) => {
+      // 1. Validate stock for every requested item
+      let computedSubtotal = 0;
+      const verifiedItems: StoreOrder['items'] = [];
+
+      for (const reqItem of parsed.data.items) {
+        const itemRef = tenantSub(db, tenantId, 'storeItems').doc(reqItem.itemId);
+        const itemSnap = await tx.get(itemRef);
+        if (!itemSnap.exists) {
+          throw new Error(`NOT_FOUND:${reqItem.name} is no longer available in the gym store.`);
+        }
+        const liveItem = itemSnap.data() as StoreItem;
+        if (!liveItem.isActive) {
+          throw new Error(`OUT_OF_STOCK:${liveItem.name} is currently unavailable.`);
+        }
+        if ((liveItem.stockQty ?? 0) < reqItem.qty) {
+          throw new Error(
+            `OUT_OF_STOCK:Only ${liveItem.stockQty ?? 0} left for ${liveItem.name}.`,
+          );
+        }
+        const unitPrice = Number(liveItem.priceInr) || reqItem.unitPriceInr;
+        computedSubtotal += unitPrice * reqItem.qty;
+        verifiedItems.push({
+          itemId: reqItem.itemId,
+          name: liveItem.name,
+          variantLabel: liveItem.variantLabel ?? reqItem.variantLabel ?? null,
+          qty: reqItem.qty,
+          unitPriceInr: unitPrice,
+        });
+      }
+
+      // 2. If Direct UPI, atomically lock the 12-digit UTR in tenants/{tenantId}/utrLocks/{utr}
+      if (parsed.data.paymentMethod === 'direct_upi' && cleanUtr) {
+        const utrLockRef = tenantSub(db, tenantId, 'utrLocks').doc(cleanUtr);
+        const utrLockSnap = await tx.get(utrLockRef);
+        if (utrLockSnap.exists) {
+          throw new Error(
+            'DUPLICATE_UTR:This 12-digit UTR has already been submitted for another payment or store order.',
+          );
+        }
+        tx.set(utrLockRef, {
+          utr: cleanUtr,
+          orderId,
+          orderType: 'store_order',
+          memberId,
+          submittedByUid: actor.uid,
+          submittedAt: tsNow,
+        });
+      }
+
+      const paymentStatus =
+        parsed.data.paymentMethod === 'direct_upi' ? 'pending_verification' : 'pay_at_desk';
+
+      const orderDocData = {
+        tenantId,
+        orderCode,
+        memberId,
+        memberUid: actor.uid,
+        memberName,
+        memberPhone,
+        items: verifiedItems,
+        subtotalInr: computedSubtotal,
+        paymentMethod: parsed.data.paymentMethod,
+        paymentStatus: paymentStatus as StoreOrder['paymentStatus'],
+        fulfillmentStatus: 'placed' as const,
+        utrReference: cleanUtr,
+        notes: parsed.data.notes ? sanitizePlainText(parsed.data.notes, 240) : null,
+        createdAt: tsNow,
+        updatedAt: tsNow,
+      };
+
+      const orderRef = tenantSub(db, tenantId, 'storeOrders').doc(orderId);
+      tx.set(orderRef, orderDocData);
+
+      createdOrder = {
+        id: orderId,
+        ...orderDocData,
+        createdAt: isoNow,
+        updatedAt: isoNow,
+      };
+    });
+
+    return {
+      status: 201,
+      body: {
+        ok: true,
+        order: createdOrder,
+      },
+    };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Unable to create store order.';
+    if (msg.startsWith('DUPLICATE_UTR:')) {
+      return { status: 409, body: { error: msg.replace('DUPLICATE_UTR:', '') } };
+    }
+    if (msg.startsWith('OUT_OF_STOCK:') || msg.startsWith('NOT_FOUND:')) {
+      return {
+        status: 400,
+        body: { error: msg.replace(/^(OUT_OF_STOCK|NOT_FOUND):/, '') },
+      };
+    }
+    return { status: 400, body: { error: msg } };
+  }
+}
+
+const ReviewStoreOrderSchema = z.object({
+  orderId: z.string().trim().min(2).max(128),
+  action: z.enum(['approve_upi', 'reject_upi', 'mark_ready', 'complete_pickup', 'cancel']),
+  rejectionReason: z.string().trim().max(240).optional(),
+});
+
+export async function handleOwnerReviewStoreOrder(
+  ctx: RouteContext,
+  deps?: OperationsRouteDeps,
+): Promise<RouteResult> {
+  const { actor, error } = await resolveActor(ctx.authHeader, deps);
+  if (error || !actor || !actor.tenantId) {
+    return error ?? { status: 403, body: { error: 'Staff authentication required.' } };
+  }
+  const inspectBlocked = assertNotInspectReadOnly(ctx);
+  if (inspectBlocked) return inspectBlocked;
+  if (!['owner', 'manager', 'receptionist', 'super_admin'].includes(actor.role)) {
+    return { status: 403, body: { error: 'Only gym staff can review or fulfill store orders.' } };
+  }
+
+  const parsed = ReviewStoreOrderSchema.safeParse(ctx.body);
+  if (!parsed.success) {
+    return { status: 400, body: { error: 'Valid orderId and action are required.' } };
+  }
+
+  const db = deps?.db ?? getAdminDb();
+  const tenantId = actor.tenantId;
+  const now = (deps?.now ?? (() => new Date()))();
+  const isoNow = now.toISOString();
+  const tsNow = Timestamp.fromDate(now);
+
+  const tenantSnap = await db.collection('tenants').doc(tenantId).get();
+  if (!tenantSnap.exists) {
+    return { status: 404, body: { error: 'Gym workspace not found.' } };
+  }
+  const tenant = tenantSnap.data() as Tenant;
+  if (isTenantAccessBlocked(tenant, now).blocked) {
+    return { status: 403, body: { error: 'Gym workspace is suspended or billing-expired.' } };
+  }
+  if (!hasProFeatureAccess(tenant, 'posStore')) {
+    return {
+      status: 403,
+      body: {
+        error: 'Gym Store & POS fulfillment is a Pro plan feature.',
+        code: 'PRO_FEATURE_REQUIRED',
+        feature: 'posStore',
+      },
+    };
+  }
+
+  try {
+    const txOutcome = await db.runTransaction(async (tx) => {
+      const orderRef = tenantSub(db, tenantId, 'storeOrders').doc(parsed.data.orderId);
+      const orderSnap = await tx.get(orderRef);
+      if (!orderSnap.exists) {
+        throw new Error('NOT_FOUND:Store order not found.');
+      }
+      const order = orderSnap.data() as StoreOrder & { stockDeducted?: boolean };
+
+      if (parsed.data.action === 'approve_upi' && order.paymentStatus === 'paid') {
+        return {
+          alreadyReviewed: true,
+          paymentStatus: order.paymentStatus,
+          fulfillmentStatus: order.fulfillmentStatus,
+          amountInr: Number(order.subtotalInr) || 0,
+          utr: order.utrReference ?? null,
+          rejectionReason: null,
+        };
+      }
+      if (parsed.data.action === 'reject_upi' && order.paymentStatus === 'rejected') {
+        return {
+          alreadyReviewed: true,
+          paymentStatus: order.paymentStatus,
+          fulfillmentStatus: order.fulfillmentStatus,
+          amountInr: Number(order.subtotalInr) || 0,
+          utr: order.utrReference ?? null,
+          rejectionReason: order.rejectionReason ?? null,
+        };
+      }
+      if (
+        parsed.data.action === 'complete_pickup' &&
+        order.fulfillmentStatus === 'completed' &&
+        order.paymentStatus === 'paid'
+      ) {
+        return {
+          alreadyReviewed: true,
+          paymentStatus: order.paymentStatus,
+          fulfillmentStatus: order.fulfillmentStatus,
+          amountInr: Number(order.subtotalInr) || 0,
+          utr: order.utrReference ?? null,
+          rejectionReason: null,
+        };
+      }
+      if (parsed.data.action === 'approve_upi' && order.paymentStatus === 'rejected') {
+        throw new Error('CONFLICT:Rejected store orders cannot be approved.');
+      }
+      if (parsed.data.action === 'reject_upi' && order.paymentStatus === 'paid') {
+        throw new Error('CONFLICT:Paid store orders cannot be marked rejected.');
+      }
+
+      let nextPaymentStatus = order.paymentStatus;
+      let nextFulfillmentStatus = order.fulfillmentStatus;
+      let shouldDeductStock = false;
+      let cleanRejectionReason: string | null = null;
+
+      switch (parsed.data.action) {
+        case 'approve_upi':
+          nextPaymentStatus = 'paid';
+          nextFulfillmentStatus = 'ready_for_pickup';
+          shouldDeductStock = !order.stockDeducted;
+          break;
+        case 'reject_upi':
+          nextPaymentStatus = 'rejected';
+          nextFulfillmentStatus = 'cancelled';
+          cleanRejectionReason =
+            sanitizePlainText(parsed.data.rejectionReason || '', 240) ||
+            'UTR could not be matched in bank statement.';
+          break;
+        case 'mark_ready':
+          nextFulfillmentStatus = 'ready_for_pickup';
+          break;
+        case 'complete_pickup':
+          nextPaymentStatus = 'paid';
+          nextFulfillmentStatus = 'completed';
+          shouldDeductStock = !order.stockDeducted;
+          break;
+        case 'cancel':
+          nextFulfillmentStatus = 'cancelled';
+          break;
+      }
+
+      // All reads MUST precede writes in Firestore transactions
+      const itemUpdates: Array<{
+        ref: FirebaseFirestore.DocumentReference;
+        nextQty: number;
+      }> = [];
+      if (shouldDeductStock) {
+        for (const line of order.items) {
+          const itemRef = tenantSub(db, tenantId, 'storeItems').doc(line.itemId);
+          const itemSnap = await tx.get(itemRef);
+          if (itemSnap.exists) {
+            const liveItem = itemSnap.data() as StoreItem;
+            itemUpdates.push({
+              ref: itemRef,
+              nextQty: Math.max(0, (liveItem.stockQty ?? 0) - line.qty),
+            });
+          }
+        }
+      }
+
+      const utrRefStr = order.utrReference?.trim() || null;
+      const shouldTouchLock =
+        Boolean(utrRefStr) &&
+        (parsed.data.action === 'approve_upi' || parsed.data.action === 'reject_upi');
+      const lockRef = shouldTouchLock && utrRefStr
+        ? tenantSub(db, tenantId, 'utrLocks').doc(utrRefStr)
+        : null;
+      const lockSnap = lockRef ? await tx.get(lockRef) : null;
+      const prevLock = lockSnap?.exists ? (lockSnap.data() as Record<string, unknown>) : undefined;
+
+      for (const upd of itemUpdates) {
+        tx.update(upd.ref, {
+          stockQty: upd.nextQty,
+          updatedAt: tsNow,
+        });
+      }
+
+      const verifiedAmount = Number(order.subtotalInr) || 0;
+      const isMoneyVerification =
+        parsed.data.action === 'approve_upi' ||
+        parsed.data.action === 'reject_upi' ||
+        parsed.data.action === 'complete_pickup';
+
+      if (lockRef && utrRefStr) {
+        tx.set(lockRef, {
+          utr: utrRefStr,
+          orderId: parsed.data.orderId,
+          paymentId: parsed.data.orderId,
+          orderType: 'store_order',
+          tenantId,
+          memberId: order.memberId,
+          lockedByUid:
+            (typeof prevLock?.lockedByUid === 'string' && prevLock.lockedByUid) ||
+            order.memberUid,
+          status: parsed.data.action === 'approve_upi' ? 'approved' : 'rejected',
+          amount: verifiedAmount,
+          verifiedBy: actor.uid,
+          verifiedByEmail: actor.email,
+          verifiedAt: isoNow,
+          ...(cleanRejectionReason ? { rejectionReason: cleanRejectionReason } : {}),
+          submittedAt: prevLock?.submittedAt ?? tsNow,
+          createdAt: (typeof prevLock?.createdAt === 'string' && prevLock.createdAt) || isoNow,
+        });
+      }
+
+      tx.update(orderRef, {
+        paymentStatus: nextPaymentStatus,
+        fulfillmentStatus: nextFulfillmentStatus,
+        ...(shouldDeductStock ? { stockDeducted: true } : {}),
+        ...(isMoneyVerification
+          ? {
+              verifiedBy: actor.uid,
+              verifiedByEmail: actor.email,
+              verifiedByName: actor.name ?? actor.email,
+              verifiedAt: isoNow,
+              verifiedAmount,
+              rejectionReason: cleanRejectionReason,
+            }
+          : {}),
+        updatedAt: tsNow,
+      });
+
+      return {
+        alreadyReviewed: false,
+        paymentStatus: nextPaymentStatus,
+        fulfillmentStatus: nextFulfillmentStatus,
+        amountInr: verifiedAmount,
+        utr: utrRefStr,
+        rejectionReason: cleanRejectionReason,
+      };
+    });
+
+    if (!txOutcome.alreadyReviewed) {
+      await writeAuditLog(
+        {
+          actorUid: actor.uid,
+          actorEmail: actor.email,
+          actorRole: actor.role,
+          action: `STORE_ORDER_${parsed.data.action.toUpperCase()}`,
+          targetTenantId: tenantId,
+          targetEntityId: parsed.data.orderId,
+          details: {
+            paymentStatus: txOutcome.paymentStatus,
+            fulfillmentStatus: txOutcome.fulfillmentStatus,
+            amountInr: txOutcome.amountInr,
+            utr: txOutcome.utr,
+            verifiedBy: actor.uid,
+            verifiedByEmail: actor.email,
+            verifiedAt: isoNow,
+            ...(txOutcome.rejectionReason
+              ? { rejectionReason: txOutcome.rejectionReason }
+              : {}),
+          },
+          ip: ctx.ip ?? null,
+        },
+        { db, now },
+      );
+    }
+
+    return {
+      status: 200,
+      body: {
+        ok: true,
+        orderId: parsed.data.orderId,
+        ...txOutcome,
+      },
+    };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Unable to update store order.';
+    if (msg.startsWith('NOT_FOUND:')) {
+      return { status: 404, body: { error: msg.replace('NOT_FOUND:', '') } };
+    }
+    if (msg.startsWith('CONFLICT:')) {
+      return { status: 409, body: { error: msg.replace('CONFLICT:', '') } };
+    }
+    return { status: 400, body: { error: msg } };
+  }
+}
+
+const MemberCancelStoreOrderSchema = z.object({
+  orderId: z.string().trim().min(2).max(128),
+});
+
+export async function handleMemberCancelStoreOrder(
+  ctx: RouteContext,
+  deps?: OperationsRouteDeps,
+): Promise<RouteResult> {
+  const { actor, error } = await resolveActor(ctx.authHeader, deps);
+  if (error || !actor || !actor.tenantId) {
+    return error ?? { status: 403, body: { error: 'Gym member authentication required.' } };
+  }
+  const inspectBlocked = assertNotInspectReadOnly(ctx);
+  if (inspectBlocked) return inspectBlocked;
+
+  const parsed = MemberCancelStoreOrderSchema.safeParse(ctx.body);
+  if (!parsed.success) {
+    return { status: 400, body: { error: 'Valid orderId is required.' } };
+  }
+
+  const db = deps?.db ?? getAdminDb();
+  const tenantId = actor.tenantId;
+  const now = (deps?.now ?? (() => new Date()))();
+  const tsNow = Timestamp.fromDate(now);
+  const isoNow = now.toISOString();
+
+  const tenantSnap = await db.collection('tenants').doc(tenantId).get();
+  if (!tenantSnap.exists) {
+    return { status: 404, body: { error: 'Gym workspace not found.' } };
+  }
+  const tenant = tenantSnap.data() as Tenant;
+  if (isTenantAccessBlocked(tenant, now).blocked) {
+    return { status: 403, body: { error: 'Gym workspace is suspended or billing-expired.' } };
+  }
+  if (!hasProFeatureAccess(tenant, 'posStore')) {
+    return {
+      status: 403,
+      body: {
+        error: 'Gym Store & POS checkout is a Pro plan feature.',
+        code: 'PRO_FEATURE_REQUIRED',
+        feature: 'posStore',
+      },
+    };
+  }
+  const member = await resolveMemberForActor(db, actor, tenantId);
+  const memberId = member?.id || actor.memberId || null;
+
+  try {
+    const outcome = await db.runTransaction(async (tx) => {
+      const orderRef = tenantSub(db, tenantId, 'storeOrders').doc(parsed.data.orderId);
+      const orderSnap = await tx.get(orderRef);
+      if (!orderSnap.exists) {
+        throw new Error('NOT_FOUND:Store order not found.');
+      }
+      const order = orderSnap.data() as StoreOrder;
+      const isOwnerOfOrder =
+        order.memberUid === actor.uid ||
+        (Boolean(memberId) && order.memberId === memberId);
+      if (!isOwnerOfOrder && actor.role === 'member') {
+        throw new Error('FORBIDDEN:You can only cancel your own store orders.');
+      }
+
+      if (order.fulfillmentStatus === 'cancelled') {
+        return { alreadyCancelled: true, orderCode: order.orderCode };
+      }
+      if (order.fulfillmentStatus === 'completed' || order.paymentStatus === 'paid') {
+        throw new Error('CONFLICT:Paid or picked-up orders cannot be self-cancelled.');
+      }
+
+      tx.update(orderRef, {
+        fulfillmentStatus: 'cancelled',
+        updatedAt: tsNow,
+      });
+
+      return { alreadyCancelled: false, orderCode: order.orderCode };
+    });
+
+    if (!outcome.alreadyCancelled) {
+      await writeAuditLog(
+        {
+          actorUid: actor.uid,
+          actorEmail: actor.email,
+          actorRole: actor.role,
+          action: 'MEMBER_STORE_ORDER_CANCELLED',
+          targetTenantId: tenantId,
+          targetEntityId: parsed.data.orderId,
+          details: { orderCode: outcome.orderCode, cancelledAt: isoNow },
+          ip: ctx.ip ?? null,
+        },
+        { db, now },
+      );
+    }
+
+    return {
+      status: 200,
+      body: { ok: true, orderId: parsed.data.orderId, fulfillmentStatus: 'cancelled', ...outcome },
+    };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Unable to cancel store order.';
+    if (msg.startsWith('NOT_FOUND:')) {
+      return { status: 404, body: { error: msg.replace('NOT_FOUND:', '') } };
+    }
+    if (msg.startsWith('FORBIDDEN:')) {
+      return { status: 403, body: { error: msg.replace('FORBIDDEN:', '') } };
+    }
+    if (msg.startsWith('CONFLICT:')) {
+      return { status: 409, body: { error: msg.replace('CONFLICT:', '') } };
+    }
+    return { status: 400, body: { error: msg } };
+  }
+}
+
 

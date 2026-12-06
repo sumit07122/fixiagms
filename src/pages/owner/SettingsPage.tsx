@@ -19,6 +19,8 @@ import {
 import { useAuth } from '../../context/AuthContext';
 import type { OwnerOutletContext } from './OwnerLayout';
 import { ClubLocationPicker } from '../../components/maps/ClubLocationPicker';
+import { ProFeatureGateCard } from '../../components/billing/ProFeatureGateCard';
+import { hasProFeatureAccess } from '../../utils/tenant';
 import {
   ActionButton,
   FormField,
@@ -33,13 +35,16 @@ const INPUT_CLASS =
   'w-full h-10 rounded-xl bg-white dark:bg-[#0A0C10] border border-black/10 dark:border-white/10 px-3.5 text-sm text-[#0A0C10] dark:text-[#F5F7F5] focus:outline-none focus:border-[#82CB15] transition-colors';
 
 export function SettingsPage() {
-  const { tenant } = useAuth();
+  const { tenant, realRole } = useAuth();
   const toast = useToast();
   const {
     trainerInvites,
+    branches,
     updateTenantSettings,
     createTrainerInvite,
     revokeTrainerInvite,
+    addBranch,
+    deleteBranch,
   } = useOutletContext<OwnerOutletContext>();
 
   const [name, setName] = useState('');
@@ -56,6 +61,7 @@ export function SettingsPage() {
   const [lng, setLng] = useState<number | null>(null);
   const [geofenceRadiusMeters, setGeofenceRadiusMeters] = useState<number>(100);
   const [geofenceAutoPrompt, setGeofenceAutoPrompt] = useState<boolean>(true);
+  const [geofenceAttendance, setGeofenceAttendance] = useState<boolean>(true);
 
   // Tax & Invoicing
   const [taxLabel, setTaxLabel] = useState('GST');
@@ -84,6 +90,13 @@ export function SettingsPage() {
   const [inviteRole, setInviteRole] = useState<'trainer' | 'manager' | 'receptionist'>('trainer');
   const [creatingInvite, setCreatingInvite] = useState(false);
 
+  // Branch form
+  const [branchName, setBranchName] = useState('');
+  const [branchCity, setBranchCity] = useState('');
+  const [branchAddress, setBranchAddress] = useState('');
+  const [addingBranch, setAddingBranch] = useState(false);
+  const canUseMultiBranch = hasProFeatureAccess(tenant, 'multiBranch');
+
   useEffect(() => {
     if (!tenant) return;
     setName(tenant.name || '');
@@ -100,6 +113,7 @@ export function SettingsPage() {
       typeof tenant.geofenceRadiusMeters === 'number' ? tenant.geofenceRadiusMeters : 100,
     );
     setGeofenceAutoPrompt(tenant.geofenceAutoPrompt !== false);
+    setGeofenceAttendance(tenant.featureFlags?.geofenceAttendance !== false);
     setTaxLabel(tenant.taxLabel || 'GST');
     setTaxNumber(tenant.taxNumber || '');
     setTaxRate(typeof tenant.taxRate === 'number' ? tenant.taxRate : 0);
@@ -140,6 +154,7 @@ export function SettingsPage() {
         locationUpdatedAt: lat !== null && lng !== null ? new Date().toISOString() : null,
         geofenceRadiusMeters,
         geofenceAutoPrompt,
+        geofenceAttendance,
         taxLabel,
         taxNumber,
         taxRate,
@@ -401,17 +416,38 @@ export function SettingsPage() {
               </div>
             </div>
 
-            <label className="flex items-center gap-2.5 text-xs font-medium cursor-pointer pt-1">
-              <input
-                type="checkbox"
-                checked={geofenceAutoPrompt}
-                onChange={(e) => setGeofenceAutoPrompt(e.target.checked)}
-                className="h-4 w-4 accent-[#82CB15] rounded"
-              />
-              <span>
-                Enable GPS Geofence Verification on Member Pass (members verify distance before self check-in)
-              </span>
-            </label>
+            <div className="space-y-2 pt-1">
+              <label className="flex items-start gap-2.5 text-xs font-medium cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={geofenceAttendance}
+                  onChange={(e) => setGeofenceAttendance(e.target.checked)}
+                  className="mt-0.5 h-4 w-4 accent-[#82CB15] rounded"
+                />
+                <span>
+                  <strong className="font-semibold text-[#0A0C10] dark:text-[#F5F7F5]">
+                    Require GPS Geofence for Member Self Check-In (Optional)
+                  </strong>
+                  <span className="block text-[11px] text-[#525E56] dark:text-[#9AA39C] mt-0.5">
+                    When unchecked, members check in via Digital Pass or reception desk without browser location tracking.
+                  </span>
+                </span>
+              </label>
+
+              {geofenceAttendance && (
+                <label className="flex items-center gap-2.5 text-xs font-medium cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={geofenceAutoPrompt}
+                    onChange={(e) => setGeofenceAutoPrompt(e.target.checked)}
+                    className="h-4 w-4 accent-[#82CB15] rounded"
+                  />
+                  <span>
+                    Prompt members to confirm check-out when GPS detects they left the club zone
+                  </span>
+                </label>
+              )}
+            </div>
           </div>
         </SolidPanel>
 
@@ -702,6 +738,139 @@ export function SettingsPage() {
           </div>
         )}
       </SolidPanel>
+
+      {/* Multi-Branch Management (Pro Plan) */}
+      {canUseMultiBranch ? (
+        <SolidPanel className="p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <Building2 className="h-4 w-4 text-[#82CB15]" />
+              <div>
+                <h3 className="font-display text-base font-bold">Gym Branches</h3>
+                <p className="text-xs text-[#525E56] dark:text-[#9AA39C]">
+                  Manage multiple gym locations and branch check-in zones ({branches.length} /{' '}
+                  {tenant?.branchCountAllowed ?? 1} quota).
+                </p>
+              </div>
+            </div>
+            <StatusBadge label={`${branches.length} Active`} tone="lime" />
+          </div>
+
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              setAddingBranch(true);
+              void addBranch({
+                name: branchName,
+                city: branchCity,
+                address: branchAddress,
+                geofenceRadiusMeters,
+              })
+                .then((created) => {
+                  setBranchName('');
+                  setBranchCity('');
+                  setBranchAddress('');
+                  toast.success(`Added branch ${created.name}.`);
+                })
+                .catch((err) =>
+                  toast.error(err instanceof Error ? err.message : 'Unable to create branch.'),
+                )
+                .finally(() => setAddingBranch(false));
+            }}
+            className="grid grid-cols-1 sm:grid-cols-4 gap-3 items-end"
+          >
+            <FormField label="Branch Name" htmlFor="branch-name">
+              <input
+                id="branch-name"
+                type="text"
+                required
+                value={branchName}
+                onChange={(e) => setBranchName(e.target.value)}
+                placeholder="Indiranagar Annex"
+                className={INPUT_CLASS}
+              />
+            </FormField>
+            <FormField label="City" htmlFor="branch-city">
+              <input
+                id="branch-city"
+                type="text"
+                required
+                value={branchCity}
+                onChange={(e) => setBranchCity(e.target.value)}
+                placeholder="Bengaluru"
+                className={INPUT_CLASS}
+              />
+            </FormField>
+            <FormField label="Address (Optional)" htmlFor="branch-addr">
+              <input
+                id="branch-addr"
+                type="text"
+                value={branchAddress}
+                onChange={(e) => setBranchAddress(e.target.value)}
+                placeholder="12th Main Road"
+                className={INPUT_CLASS}
+              />
+            </FormField>
+            <ActionButton
+              type="submit"
+              variant="primary"
+              size="md"
+              disabled={addingBranch}
+              icon={addingBranch ? Loader2 : Building2}
+            >
+              Add Branch
+            </ActionButton>
+          </form>
+
+          {branches.length > 0 && (
+            <div className="divide-y divide-black/6 dark:divide-white/6 rounded-xl border border-black/8 dark:border-white/8 overflow-hidden">
+              {branches.map((branch) => (
+                <div
+                  key={branch.id}
+                  className="p-3.5 flex flex-wrap items-center justify-between gap-3"
+                >
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <span className="text-sm font-bold text-[#0A0C10] dark:text-[#F5F7F5]">
+                        {branch.name}
+                      </span>
+                      {branch.isDefault && <StatusBadge label="Primary" tone="green" />}
+                    </div>
+                    <p className="text-xs text-[#525E56] dark:text-[#9AA39C] mt-0.5">
+                      {branch.city}
+                      {branch.address ? ` · ${branch.address}` : ''}
+                    </p>
+                  </div>
+                  {!branch.isDefault && (
+                    <ActionButton
+                      variant="ghost"
+                      size="sm"
+                      icon={Trash2}
+                      onClick={() =>
+                        void deleteBranch(branch.id)
+                          .then(() => toast.info(`Removed branch ${branch.name}.`))
+                          .catch((err) =>
+                            toast.error(
+                              err instanceof Error ? err.message : 'Unable to remove branch.',
+                            ),
+                          )
+                      }
+                    >
+                      Remove
+                    </ActionButton>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </SolidPanel>
+      ) : (
+        <ProFeatureGateCard
+          feature="multiBranch"
+          canUpgrade={realRole === 'owner' || realRole === 'super_admin'}
+          currentPlanLabel={tenant?.saasPlan === 'starter' ? 'Starter Plan' : 'Current Plan'}
+        />
+      )}
     </div>
   );
 }

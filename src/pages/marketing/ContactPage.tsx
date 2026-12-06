@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from 'react';
+import { Link } from 'react-router-dom';
 import { addDoc, collection, serverTimestamp } from 'firebase/firestore';
-import { CheckCircle2, Loader2, Mail, Phone, Send } from 'lucide-react';
-import { WhatsAppIcon } from '../../components/WhatsAppIcon';
+import { AlertTriangle, CheckCircle2, Loader2, Send } from 'lucide-react';
 import { db } from '../../lib/firebase';
 
 export function ContactPage() {
@@ -76,102 +76,118 @@ export function ContactPage() {
   };
 
   return (
-    <section className="py-16 sm:py-24 bg-[#EEF2EF] dark:bg-[#080B0A]">
-      <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 grid grid-cols-1 lg:grid-cols-12 gap-10 items-start">
-        {/* Left Info Column */}
-        <div className="lg:col-span-5 space-y-6">
+    <section className="py-16 sm:py-24 bg-[#F4F5F2] dark:bg-[#080A09] text-[#0B0D0C] dark:text-[#F4F6F4]">
+      <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 grid grid-cols-1 lg:grid-cols-12 gap-12 items-start">
+        {/* Left Editorial Column */}
+        <div className="lg:col-span-5 space-y-8">
           <div className="space-y-3">
-            <p className="text-xs font-semibold text-[#4D7C0F] dark:text-[#82CB15]">
-              Onboarding &amp; Support
+            <p className="font-mono text-xs font-semibold text-[#446E0B] dark:text-[#82CB15]">
+              Onboarding &amp; Migration Desk
             </p>
-            <h1 className="text-3xl sm:text-4xl font-extrabold tracking-[-0.03em] text-[#0A0C10] dark:text-[#F5F7F5]">
-              Talk to the Fixia GymOS team.
+            <h1 className="font-display text-3xl sm:text-4xl font-extrabold tracking-[-0.03em]">
+              Speak with our onboarding team.
             </h1>
-            <p className="text-sm sm:text-base text-[#525E56] dark:text-[#9AA39C] leading-relaxed">
-              Need a 10-minute walkthrough, CSV member import help, or direct UPI setup? Leave your
-              details and we will call back the same day.
+            <p className="text-sm sm:text-base text-[#525B55] dark:text-[#939D96] leading-relaxed">
+              Need a 10-minute walkthrough, Excel/CSV member import assistance, or direct UPI
+              setup? Leave your club details and we will call back the same day.
             </p>
           </div>
 
-          <div className="space-y-3">
-            <a
-              href="mailto:support@fixia.in"
-              className="flex items-center gap-3.5 rounded-2xl solid-surface p-4 hover:border-[#82CB15]/60 transition-colors"
-            >
-              <span className="h-10 w-10 rounded-xl bg-[#82CB15]/15 text-[#4D7C0F] dark:text-[#82CB15] flex items-center justify-center shrink-0">
-                <Mail className="h-5 w-5" />
-              </span>
-              <div>
-                <p className="text-xs text-zinc-500 dark:text-[#9AA39C]">Email Support</p>
-                <p className="text-sm font-semibold text-zinc-950 dark:text-[#F5F7F5]">
-                  support@fixia.in
-                </p>
-              </div>
-            </a>
+          <div className="divide-y divide-black/[0.09] dark:divide-white/[0.09] border-y border-black/[0.09] dark:border-white/[0.09] text-sm">
+            <div className="py-4 flex items-baseline justify-between gap-4">
+              <span className="text-xs text-[#525B55] dark:text-[#939D96]">Email Desk</span>
+              <a
+                href="mailto:support@fixia.in"
+                className="font-mono font-semibold hover:text-[#446E0B] dark:hover:text-[#82CB15] underline-offset-4 hover:underline"
+              >
+                support@fixia.in
+              </a>
+            </div>
 
-            <a
-              href="tel:+917017936338"
-              className="flex items-center gap-3.5 rounded-2xl solid-surface p-4 hover:border-[#82CB15]/60 transition-colors"
-            >
-              <span className="h-10 w-10 rounded-xl bg-[#82CB15]/15 text-[#4D7C0F] dark:text-[#82CB15] flex items-center justify-center shrink-0">
-                <Phone className="h-5 w-5" />
-              </span>
-              <div>
-                <p className="text-xs text-zinc-500 dark:text-[#9AA39C]">Call Onboarding Desk</p>
-                <p className="text-sm font-semibold font-mono text-zinc-950 dark:text-[#F5F7F5]">
-                  +91 70179 36338
-                </p>
-              </div>
-            </a>
+            <div className="py-4 flex items-baseline justify-between gap-4">
+              <span className="text-xs text-[#525B55] dark:text-[#939D96]">Direct Phone</span>
+              <a
+                href="tel:+917017936338"
+                className="font-mono font-semibold tabular-nums hover:text-[#446E0B] dark:hover:text-[#82CB15] underline-offset-4 hover:underline"
+              >
+                +91 70179 36338
+              </a>
+            </div>
 
-            <a
-              href="https://wa.me/917017936338?text=Hi%20Fixia%20GMS%20team%2C%20I%20would%20like%20help%20onboarding%20my%20gym."
-              target="_blank"
-              rel="noreferrer"
-              className="flex items-center gap-3.5 rounded-2xl border border-[#20D477]/35 bg-[#20D477]/10 p-4 hover:border-[#20D477] transition-colors"
-            >
-              <span className="h-10 w-10 rounded-xl bg-[#20D477] text-[#080B0A] flex items-center justify-center shrink-0">
-                <WhatsAppIcon className="h-5 w-5" />
-              </span>
-              <div>
-                <p className="text-xs text-[#0F8A4B] dark:text-[#20D477] font-medium">
-                  Fastest Response on WhatsApp
-                </p>
-                <p className="text-sm font-semibold text-zinc-950 dark:text-[#F5F7F5]">
-                  Chat +91 70179 36338 for a 10-min Demo
-                </p>
-              </div>
-            </a>
+            <div className="py-4 flex items-baseline justify-between gap-4">
+              <span className="text-xs text-[#525B55] dark:text-[#939D96]">WhatsApp Demo</span>
+              <a
+                href="https://wa.me/917017936338?text=Hi%20Fixia%20GMS%20team%2C%20I%20would%20like%20help%20onboarding%20my%20gym."
+                target="_blank"
+                rel="noreferrer"
+                className="font-semibold text-[#15803D] dark:text-[#20D477] underline-offset-4 hover:underline"
+              >
+                Chat +91 70179 36338 →
+              </a>
+            </div>
+          </div>
+
+          <div
+            data-testid="contact-legal-placeholders"
+            className="rounded-xl border border-amber-500/35 bg-amber-500/10 p-4 space-y-2 text-xs leading-relaxed text-amber-950 dark:text-amber-200"
+          >
+            <div className="flex items-center gap-2 font-semibold">
+              <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+              <span>Corporate &amp; DPDP Grievance Placeholders</span>
+            </div>
+            <p>
+              <strong>Legal Entity:</strong>{' '}
+              <span className="font-mono">[PLACEHOLDER: REGISTERED LEGAL ENTITY NAME]</span>
+            </p>
+            <p>
+              <strong>Registered Office:</strong>{' '}
+              <span className="font-mono">[PLACEHOLDER: STREET ADDRESS, CITY, STATE, PIN]</span>
+            </p>
+            <p>
+              <strong>DPDP Grievance Officer:</strong>{' '}
+              <span className="font-mono">[PLACEHOLDER: OFFICER NAME &amp; GRIEVANCE EMAIL]</span>
+            </p>
+            <p>
+              <strong>Support Hours:</strong>{' '}
+              <span className="font-mono">[PLACEHOLDER: MON–SAT 9:00 AM – 7:00 PM IST]</span>
+            </p>
+            <div className="pt-1 flex flex-wrap gap-3 font-semibold">
+              <Link to="/privacy" className="underline">
+                Privacy Policy
+              </Link>
+              <Link to="/terms" className="underline">
+                Terms
+              </Link>
+              <Link to="/refund-policy" className="underline">
+                Refund Policy
+              </Link>
+            </div>
           </div>
         </div>
 
         {/* Right Form Column */}
-        <div className="lg:col-span-7 rounded-2xl solid-surface p-6 sm:p-8 shadow-sm">
+        <div className="lg:col-span-7 rounded-2xl border border-black/[0.1] dark:border-white/[0.1] bg-white dark:bg-[#0D110F] p-6 sm:p-8">
           {submitted ? (
             <div className="py-10 text-center space-y-4">
-              <div className="mx-auto h-12 w-12 rounded-2xl bg-[#82cb15]/15 text-[#65a30d] dark:text-[#82cb15] flex items-center justify-center">
-                <CheckCircle2 className="h-6 w-6" />
+              <div className="mx-auto h-11 w-11 rounded-lg bg-[#82CB15]/15 text-[#446E0B] dark:text-[#82CB15] flex items-center justify-center">
+                <CheckCircle2 className="h-5 w-5" />
               </div>
-              <h2 className="text-2xl font-bold text-zinc-950 dark:text-white">
-                Request received!
-              </h2>
-              <p className="text-sm text-zinc-600 dark:text-zinc-400 max-w-md mx-auto">
-                Our Fixia GMS onboarding specialist has received your gym details and will reach out
-                shortly on your phone or email.
+              <h2 className="font-display text-2xl font-bold">Request received</h2>
+              <p className="text-sm text-[#525B55] dark:text-[#939D96] max-w-md mx-auto">
+                Our onboarding specialist has received your club details and will reach out shortly
+                on your phone or email.
               </p>
               <button
                 type="button"
                 onClick={() => setSubmitted(false)}
-                className="text-sm font-semibold text-[#65a30d] dark:text-[#82cb15] hover:underline cursor-pointer"
+                className="text-xs font-semibold text-[#446E0B] dark:text-[#82CB15] hover:underline cursor-pointer"
               >
-                Send another message
+                Submit another inquiry
               </button>
             </div>
           ) : (
             <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
-              <h2 className="text-xl font-bold text-zinc-950 dark:text-white">
-                Request Assisted Setup or Demo
-              </h2>
+              <h2 className="font-display text-xl font-bold">Request Assisted Setup or Demo</h2>
 
               {error && (
                 <div
@@ -184,7 +200,7 @@ export function ContactPage() {
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div className="space-y-1.5">
-                  <label htmlFor="contact-name" className="text-sm font-medium">
+                  <label htmlFor="contact-name" className="block text-xs font-semibold">
                     Your Full Name
                   </label>
                   <input
@@ -194,12 +210,12 @@ export function ContactPage() {
                     value={name}
                     onChange={(e) => setName(e.target.value)}
                     placeholder="Vikram Desai"
-                    className="w-full h-11 rounded-xl border border-zinc-200 dark:border-zinc-700 bg-[#f8fafc] dark:bg-[#0a0c10] px-3.5 text-sm focus:outline-none focus:ring-2 focus:ring-[#82cb15]"
+                    className="w-full h-11 rounded-lg border border-black/15 dark:border-white/15 bg-[#F4F5F2]/60 dark:bg-[#080A09] px-3.5 text-sm focus:outline-none focus:border-[#82CB15]"
                   />
                 </div>
 
                 <div className="space-y-1.5">
-                  <label htmlFor="contact-gym" className="text-sm font-medium">
+                  <label htmlFor="contact-gym" className="block text-xs font-semibold">
                     Gym / Studio Name
                   </label>
                   <input
@@ -209,14 +225,14 @@ export function ContactPage() {
                     value={gymName}
                     onChange={(e) => setGymName(e.target.value)}
                     placeholder="Iron Core Fitness"
-                    className="w-full h-11 rounded-xl border border-zinc-200 dark:border-zinc-700 bg-[#f8fafc] dark:bg-[#0a0c10] px-3.5 text-sm focus:outline-none focus:ring-2 focus:ring-[#82cb15]"
+                    className="w-full h-11 rounded-lg border border-black/15 dark:border-white/15 bg-[#F4F5F2]/60 dark:bg-[#080A09] px-3.5 text-sm focus:outline-none focus:border-[#82CB15]"
                   />
                 </div>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div className="space-y-1.5">
-                  <label htmlFor="contact-phone" className="text-sm font-medium">
+                  <label htmlFor="contact-phone" className="block text-xs font-semibold">
                     Phone / WhatsApp Number
                   </label>
                   <input
@@ -226,12 +242,12 @@ export function ContactPage() {
                     value={phone}
                     onChange={(e) => setPhone(e.target.value)}
                     placeholder="+91 98765 43210"
-                    className="w-full h-11 rounded-xl border border-zinc-200 dark:border-zinc-700 bg-[#f8fafc] dark:bg-[#0a0c10] px-3.5 text-sm focus:outline-none focus:ring-2 focus:ring-[#82cb15]"
+                    className="w-full h-11 rounded-lg border border-black/15 dark:border-white/15 bg-[#F4F5F2]/60 dark:bg-[#080A09] px-3.5 text-sm focus:outline-none focus:border-[#82CB15]"
                   />
                 </div>
 
                 <div className="space-y-1.5">
-                  <label htmlFor="contact-city" className="text-sm font-medium">
+                  <label htmlFor="contact-city" className="block text-xs font-semibold">
                     City
                   </label>
                   <input
@@ -240,13 +256,13 @@ export function ContactPage() {
                     value={city}
                     onChange={(e) => setCity(e.target.value)}
                     placeholder="Pune"
-                    className="w-full h-11 rounded-xl border border-zinc-200 dark:border-zinc-700 bg-[#f8fafc] dark:bg-[#0a0c10] px-3.5 text-sm focus:outline-none focus:ring-2 focus:ring-[#82cb15]"
+                    className="w-full h-11 rounded-lg border border-black/15 dark:border-white/15 bg-[#F4F5F2]/60 dark:bg-[#080A09] px-3.5 text-sm focus:outline-none focus:border-[#82CB15]"
                   />
                 </div>
               </div>
 
               <div className="space-y-1.5">
-                <label htmlFor="contact-email" className="text-sm font-medium">
+                <label htmlFor="contact-email" className="block text-xs font-semibold">
                   Email Address
                 </label>
                 <input
@@ -256,12 +272,12 @@ export function ContactPage() {
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder="owner@ironcore.in"
-                  className="w-full h-11 rounded-xl border border-zinc-200 dark:border-zinc-700 bg-[#f8fafc] dark:bg-[#0a0c10] px-3.5 text-sm focus:outline-none focus:ring-2 focus:ring-[#82cb15]"
+                  className="w-full h-11 rounded-lg border border-black/15 dark:border-white/15 bg-[#F4F5F2]/60 dark:bg-[#080A09] px-3.5 text-sm focus:outline-none focus:border-[#82CB15]"
                 />
               </div>
 
               <div className="space-y-1.5">
-                <label htmlFor="contact-msg" className="text-sm font-medium">
+                <label htmlFor="contact-msg" className="block text-xs font-semibold">
                   Tell us about your gym (optional)
                 </label>
                 <textarea
@@ -270,14 +286,14 @@ export function ContactPage() {
                   value={message}
                   onChange={(e) => setMessage(e.target.value)}
                   placeholder="Approximate active members, trainers, or Excel migration notes..."
-                  className="w-full rounded-xl border border-zinc-200 dark:border-zinc-700 bg-[#f8fafc] dark:bg-[#0a0c10] p-3.5 text-sm focus:outline-none focus:ring-2 focus:ring-[#82cb15]"
+                  className="w-full rounded-lg border border-black/15 dark:border-white/15 bg-[#F4F5F2]/60 dark:bg-[#080A09] p-3.5 text-sm focus:outline-none focus:border-[#82CB15]"
                 />
               </div>
 
               <button
                 type="submit"
                 disabled={submitting}
-                className="w-full h-11 rounded-xl bg-[#82cb15] hover:bg-[#75b812] text-[#0a0c10] font-semibold text-sm inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
+                className="w-full h-11 rounded-lg bg-[#82CB15] hover:bg-[#75b812] text-[#080A09] font-semibold text-sm inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
               >
                 {submitting ? (
                   <Loader2 className="h-4 w-4 animate-spin" />

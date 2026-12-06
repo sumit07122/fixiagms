@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
-import { useOutletContext, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useOutletContext, useSearchParams } from 'react-router-dom';
 import {
   AlertTriangle,
+  ArrowUpRight,
   Download,
   FileSpreadsheet,
   MessageCircle,
@@ -54,6 +55,7 @@ function validityTone(category: string): BadgeTone {
 
 export function MembersPage() {
   const { tenant } = useAuth();
+  const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
   const toast = useToast();
   const {
@@ -352,10 +354,19 @@ export function MembersPage() {
               onClick={() => setEditTarget(m)}
               title="Edit Member"
               aria-label={`Edit ${m.name}`}
-              className="h-8 w-8 rounded-lg bg-black/5 dark:bg-white/8 hover:text-[#82CB15] inline-flex items-center justify-center cursor-pointer"
+              className="h-8 w-8 rounded-lg bg-black/5 dark:bg-white/8 hover:text-[#C6FF3D] inline-flex items-center justify-center cursor-pointer"
             >
               <Pencil className="h-3.5 w-3.5" />
             </button>
+            <Link
+              to={`/owner/members/${encodeURIComponent(m.id)}${location.search}`}
+              title="Open 7-Tab Member 360 Profile"
+              aria-label={`Open full profile for ${m.name}`}
+              className="h-8 px-2 rounded-lg bg-black/5 dark:bg-white/8 hover:bg-[#C6FF3D]/20 text-[11px] font-semibold inline-flex items-center gap-1"
+            >
+              360°
+              <ArrowUpRight className="h-3 w-3" />
+            </Link>
           </div>
         );
       },
@@ -412,6 +423,37 @@ export function MembersPage() {
           </>
         }
       />
+
+      {quota.limit !== null && (
+        <div
+          data-testid="starter-member-quota-banner"
+          className={[
+            'rounded-2xl border px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs',
+            quota.allowed
+              ? 'border-black/10 dark:border-white/10 bg-black/[0.025] dark:bg-white/[0.03]'
+              : 'border-amber-500/40 bg-amber-500/12 text-amber-900 dark:text-amber-200',
+          ].join(' ')}
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <Users className="h-4 w-4 shrink-0 text-[#7FB000] dark:text-[#C6FF3D]" aria-hidden="true" />
+            <span>
+              <strong>
+                Starter Member Quota: {quota.activeCount} / {quota.limit} active members
+              </strong>{' '}
+              {quota.allowed
+                ? `(${quota.limit - quota.activeCount} slots remaining)`
+                : '— Limit reached. Upgrade to Fixia Pro for unlimited members.'}
+            </span>
+          </div>
+          <Link
+            to={`/owner/subscription${location.search}`}
+            className="inline-flex items-center gap-1 rounded-xl bg-[#C6FF3D] hover:bg-[#A8E01F] text-[#0B0F14] font-bold px-3 py-1.5 text-xs shrink-0"
+          >
+            Upgrade to Pro
+            <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
+          </Link>
+        </div>
+      )}
 
       {/* Quick KPI Strip */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
@@ -582,6 +624,13 @@ export function MembersPage() {
                 >
                   Check In
                 </ActionButton>
+                <Link
+                  to={`/owner/members/${encodeURIComponent(m.id)}${location.search}`}
+                  className="h-9 px-3 rounded-xl bg-black/5 dark:bg-white/8 text-xs font-semibold inline-flex items-center gap-1 shrink-0"
+                >
+                  360°
+                  <ArrowUpRight className="h-3.5 w-3.5" />
+                </Link>
                 {wa && (
                   <a
                     href={wa}
@@ -589,7 +638,7 @@ export function MembersPage() {
                     rel="noopener noreferrer"
                     onClick={() => void markReminderSent(m.id)}
                     aria-label={`WhatsApp ${m.name}`}
-                    className="h-9 w-9 rounded-xl bg-[#20D477]/15 text-[#15803D] dark:text-[#20D477] inline-flex items-center justify-center shrink-0"
+                    className="h-9 w-9 rounded-xl bg-[#22C55E]/15 text-[#15803D] dark:text-[#22C55E] inline-flex items-center justify-center shrink-0"
                   >
                     <MessageCircle className="h-4 w-4" />
                   </a>

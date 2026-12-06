@@ -3,14 +3,23 @@ import { Timestamp, type Firestore } from 'firebase-admin/firestore';
 import { z } from 'zod';
 import { isCloudSqlConfigured, sanitizeSqlError } from '../../db/index.js';
 import { insertAuditLog, listAuditLogs } from '../../db/erpRepositories.js';
-import type { CurrencyCode, SaasPlan, TenantFeatureFlags } from '../../types/schema.js';
+import {
+  INSPECT_MODE_DURATION_MINUTES,
+  type CurrencyCode,
+  type InspectSession,
+  type SaasPlan,
+  type Tenant,
+  type TenantFeatureFlags,
+} from '../../types/schema.js';
 import { buildMemberPhoneLookupKey, normalizeEmail } from '../../utils/gymOperations.js';
 import {
   buildSampleSeedPlans,
   calculateSubscriptionPeriodEnd,
   slugifyGymName,
 } from '../../utils/tenant.js';
+import { listFirestoreAuditLogs, writeAuditLog } from '../auditLog.js';
 import { authenticateRequest, getAdminDb, type AuthenticatedUser } from '../firebaseAdmin.js';
+import { assertNotInspectReadOnly, extractInspectSessionId } from '../inspectGuard.js';
 import type { RouteContext, RouteResult } from './billingRoutes.js';
 
 export interface AdminRouteDeps {
@@ -41,12 +50,22 @@ async function requireSuperAdmin(
   }
 }
 
-async function safeAuditLog(input: Parameters<typeof insertAuditLog>[0]) {
+async function safeAuditLog(
+  input: Parameters<typeof insertAuditLog>[0],
+  options?: { db?: Firestore; now?: Date; ip?: string | null },
+) {
+  await writeAuditLog(
+    {
+      ...input,
+      ip: options?.ip ?? null,
+    },
+    { db: options?.db, now: options?.now },
+  );
   if (!isCloudSqlConfigured()) return;
   try {
     await insertAuditLog(input);
   } catch (err) {
-    console.warn('Non-blocking audit log skipped:', err instanceof Error ? err.message : err);
+    console.warn('Non-blocking SQL audit log skipped:', err instanceof Error ? err.message : err);
   }
 }
 
@@ -87,6 +106,9 @@ export async function handleProvisionGym(
   ctx: RouteContext,
   deps?: AdminRouteDeps,
 ): Promise<RouteResult> {
+  const inspectErr = assertNotInspectReadOnly(ctx);
+  if (inspectErr) return inspectErr;
+
   const { actor, error } = await requireSuperAdmin(ctx.authHeader, deps);
   if (error || !actor) return error!;
 
@@ -223,15 +245,18 @@ export async function handleProvisionGym(
 
   await batch.commit();
 
-  await safeAuditLog({
-    actorUid: actor.uid,
-    actorEmail: actor.email,
-    actorRole: actor.role,
-    action: 'PROVISION_GYM',
-    targetTenantId: tenantId,
-    targetEntityId: claimId,
-    details: { gymName: input.gymName, slug: finalSlug, ownerEmail: input.ownerEmail },
-  });
+  await safeAuditLog(
+    {
+      actorUid: actor.uid,
+      actorEmail: actor.email,
+      actorRole: actor.role,
+      action: 'PROVISION_GYM',
+      targetTenantId: tenantId,
+      targetEntityId: claimId,
+      details: { gymName: input.gymName, slug: finalSlug, ownerEmail: input.ownerEmail },
+    },
+    { db, now, ip: ctx.ip ?? null },
+  );
 
   return {
     status: 201,
@@ -258,6 +283,9 @@ export async function handleExtendTenantSubscription(
   ctx: RouteContext,
   deps?: AdminRouteDeps,
 ): Promise<RouteResult> {
+  const inspectErr = assertNotInspectReadOnly(ctx);
+  if (inspectErr) return inspectErr;
+
   const { actor, error } = await requireSuperAdmin(ctx.authHeader, deps);
   if (error || !actor) return error!;
 
@@ -308,17 +336,25 @@ export async function handleExtendTenantSubscription(
 
   await tenantRef.update(updates);
 
-  await safeAuditLog({
-    actorUid: actor.uid,
-    actorEmail: actor.email,
-    actorRole: actor.role,
-    action: `TENANT_${action.toUpperCase()}`,
-    targetTenantId: tenantId,
-    details: { days, customMonthlyRateInr, branchCountAllowed },
-  });
+  await safeAuditLog(
+    {
+      actorUid: actor.uid,
+      actorEmail: actor.email,
+      actorRole: actor.role,
+      action: `TENANT_${action.toUpperCase()}`,
+      targetTenantId: tenantId,
+      details: { days, customMonthlyRateInr, branchCountAllowed },
+    },
+    { db, now, ip: ctx.ip ?? null },
+  );
 
   return { status: 200, body: { ok: true, tenantId, action } };
 }
+
+const GetAuditLogsQuerySchema = z.object({
+  tenantId: z.string().trim().min(1).max(128).optional(),
+  limit: z.coerce.number().int().min(1).max(200).optional(),
+});
 
 export async function handleGetAuditLogs(
   ctx: RouteContext & { query?: Record<string, string | string[] | undefined> },
@@ -327,18 +363,181 @@ export async function handleGetAuditLogs(
   const { error } = await requireSuperAdmin(ctx.authHeader, deps);
   if (error) return error;
 
-  if (!isCloudSqlConfigured()) {
+  const rawTenantId = Array.isArray(ctx.query?.tenantId)
+    ? ctx.query?.tenantId[0]
+    : ctx.query?.tenantId;
+  const rawLimit = Array.isArray(ctx.query?.limit) ? ctx.query?.limit[0] : ctx.query?.limit;
+
+  const parsedQuery = GetAuditLogsQuerySchema.safeParse({
+    tenantId: rawTenantId?.trim() || undefined,
+    limit: rawLimit?.trim() || undefined,
+  });
+  if (!parsedQuery.success) {
+    return { status: 400, body: { error: 'Invalid audit log filter query parameters.' } };
+  }
+
+  const db = deps?.db ?? getAdminDb();
+  try {
+    const firestoreLogs = await listFirestoreAuditLogs({
+      db,
+      tenantId: parsedQuery.data.tenantId,
+      limit: parsedQuery.data.limit ?? 60,
+    });
+    if (firestoreLogs.length > 0 || !isCloudSqlConfigured()) {
+      return { status: 200, body: { logs: firestoreLogs } };
+    }
+    const sqlLogs = await listAuditLogs(parsedQuery.data.tenantId, parsedQuery.data.limit ?? 60);
+    return { status: 200, body: { logs: sqlLogs } };
+  } catch (err) {
+    if (isCloudSqlConfigured()) {
+      const mapped = sanitizeSqlError(err);
+      return { status: mapped.status, body: { error: mapped.message } };
+    }
     return { status: 200, body: { logs: [] } };
   }
-
-  const rawTenantId = ctx.query?.tenantId;
-  const tenantId = typeof rawTenantId === 'string' && rawTenantId.trim() ? rawTenantId.trim() : undefined;
-
-  try {
-    const logs = await listAuditLogs(tenantId, 60);
-    return { status: 200, body: { logs } };
-  } catch (err) {
-    const mapped = sanitizeSqlError(err);
-    return { status: mapped.status, body: { error: mapped.message } };
-  }
 }
+
+const StartInspectSessionSchema = z.object({
+  tenantId: z.string().trim().min(2).max(128),
+});
+
+export async function handleStartInspectSession(
+  ctx: RouteContext,
+  deps?: AdminRouteDeps,
+): Promise<RouteResult> {
+  const inspectErr = assertNotInspectReadOnly(ctx);
+  if (inspectErr) return inspectErr;
+
+  const { actor, error } = await requireSuperAdmin(ctx.authHeader, deps);
+  if (error || !actor) return error!;
+
+  const parsed = StartInspectSessionSchema.safeParse(ctx.body);
+  if (!parsed.success) {
+    return { status: 400, body: { error: 'Valid target tenantId is required.' } };
+  }
+
+  const db = deps?.db ?? getAdminDb();
+  const now = (deps?.now ?? (() => new Date()))();
+  const tenantId = parsed.data.tenantId;
+  const tenantSnap = await db.collection('tenants').doc(tenantId).get();
+  if (!tenantSnap.exists) {
+    return { status: 404, body: { error: 'Gym tenant not found.' } };
+  }
+
+  const tenant = tenantSnap.data() as Tenant;
+  const sessionId = `insp_${now.getTime().toString(36)}_${crypto.randomBytes(3).toString('hex')}`;
+  const startedAt = now.toISOString();
+  const expiresAt = new Date(
+    now.getTime() + INSPECT_MODE_DURATION_MINUTES * 60 * 1000,
+  ).toISOString();
+
+  const sessionDoc: Omit<InspectSession, 'id'> = {
+    tenantId,
+    tenantName: tenant.name,
+    actorUid: actor.uid,
+    actorEmail: actor.email,
+    mode: 'read_assist_only',
+    durationMinutes: INSPECT_MODE_DURATION_MINUTES,
+    startedAt,
+    expiresAt,
+    status: 'active',
+  };
+
+  await db.collection('inspectSessions').doc(sessionId).set(sessionDoc);
+
+  await safeAuditLog(
+    {
+      actorUid: actor.uid,
+      actorEmail: actor.email,
+      actorRole: actor.role,
+      action: 'INSPECT_SESSION_STARTED',
+      targetTenantId: tenantId,
+      targetEntityId: sessionId,
+      details: {
+        tenantName: tenant.name,
+        mode: 'read_assist_only',
+        durationMinutes: INSPECT_MODE_DURATION_MINUTES,
+        expiresAt,
+      },
+    },
+    { db, now, ip: ctx.ip ?? null },
+  );
+
+  return {
+    status: 201,
+    body: {
+      ok: true,
+      sessionId,
+      ...sessionDoc,
+    },
+  };
+}
+
+const StopInspectSessionSchema = z.object({
+  sessionId: z.string().trim().min(2).max(128).optional(),
+  tenantId: z.string().trim().min(2).max(128).optional(),
+  reason: z.enum(['manual', 'expired']).default('manual'),
+});
+
+export async function handleStopInspectSession(
+  ctx: RouteContext,
+  deps?: AdminRouteDeps,
+): Promise<RouteResult> {
+  const { actor, error } = await requireSuperAdmin(ctx.authHeader, deps);
+  if (error || !actor) return error!;
+
+  const parsed = StopInspectSessionSchema.safeParse(ctx.body ?? {});
+  if (!parsed.success) {
+    return { status: 400, body: { error: 'Invalid inspect session stop payload.' } };
+  }
+
+  const db = deps?.db ?? getAdminDb();
+  const now = (deps?.now ?? (() => new Date()))();
+  const stoppedAt = now.toISOString();
+  const sessionId =
+    parsed.data.sessionId || extractInspectSessionId(ctx) || null;
+  let targetTenantId = parsed.data.tenantId ?? null;
+
+  if (sessionId) {
+    const sessionRef = db.collection('inspectSessions').doc(sessionId);
+    const snap = await sessionRef.get();
+    if (snap.exists) {
+      const existing = snap.data() as InspectSession;
+      targetTenantId = targetTenantId ?? existing.tenantId;
+      await sessionRef.update({
+        status: parsed.data.reason === 'expired' ? 'expired' : 'stopped',
+        stoppedAt,
+        stopReason: parsed.data.reason,
+      });
+    }
+  }
+
+  await safeAuditLog(
+    {
+      actorUid: actor.uid,
+      actorEmail: actor.email,
+      actorRole: actor.role,
+      action: 'INSPECT_SESSION_STOPPED',
+      targetTenantId,
+      targetEntityId: sessionId ?? targetTenantId,
+      details: {
+        sessionId,
+        reason: parsed.data.reason,
+        stoppedAt,
+      },
+    },
+    { db, now, ip: ctx.ip ?? null },
+  );
+
+  return {
+    status: 200,
+    body: {
+      ok: true,
+      sessionId,
+      tenantId: targetTenantId,
+      reason: parsed.data.reason,
+      stoppedAt,
+    },
+  };
+}
+

@@ -1,12 +1,15 @@
 import { useMemo, useState } from 'react';
-import { useOutletContext } from 'react-router-dom';
+import { Link, useOutletContext } from 'react-router-dom';
 import {
   Activity,
   CalendarCheck2,
   Clock,
-  Cpu,
+  Crosshair,
   LogIn,
   LogOut,
+  MapPin,
+  Navigation,
+  Settings,
   Users,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
@@ -27,12 +30,22 @@ import { AnimatedBarChart, ChartPanel } from '../../components/ui/AnimatedCharts
 import { DataTable, type DataTableColumn } from '../../components/ui/DataTable';
 import { useToast } from '../../components/ui/ToastProvider';
 import { buildCsvDocument, buildGymPulse } from '../../utils/dashboardAnalytics';
-import { formatAttendanceMethodLabel } from '../../utils/gstReports';
+import { clampGeofenceRadius } from '../../utils/geofenceAttendance';
 import {
   computeMemberValidity,
   formatLocalDateIso,
   getAttendanceDate,
 } from '../../utils/gymOperations';
+
+function formatGpsVerificationBadge(entry: Attendance): string {
+  if (typeof entry.checkInDistanceM === 'number') {
+    return `GPS · ${Math.round(entry.checkInDistanceM)}m`;
+  }
+  if (entry.method === 'Geofence') {
+    return 'GPS Verified';
+  }
+  return 'GPS Desk Override';
+}
 
 export function AttendancePage() {
   const { tenant } = useAuth();
@@ -51,6 +64,10 @@ export function AttendancePage() {
 
   const todayIso = formatLocalDateIso();
   const gymPulse = useMemo(() => buildGymPulse(attendance), [attendance]);
+  const gpsEnabled = tenant?.featureFlags?.geofenceAttendance !== false;
+  const clubHasGpsPin = typeof tenant?.lat === 'number' && typeof tenant?.lng === 'number';
+  const geofenceRadiusM = clampGeofenceRadius(tenant?.geofenceRadiusMeters);
+  const dailyLimit = tenant?.dailyCheckInLimit ?? 4;
 
   const activeSessionByMemberId = useMemo(() => {
     const map = new Map<string, Attendance>();
@@ -91,11 +108,11 @@ export function AttendancePage() {
       });
   }, [attendance, dateFilter, todayIso]);
 
-  const handleFrontDeskCheckIn = async (member: Member) => {
+  const handleFrontDeskGpsOverride = async (member: Member) => {
     setBusyId(member.id);
     try {
       await recordCheckIn(member, 'Manual');
-      toast.success(`Checked in ${member.name} at front desk.`);
+      toast.success(`Logged front-desk check-in for ${member.name}.`);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Unable to record check-in.');
     } finally {
@@ -117,14 +134,15 @@ export function AttendancePage() {
 
   const exportCsv = () => {
     const csv = buildCsvDocument(
-      ['Member', 'Date', 'Check-In Time', 'Method', 'Status', 'Duration (min)'],
+      ['Member', 'Date', 'Check-In Time', 'GPS Verification', 'Distance (m)', 'Status', 'Duration (min)'],
       filteredAttendance.map((a) => {
         const dt = getAttendanceDate(a);
         return [
           a.memberName,
           dt ? formatLocalDateIso(dt) : a.dateIso ?? '',
           dt ? dt.toLocaleTimeString('en-IN') : '',
-          formatAttendanceMethodLabel(a.method),
+          formatGpsVerificationBadge(a),
+          typeof a.checkInDistanceM === 'number' ? Math.round(a.checkInDistanceM) : 0,
           a.status === 'checked_out' ? 'Checked Out' : 'Checked In',
           a.durationMinutes ?? '',
         ];
@@ -134,10 +152,10 @@ export function AttendancePage() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `fixia-attendance-${todayIso}.csv`;
+    a.download = `fixia-gps-attendance-${todayIso}.csv`;
     a.click();
     URL.revokeObjectURL(url);
-    toast.success(`Exported ${filteredAttendance.length} attendance logs.`);
+    toast.success(`Exported ${filteredAttendance.length} GPS attendance logs.`);
   };
 
   const columns: DataTableColumn<Attendance>[] = [
@@ -169,10 +187,13 @@ export function AttendancePage() {
     },
     {
       key: 'method',
-      header: 'Check-In Mode',
-      sortBy: (a) => formatAttendanceMethodLabel(a.method),
+      header: 'GPS Geofence Proof',
+      sortBy: (a) => a.checkInDistanceM ?? 0,
       render: (a) => (
-        <StatusBadge label={formatAttendanceMethodLabel(a.method)} tone="neutral" />
+        <StatusBadge
+          label={formatGpsVerificationBadge(a)}
+          tone={typeof a.checkInDistanceM === 'number' ? 'lime' : 'neutral'}
+        />
       ),
     },
     {
@@ -218,7 +239,7 @@ export function AttendancePage() {
   if (loading) {
     return (
       <div className="space-y-5">
-        <PageHeader title="Attendance & Gym Pulse" subtitle="Loading check-in logs..." />
+        <PageHeader title="GPS Geofence Attendance" subtitle="Loading GPS check-in logs..." />
         <LoadingSkeleton rows={5} />
       </div>
     );
@@ -227,15 +248,28 @@ export function AttendancePage() {
   return (
     <div className="space-y-6">
       <PageHeader
-        eyebrow="Privacy-First Attendance"
-        title="Gym Pulse & Front-Desk Check-In"
-        subtitle="Record member arrivals via Front-Desk Search, Member Digital Pass, or Biometric Turnstile Webhook — no background GPS tracking."
+        eyebrow={gpsEnabled ? 'Optional GPS Geofence + Front-Desk Attendance' : 'Front-Desk & Digital Pass Attendance'}
+        title="Attendance & Live Floor Pulse"
+        subtitle={
+          gpsEnabled
+            ? `Members verify live GPS within ${geofenceRadiusM}m of your club pin (100m GPS accuracy limit) or check in cleanly at reception.`
+            : 'GPS location verification is turned off — members check in via Digital Pass or reception desk with zero location tracking.'
+        }
+        actions={
+          <Link
+            to="/owner/settings"
+            className="h-9 px-3.5 rounded-lg border border-black/10 dark:border-white/12 text-xs font-semibold inline-flex items-center gap-1.5 hover:border-[#82CB15]/50 transition-colors"
+          >
+            <Settings className="h-3.5 w-3.5 text-[#4D7C0F] dark:text-[#82CB15]" />
+            <span>{gpsEnabled ? `GPS Zone (${geofenceRadiusM}m)` : 'GPS Optional (Off)'}</span>
+          </Link>
+        }
       />
 
       {/* Gym Pulse KPI Row */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
         <MetricCard
-          label="Today’s Check-Ins"
+          label="Today’s GPS Check-Ins"
           value={gymPulse.todayCheckIns}
           hint={todayIso}
           icon={CalendarCheck2}
@@ -246,7 +280,7 @@ export function AttendancePage() {
           value={gymPulse.hasReliableOccupancy ? (gymPulse.reliableOccupancyCount ?? 0) : '—'}
           hint={
             gymPulse.hasReliableOccupancy
-              ? 'Paired check-in/out active'
+              ? 'Paired GPS check-in/out active'
               : 'Log check-ins & check-outs'
           }
           icon={Users}
@@ -260,32 +294,35 @@ export function AttendancePage() {
         <MetricCard
           label="Peak Club Hour"
           value={gymPulse.peakHourLabel ?? '—'}
-          hint="Based on recorded visits"
+          hint="Based on GPS visits"
           icon={Clock}
         />
       </div>
 
-      {/* Front-Desk Fast Check-In + Peak Hours Chart */}
+      {/* GPS Geofence Zone Status + Reception Desk Override + Peak Hours Chart */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 sm:gap-5">
         <div className="xl:col-span-6">
           <SolidPanel className="p-4 sm:p-5 space-y-4 h-full">
             <div className="flex items-center justify-between gap-2">
               <div>
                 <h3 className="font-display text-sm sm:text-base font-bold">
-                  Front-Desk Fast Check-In / Out
+                  Front-Desk Check-In &amp; Walk-In Desk
                 </h3>
                 <p className="text-xs text-[#525E56] dark:text-[#9AA39C]">
-                  Search by name or phone to log arrival or check-out in one tap.
+                  Search by name or mobile to log a manual floor session when a member prefers front-desk check-in.
                 </p>
               </div>
-              <StatusBadge label="Front Desk" tone="lime" />
+              <StatusBadge
+                label={gpsEnabled ? `${geofenceRadiusM}m GPS` : 'GPS Optional'}
+                tone={gpsEnabled ? 'lime' : 'neutral'}
+              />
             </div>
 
             <SearchField
               value={deskSearch}
               onChange={setDeskSearch}
               placeholder="Type member name or phone number..."
-              ariaLabel="Search member to check in"
+              ariaLabel="Search member for front-desk check-in"
             />
 
             <div className="divide-y divide-black/6 dark:divide-white/6 rounded-xl border border-black/8 dark:border-white/8 overflow-hidden">
@@ -327,7 +364,7 @@ export function AttendancePage() {
                           size="sm"
                           icon={LogIn}
                           disabled={busyId === m.id}
-                          onClick={() => void handleFrontDeskCheckIn(m)}
+                          onClick={() => void handleFrontDeskGpsOverride(m)}
                         >
                           Check In
                         </ActionButton>
@@ -343,30 +380,70 @@ export function AttendancePage() {
         <div className="xl:col-span-6 space-y-4">
           <ChartPanel
             title="Peak Club Hours"
-            subtitle="Hourly visit volume across recorded gym sessions"
+            subtitle="Hourly GPS visit volume across recorded gym sessions"
           >
             <AnimatedBarChart
               data={gymPulse.hourlyDistribution}
-              emptyMessage="Log member check-ins to visualize peak floor hours."
+              emptyMessage="Log member GPS check-ins to visualize peak floor hours."
             />
           </ChartPanel>
 
-          <GlassCard className="p-4 flex items-start gap-3">
-            <div className="h-9 w-9 rounded-xl bg-[#82CB15]/15 text-[#4D7C0F] dark:text-[#82CB15] flex items-center justify-center shrink-0">
-              <Cpu className="h-4 w-4" />
+          <GlassCard className="p-4 sm:p-5 space-y-3">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-start gap-3 min-w-0">
+                <div className="h-9 w-9 rounded-xl bg-[#82CB15]/15 text-[#4D7C0F] dark:text-[#82CB15] flex items-center justify-center shrink-0">
+                  <Crosshair className="h-4 w-4" />
+                </div>
+                <div className="min-w-0">
+                  <p className="text-xs sm:text-sm font-bold text-[#0A0C10] dark:text-[#F5F7F5]">
+                    Active Club GPS Geofence Configuration
+                  </p>
+                  <p className="text-xs text-[#525E56] dark:text-[#9AA39C] mt-0.5 truncate">
+                    {clubHasGpsPin
+                      ? tenant?.formattedAddress || tenant?.address || 'Club entrance coordinates pinned'
+                      : 'No club GPS pin configured yet — pin your gym entrance in Settings.'}
+                  </p>
+                </div>
+              </div>
+              <StatusBadge
+                label={!gpsEnabled ? 'GPS Off (Optional)' : clubHasGpsPin ? 'GPS Active' : 'Pin Needed'}
+                tone={!gpsEnabled ? 'neutral' : clubHasGpsPin ? 'lime' : 'amber'}
+              />
             </div>
-            <div className="min-w-0 space-y-1">
-              <p className="text-xs sm:text-sm font-bold text-[#0A0C10] dark:text-[#F5F7F5]">
-                Biometric Turnstile & Digital Pass Ready
-              </p>
-              <p className="text-xs text-[#525E56] dark:text-[#9AA39C] leading-relaxed">
-                Members can tap Check-In / Check-Out from their Digital Pass, or connect ESSL /
-                ZKTeco biometric gates via{' '}
-                <code className="font-mono text-[11px] px-1.5 py-0.5 rounded bg-black/6 dark:bg-white/10">
-                  POST /api/attendance/biometric-webhook
-                </code>{' '}
-                for club <strong className="font-mono">{tenant?.slug || tenant?.id}</strong>.
-              </p>
+
+            <div className="grid grid-cols-3 divide-x divide-black/8 dark:divide-white/10 border-y border-black/8 dark:border-white/10 py-2.5 text-xs">
+              <div className="pr-3">
+                <p className="text-[11px] text-[#525E56] dark:text-[#9AA39C]">Geofence Radius</p>
+                <p className="font-mono font-bold mt-0.5 tabular-nums">
+                  {geofenceRadiusM}m (Exit {geofenceRadiusM + 25}m)
+                </p>
+              </div>
+              <div className="px-3">
+                <p className="text-[11px] text-[#525E56] dark:text-[#9AA39C]">Club Coordinates</p>
+                <p className="font-mono font-bold mt-0.5 tabular-nums truncate">
+                  {clubHasGpsPin && typeof tenant?.lat === 'number' && typeof tenant?.lng === 'number'
+                    ? `${tenant.lat.toFixed(4)}, ${tenant.lng.toFixed(4)}`
+                    : 'Unpinned'}
+                </p>
+              </div>
+              <div className="pl-3">
+                <p className="text-[11px] text-[#525E56] dark:text-[#9AA39C]">Daily Cap</p>
+                <p className="font-mono font-bold mt-0.5 tabular-nums">{dailyLimit} visits / day</p>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between gap-2 text-xs">
+              <span className="text-[#525E56] dark:text-[#9AA39C] inline-flex items-center gap-1.5">
+                <Navigation className="h-3.5 w-3.5 text-[#82CB15]" />
+                Haversine distance verification + 25m drift hysteresis active
+              </span>
+              <Link
+                to="/owner/settings"
+                className="font-semibold text-[#4D7C0F] dark:text-[#82CB15] hover:underline whitespace-nowrap inline-flex items-center gap-1"
+              >
+                <MapPin className="h-3.5 w-3.5" />
+                Edit Pin →
+              </Link>
             </div>
           </GlassCard>
         </div>
@@ -375,7 +452,7 @@ export function AttendancePage() {
       {/* Attendance Log Table */}
       <div className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h3 className="font-display text-base font-bold">Attendance Stream</h3>
+          <h3 className="font-display text-base font-bold">GPS Attendance Stream</h3>
           <div className="inline-flex items-center rounded-xl bg-black/5 dark:bg-white/6 p-0.5">
             {(
               [
@@ -405,12 +482,14 @@ export function AttendancePage() {
           columns={columns}
           pageSize={12}
           onExportCsv={exportCsv}
-          exportLabel="Export Attendance CSV"
+          exportLabel="Export GPS Attendance CSV"
           emptyState={
             <EmptyState
               icon={CalendarCheck2}
-              title={dateFilter === 'today' ? 'No check-ins recorded today yet' : 'No attendance history yet'}
-              description="Use the Front-Desk Fast Check-In search above or let members tap Check-In from their Digital Pass."
+              title={
+                dateFilter === 'today' ? 'No GPS check-ins recorded today yet' : 'No attendance history yet'
+              }
+              description="Members tap Verify GPS & Check In inside the Member App when they arrive within your club's geofence radius."
             />
           }
           renderMobileCard={(a) => {
@@ -423,7 +502,7 @@ export function AttendancePage() {
                     {dt
                       ? dt.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })
                       : a.dateIso}{' '}
-                    · {formatAttendanceMethodLabel(a.method)}
+                    · {formatGpsVerificationBadge(a)}
                     {a.durationMinutes ? ` · ${a.durationMinutes}m` : ''}
                   </p>
                 </div>

@@ -21,6 +21,7 @@ import type { Lead, LeadSource, LeadStage } from '../../types/schema';
 import {
   buildLeadFollowUpWhatsAppUrl,
   LEAD_SOURCES,
+  LEAD_STAGE_LABELS,
   LEAD_STAGES,
   normalizeLeadStage,
 } from '../../utils/billing';
@@ -42,7 +43,16 @@ import { useToast } from '../../components/ui/ToastProvider';
 
 type LeadViewMode = 'board' | 'table';
 const INPUT_CLASS =
-  'w-full h-10 rounded-xl bg-white dark:bg-[#0A0C10] border border-black/10 dark:border-white/10 px-3.5 text-sm text-[#0A0C10] dark:text-[#F5F7F5] focus:outline-none focus:border-[#82CB15]';
+  'w-full h-10 rounded-xl bg-white dark:bg-[#0B0F14] border border-black/10 dark:border-white/10 px-3.5 text-sm text-[#0B0F14] dark:text-[#F5F7FA] focus:outline-none focus:border-[#C6FF3D]';
+
+const STAGE_ACCENTS: Record<LeadStage, { bar: string; tone: 'neutral' | 'sky' | 'amber' | 'lime' | 'green' | 'rose' }> = {
+  'New Inquiry': { bar: 'bg-[#3DD6FF]', tone: 'sky' },
+  'Follow-Up': { bar: 'bg-amber-400', tone: 'amber' },
+  'Trial Scheduled': { bar: 'bg-[#7C5CFF]', tone: 'neutral' },
+  Visited: { bar: 'bg-[#FF8A3D]', tone: 'amber' },
+  Converted: { bar: 'bg-[#C6FF3D]', tone: 'green' },
+  Lost: { bar: 'bg-rose-500/70', tone: 'rose' },
+};
 
 export function LeadsPage() {
   const { tenant } = useAuth();
@@ -99,9 +109,11 @@ export function LeadsPage() {
   const leadsByStage = useMemo(() => {
     const grouped: Record<LeadStage, Lead[]> = {
       'New Inquiry': [],
-      'Trial Scheduled': [],
       'Follow-Up': [],
+      'Trial Scheduled': [],
+      Visited: [],
       Converted: [],
+      Lost: [],
     };
     for (const lead of leads) {
       grouped[normalizeLeadStage(lead.status)].push(lead);
@@ -200,7 +212,7 @@ export function LeadsPage() {
           >
             {LEAD_STAGES.map((opt) => (
               <option key={opt} value={opt}>
-                {opt}
+                {LEAD_STAGE_LABELS[opt]}
               </option>
             ))}
           </select>
@@ -258,12 +270,12 @@ export function LeadsPage() {
                 className={[
                   'px-3 py-1.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors',
                   viewMode === 'board'
-                    ? 'bg-[#82CB15] text-[#0A0C10]'
-                    : 'text-[#525E56] dark:text-[#9AA39C]',
+                    ? 'bg-[#C6FF3D] text-[#0B0F14]'
+                    : 'text-[#5A6778] dark:text-[#8B97A8]',
                 ].join(' ')}
               >
                 <Columns3 className="h-3.5 w-3.5" />
-                Board
+                Kanban (6)
               </button>
               <button
                 type="button"
@@ -271,8 +283,8 @@ export function LeadsPage() {
                 className={[
                   'px-3 py-1.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors',
                   viewMode === 'table'
-                    ? 'bg-[#82CB15] text-[#0A0C10]'
-                    : 'text-[#525E56] dark:text-[#9AA39C]',
+                    ? 'bg-[#C6FF3D] text-[#0B0F14]'
+                    : 'text-[#5A6778] dark:text-[#8B97A8]',
                 ].join(' ')}
               >
                 <Table2 className="h-3.5 w-3.5" />
@@ -301,23 +313,29 @@ export function LeadsPage() {
           }
         />
       ) : viewMode === 'board' ? (
-        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4 items-start">
+        <div
+          data-testid="leads-kanban-board"
+          className="flex gap-4 overflow-x-auto pb-3 snap-x lg:grid lg:grid-cols-3 2xl:grid-cols-6 items-start"
+        >
           {LEAD_STAGES.map((stage) => {
             const stageLeads = leadsByStage[stage];
+            const accent = STAGE_ACCENTS[stage];
+            const stageLabel = LEAD_STAGE_LABELS[stage];
             return (
               <SolidPanel
                 key={stage}
-                className="overflow-hidden"
+                className="overflow-hidden min-w-[270px] lg:min-w-0 shrink-0 snap-start"
               >
-                <div className="px-4 py-3.5 border-b border-black/8 dark:border-white/8 flex items-center justify-between gap-2">
-                  <h3 className="text-xs font-bold uppercase tracking-wider">{stage}</h3>
-                  <StatusBadge label={String(stageLeads.length)} tone={stage === 'Converted' ? 'green' : 'neutral'} />
+                <div className={`h-1 w-full ${accent.bar}`} />
+                <div className="px-3.5 py-3 border-b border-black/8 dark:border-white/8 flex items-center justify-between gap-2">
+                  <h3 className="text-xs font-bold uppercase tracking-wider truncate">{stageLabel}</h3>
+                  <StatusBadge label={String(stageLeads.length)} tone={accent.tone} />
                 </div>
 
                 <div className="p-3 space-y-2.5">
                   {stageLeads.length === 0 ? (
-                    <p className="py-6 text-center text-xs text-[#525E56] dark:text-[#9AA39C]">
-                      No leads in {stage}
+                    <p className="py-6 text-center text-xs text-[#5A6778] dark:text-[#8B97A8]">
+                      No leads in {stageLabel}
                     </p>
                   ) : (
                     stageLeads.map((lead) => {
@@ -328,83 +346,106 @@ export function LeadsPage() {
                         lead.interestPlanName,
                       );
                       const isConverted = stage === 'Converted';
+                      const isLost = stage === 'Lost';
                       const stageIndex = LEAD_STAGES.indexOf(stage);
                       const nextStage =
-                        stageIndex >= 0 && stageIndex < LEAD_STAGES.length - 1
+                        stageIndex >= 0 && stageIndex < 4
                           ? LEAD_STAGES[stageIndex + 1]
                           : null;
 
                       return (
                         <article
                           key={lead.id}
-                          className="rounded-xl border border-black/8 dark:border-white/8 bg-black/[0.02] dark:bg-white/[0.03] p-3.5 space-y-2.5"
+                          className="rounded-xl border border-black/8 dark:border-white/8 bg-black/[0.02] dark:bg-white/[0.03] p-3 space-y-2.5"
                         >
                           <div className="flex items-start justify-between gap-2">
                             <div className="min-w-0">
                               <p className="text-sm font-bold truncate">{lead.name}</p>
-                              <p className="text-xs text-[#525E56] dark:text-[#9AA39C] font-mono mt-0.5">
+                              <p className="text-xs text-[#5A6778] dark:text-[#8B97A8] font-mono mt-0.5 tabular-nums">
                                 {lead.phone || 'No phone'}
                               </p>
                             </div>
                             <StatusBadge label={lead.source || 'Walk-in'} tone="neutral" />
                           </div>
 
-                          <div className="text-xs text-[#525E56] dark:text-[#9AA39C] space-y-1">
+                          <div className="text-xs text-[#5A6778] dark:text-[#8B97A8] space-y-1">
                             {lead.interestPlanName && (
-                              <p className="font-semibold text-[#0A0C10] dark:text-[#F5F7F5]">
-                                Plan: {lead.interestPlanName}
+                              <p className="font-semibold text-[#0B0F14] dark:text-[#F5F7FA] truncate">
+                                {lead.interestPlanName}
                               </p>
                             )}
                             {lead.followUpDate && (
-                              <p className="font-mono text-[11px]">Follow-up: {lead.followUpDate}</p>
+                              <p className="font-mono text-[11px] tabular-nums">Follow-up: {lead.followUpDate}</p>
                             )}
                             {lead.notes && (
                               <p className="text-[11px] line-clamp-2">{lead.notes}</p>
                             )}
                           </div>
 
-                          <div className="pt-2 border-t border-black/6 dark:border-white/6 flex flex-wrap items-center gap-1.5">
-                            {waUrl && (
-                              <a
-                                href={waUrl}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="h-8 px-2.5 rounded-lg bg-[#20D477]/15 text-[#15803D] dark:text-[#20D477] text-[11px] font-semibold inline-flex items-center gap-1"
-                              >
-                                <MessageCircle className="h-3 w-3" />
-                                WhatsApp
-                              </a>
-                            )}
+                          <div className="pt-2 border-t border-black/6 dark:border-white/6 space-y-2">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              {waUrl && (
+                                <a
+                                  href={waUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="h-8 px-2.5 rounded-lg bg-[#22C55E]/15 text-[#15803D] dark:text-[#22C55E] text-[11px] font-semibold inline-flex items-center gap-1"
+                                >
+                                  <MessageCircle className="h-3 w-3" />
+                                  WA
+                                </a>
+                              )}
 
-                            {!isConverted && nextStage && nextStage !== 'Converted' && (
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  void updateLeadStage(lead.id, nextStage).then(() =>
-                                    toast.info(`Moved ${lead.name} to ${nextStage}.`),
-                                  )
-                                }
-                                className="h-8 px-2.5 rounded-lg border border-black/10 dark:border-white/10 text-[11px] font-semibold inline-flex items-center gap-1 hover:border-[#82CB15]/50 cursor-pointer"
-                              >
-                                {nextStage}
-                                <ArrowRight className="h-3 w-3" />
-                              </button>
-                            )}
+                              {!isConverted && !isLost && nextStage && nextStage !== 'Converted' && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    void updateLeadStage(lead.id, nextStage).then(() =>
+                                      toast.info(`Moved ${lead.name} to ${LEAD_STAGE_LABELS[nextStage]}.`),
+                                    )
+                                  }
+                                  className="h-8 px-2 rounded-lg border border-black/10 dark:border-white/10 text-[11px] font-semibold inline-flex items-center gap-1 hover:border-[#C6FF3D]/60 cursor-pointer"
+                                >
+                                  {LEAD_STAGE_LABELS[nextStage]}
+                                  <ArrowRight className="h-3 w-3" />
+                                </button>
+                              )}
 
-                            {!isConverted ? (
-                              <button
-                                type="button"
-                                onClick={() => handleStartConvert(lead)}
-                                className="h-8 px-2.5 rounded-lg bg-[#82CB15] text-[#0A0C10] text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                              {!isConverted ? (
+                                <button
+                                  type="button"
+                                  onClick={() => handleStartConvert(lead)}
+                                  className="h-8 px-2.5 rounded-lg bg-[#C6FF3D] text-[#0B0F14] text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                                >
+                                  <UserCheck className="h-3 w-3" />
+                                  Convert
+                                </button>
+                              ) : (
+                                <span className="text-[11px] font-semibold text-[#5B8500] dark:text-[#C6FF3D] inline-flex items-center gap-1">
+                                  <CheckCircle2 className="h-3 w-3" />
+                                  Member Enrolled
+                                </span>
+                              )}
+                            </div>
+
+                            {!isConverted && (
+                              <select
+                                aria-label={`Move ${lead.name} to stage`}
+                                value={stage}
+                                onChange={(e) => {
+                                  const target = e.target.value as LeadStage;
+                                  void updateLeadStage(lead.id, target).then(() =>
+                                    toast.info(`Moved ${lead.name} to ${LEAD_STAGE_LABELS[target]}.`),
+                                  );
+                                }}
+                                className="w-full h-7 rounded-lg border border-black/10 dark:border-white/10 bg-white dark:bg-[#0B0F14] px-2 text-[11px] font-medium"
                               >
-                                <UserCheck className="h-3 w-3" />
-                                Convert
-                              </button>
-                            ) : (
-                              <span className="text-[11px] font-semibold text-[#4D7C0F] dark:text-[#82CB15] inline-flex items-center gap-1">
-                                <CheckCircle2 className="h-3 w-3" />
-                                Converted
-                              </span>
+                                {LEAD_STAGES.map((opt) => (
+                                  <option key={opt} value={opt}>
+                                    Stage: {LEAD_STAGE_LABELS[opt]}
+                                  </option>
+                                ))}
+                              </select>
                             )}
                           </div>
                         </article>

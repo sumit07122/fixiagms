@@ -31,7 +31,7 @@ import { DataTable, type DataTableColumn } from '../../components/ui/DataTable';
 import { useToast } from '../../components/ui/ToastProvider';
 
 export function SubscriptionPage() {
-  const { tenant, firebaseUser } = useAuth();
+  const { tenant, firebaseUser, isInspectReadOnly } = useAuth();
   const { saasPayments } = useOutletContext<OwnerOutletContext>();
   const [searchParams, setSearchParams] = useSearchParams();
   const toast = useToast();
@@ -145,27 +145,40 @@ export function SubscriptionPage() {
       key: 'status',
       header: 'Status',
       render: (pay) => (
-        <StatusBadge
-          label={
-            pay.status === 'paid'
-              ? 'Paid'
-              : pay.status === 'pending_verification'
-                ? 'Verifying UTR'
-                : pay.status === 'rejected'
-                  ? 'Rejected'
-                  : pay.status.replace('_', ' ')
-          }
-          tone={
-            pay.status === 'paid'
-              ? 'green'
-              : pay.status === 'pending_verification'
-                ? 'amber'
-                : pay.status === 'rejected'
-                  ? 'rose'
-                  : 'neutral'
-          }
-          dot
-        />
+        <div className="space-y-1">
+          <StatusBadge
+            label={
+              pay.status === 'paid'
+                ? 'Paid'
+                : pay.status === 'pending_verification'
+                  ? 'Verifying UTR'
+                  : pay.status === 'rejected'
+                    ? 'Rejected'
+                    : pay.status.replace('_', ' ')
+            }
+            tone={
+              pay.status === 'paid'
+                ? 'green'
+                : pay.status === 'pending_verification'
+                  ? 'amber'
+                  : pay.status === 'rejected'
+                    ? 'rose'
+                    : 'neutral'
+            }
+            dot
+          />
+          {pay.rejectionReason && (
+            <p className="text-[11px] text-rose-600 dark:text-rose-400 max-w-[220px] truncate" title={pay.rejectionReason}>
+              {pay.rejectionReason}
+            </p>
+          )}
+          {(pay.verifiedByEmail || pay.verifiedByName) && (
+            <p className="text-[10px] font-mono text-[#525E56] dark:text-[#9AA39C]">
+              {pay.status === 'rejected' ? 'Rejected' : 'Verified'} by{' '}
+              {pay.verifiedByEmail || pay.verifiedByName}
+            </p>
+          )}
+        </div>
       ),
     },
     {
@@ -199,7 +212,14 @@ export function SubscriptionPage() {
             variant="primary"
             size="md"
             icon={QrCode}
-            onClick={() => setCheckoutOpen(true)}
+            disabled={isInspectReadOnly}
+            onClick={() => {
+              if (isInspectReadOnly) {
+                toast.error('Read & Assist Only: Super-admin inspection blocks billing changes.');
+                return;
+              }
+              setCheckoutOpen(true);
+            }}
           >
             {nextCharge.paymentType === 'onboarding_and_month_1'
               ? 'Activate Plan (₹4,999)'
@@ -207,6 +227,12 @@ export function SubscriptionPage() {
           </ActionButton>
         }
       />
+
+      {isInspectReadOnly && (
+        <GlassCard className="p-4 text-xs text-amber-800 dark:text-amber-200 border border-amber-500/35 bg-amber-500/10">
+          Super Admin Inspection Mode is Read &amp; Assist Only. Exit inspection to manage billing or ask the gym owner to complete payment.
+        </GlassCard>
+      )}
 
       {verifyingCf && (
         <GlassCard className="p-4 flex items-center gap-3 text-sm">
@@ -298,6 +324,11 @@ export function SubscriptionPage() {
                   ₹{Number(pay.amountInr).toLocaleString('en-IN')}
                 </span>
               </div>
+              {pay.rejectionReason && (
+                <p className="text-xs text-rose-600 dark:text-rose-400">
+                  Rejected: {pay.rejectionReason}
+                </p>
+              )}
               <div className="flex items-center justify-between pt-2 border-t border-black/6 dark:border-white/6">
                 <StatusBadge
                   label={pay.status.replace('_', ' ')}

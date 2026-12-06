@@ -416,7 +416,7 @@ export function SuperAdminTenants() {
             </button>
             <button
               type="button"
-              onClick={() => inspectTenantAsOwner(t)}
+              onClick={() => void inspectTenantAsOwner(t)}
               className="h-8 px-2.5 rounded-lg border border-black/10 dark:border-white/10 text-xs font-semibold inline-flex items-center gap-1 hover:border-[#82CB15]/50 cursor-pointer"
             >
               <Eye className="h-3.5 w-3.5" />
@@ -630,7 +630,14 @@ export function SuperAdminTenants() {
                       </button>
                       <button
                         type="button"
-                        onClick={() => inspectTenantAsOwner(t)}
+                        onClick={() =>
+                          void inspectTenantAsOwner(t).catch((err) =>
+                            toast(
+                              err instanceof Error ? err.message : 'Unable to start inspect session.',
+                              'error',
+                            ),
+                          )
+                        }
                         className="flex-1 h-9 rounded-lg bg-[#82CB15] text-[#080B0A] text-xs font-bold inline-flex items-center justify-center gap-1"
                       >
                         <Eye className="h-3.5 w-3.5" />
@@ -924,7 +931,14 @@ export function SuperAdminTenants() {
             <div className="space-y-2.5">
               <button
                 type="button"
-                onClick={() => inspectTenantAsOwner(manageTarget)}
+                onClick={() =>
+                  void inspectTenantAsOwner(manageTarget).catch((err) =>
+                    toast(
+                      err instanceof Error ? err.message : 'Unable to start inspect session.',
+                      'error',
+                    ),
+                  )
+                }
                 className="w-full h-10 rounded-xl bg-zinc-950 dark:bg-[#F5F7F5] text-white dark:text-[#080B0A] text-xs font-bold inline-flex items-center justify-center gap-2 cursor-pointer"
               >
                 <Eye className="h-4 w-4" />

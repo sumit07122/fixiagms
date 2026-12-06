@@ -39,7 +39,8 @@ import {
   StatusBadge,
 } from '../../components/ui/LiquidGlass';
 import { useToast } from '../../components/ui/ToastProvider';
-import { formatCurrency } from '../../utils/tenant';
+import { ProFeatureGateCard } from '../../components/billing/ProFeatureGateCard';
+import { formatCurrency, hasProFeatureAccess } from '../../utils/tenant';
 import { extractTimestampDate } from '../../utils/gymOperations';
 import { buildWhatsAppUrl } from '../../utils/billing';
 import {
@@ -125,6 +126,8 @@ export function OwnerStorePage() {
   const [savingItem, setSavingItem] = useState(false);
 
   const [busyOrderId, setBusyOrderId] = useState<string | null>(null);
+  const [rejectOrderTarget, setRejectOrderTarget] = useState<StoreOrder | null>(null);
+  const [rejectOrderReason, setRejectOrderReason] = useState('UTR not found in bank statement');
 
   useEffect(() => {
     const tabParam = searchParams.get('tab');
@@ -362,6 +365,7 @@ export function OwnerStorePage() {
   const handleOrderAction = async (
     order: StoreOrder,
     action: 'approve_upi' | 'reject_upi' | 'collect_desk' | 'mark_ready' | 'mark_completed' | 'cancel',
+    rejectionReason?: string,
   ) => {
     setBusyOrderId(order.id);
     try {
@@ -376,6 +380,7 @@ export function OwnerStorePage() {
         await updateStoreOrderStatus(order.id, {
           paymentStatus: 'rejected',
           fulfillmentStatus: 'cancelled',
+          rejectionReason: rejectionReason?.trim() || 'Rejected by gym owner after bank verification.',
         });
         toast.info(`Marked ${order.orderCode} UTR rejected & cancelled.`);
       } else if (action === 'collect_desk') {
@@ -415,6 +420,23 @@ export function OwnerStorePage() {
       <div className="space-y-5">
         <PageHeader title="Gym Store & Market" subtitle="Loading store catalog & pickup orders..." />
         <LoadingSkeleton rows={4} />
+      </div>
+    );
+  }
+
+  if (!hasProFeatureAccess(tenant, 'posStore')) {
+    return (
+      <div className="space-y-6">
+        <PageHeader
+          eyebrow="Club Pro Shop & Supplements"
+          title="Gym Store & Pickup Desk"
+          subtitle="Create custom product categories, manage whey, creatine, gear & apparel stock, and fulfill member UPI or desk orders."
+        />
+        <ProFeatureGateCard
+          feature="posStore"
+          canUpgrade={realRole === 'owner' || realRole === 'super_admin'}
+          currentPlanLabel={tenant?.saasPlan === 'starter' ? 'Starter Plan' : 'Current Plan'}
+        />
       </div>
     );
   }
@@ -972,6 +994,16 @@ export function OwnerStorePage() {
             </SolidPanel>
           )}
 
+          {stats.pendingUpiOrders > 0 && (
+            <div
+              role="note"
+              className="rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-2.5 flex items-center gap-2.5 text-xs font-semibold text-amber-800 dark:text-amber-300"
+            >
+              <AlertTriangle className="h-4 w-4 shrink-0" />
+              <span>Verify this UTR in your bank app before approving</span>
+            </div>
+          )}
+
           <FilterBar<OrderFilter>
             ariaLabel="Filter store orders"
             value={orderFilter}
@@ -1114,6 +1146,22 @@ export function OwnerStorePage() {
                       </p>
                     )}
 
+                    {order.rejectionReason && (
+                      <p className="text-xs font-medium text-rose-600 dark:text-rose-400">
+                        Rejection reason: {order.rejectionReason}
+                      </p>
+                    )}
+
+                    {(order.verifiedByEmail || order.verifiedByName) && (
+                      <p className="text-[11px] font-mono text-[#525E56] dark:text-[#9AA39C]">
+                        {order.paymentStatus === 'rejected' ? 'Rejected' : 'Verified'} by{' '}
+                        {order.verifiedByEmail || order.verifiedByName}
+                        {order.verifiedAt
+                          ? ` · ${new Date(order.verifiedAt).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' })}`
+                          : ''}
+                      </p>
+                    )}
+
                     {/* Fulfillment Action Bar */}
                     {!isClosed && (
                       <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
@@ -1125,7 +1173,10 @@ export function OwnerStorePage() {
                                 size="sm"
                                 icon={XCircle}
                                 disabled={isBusy}
-                                onClick={() => void handleOrderAction(order, 'reject_upi')}
+                                onClick={() => {
+                                  setRejectOrderTarget(order);
+                                  setRejectOrderReason('UTR not found in bank statement');
+                                }}
                               >
                                 Reject UTR
                               </ActionButton>
@@ -1196,6 +1247,65 @@ export function OwnerStorePage() {
           )}
         </div>
       )}
+
+      <Dialog
+        open={Boolean(rejectOrderTarget)}
+        onClose={() => {
+          if (!busyOrderId) setRejectOrderTarget(null);
+        }}
+        title="Reject Store Order UTR"
+        subtitle={
+          rejectOrderTarget
+            ? `${rejectOrderTarget.orderCode} · ${rejectOrderTarget.memberName} · UTR ${rejectOrderTarget.utrReference || '—'}`
+            : undefined
+        }
+        maxWidth="max-w-md"
+      >
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!rejectOrderTarget) return;
+            void handleOrderAction(rejectOrderTarget, 'reject_upi', rejectOrderReason).then(() => {
+              setRejectOrderTarget(null);
+            });
+          }}
+          className="space-y-4"
+        >
+          <div className="space-y-1.5">
+            <label htmlFor="store-reject-reason" className="block text-xs font-semibold">
+              Rejection Reason
+            </label>
+            <input
+              id="store-reject-reason"
+              type="text"
+              required
+              minLength={3}
+              maxLength={240}
+              value={rejectOrderReason}
+              onChange={(e) => setRejectOrderReason(e.target.value)}
+              className="w-full h-10 rounded-xl bg-white dark:bg-[#0A0C10] border border-black/10 dark:border-white/10 px-3.5 text-sm text-[#0A0C10] dark:text-[#F5F7F5] focus:outline-none focus:border-[#82CB15]"
+            />
+          </div>
+          <div className="flex items-center justify-end gap-2 pt-2 border-t border-black/8 dark:border-white/10">
+            <ActionButton
+              variant="secondary"
+              size="sm"
+              onClick={() => setRejectOrderTarget(null)}
+            >
+              Cancel
+            </ActionButton>
+            <ActionButton
+              type="submit"
+              variant="danger"
+              size="sm"
+              icon={busyOrderId ? Loader2 : XCircle}
+              disabled={Boolean(busyOrderId)}
+            >
+              Confirm Rejection
+            </ActionButton>
+          </div>
+        </form>
+      </Dialog>
 
       {/* CREATE / EDIT CATEGORY DIALOG */}
       <Dialog

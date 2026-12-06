@@ -1,17 +1,32 @@
 import {
   createContext,
+  useCallback,
   useContext,
   useEffect,
   useMemo,
   useState,
   type ReactNode,
 } from 'react';
+import {
+  applyPerformanceModeToDocument,
+  readBrowserDeviceCapabilities,
+  readStoredPerformancePref,
+  resolvePerformanceMode,
+  writeStoredPerformancePref,
+  type EffectivePerformanceMode,
+  type PerformanceModePreference,
+} from '../utils/devicePerformance';
 
 type ThemeMode = 'light' | 'dark';
 
 interface ThemeContextValue {
   theme: ThemeMode;
   isDark: boolean;
+  setTheme: (next: ThemeMode) => void;
+  toggleTheme: () => void;
+  perfPreference: PerformanceModePreference;
+  effectivePerfMode: EffectivePerformanceMode;
+  setPerfPreference: (next: PerformanceModePreference) => void;
 }
 
 const LEGACY_THEME_STORAGE_KEY = 'fixia_theme_mode';
@@ -27,11 +42,16 @@ function resolveSystemTheme(): ThemeMode {
 
 export function ThemeProvider({ children }: { children: ReactNode }) {
   const [theme, setTheme] = useState<ThemeMode>(resolveSystemTheme);
+  const [perfPreference, setPerfPreferenceState] = useState<PerformanceModePreference>(
+    readStoredPerformancePref,
+  );
+  const [effectivePerfMode, setEffectivePerfMode] = useState<EffectivePerformanceMode>(() =>
+    resolvePerformanceMode(readStoredPerformancePref(), readBrowserDeviceCapabilities()),
+  );
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
 
-    // Clear legacy manual override so appearance always follows OS preference
     try {
       window.localStorage.removeItem(LEGACY_THEME_STORAGE_KEY);
     } catch {
@@ -64,9 +84,28 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     document.documentElement.classList.toggle('dark', theme === 'dark');
   }, [theme]);
 
+  useEffect(() => {
+    const resolved = resolvePerformanceMode(perfPreference, readBrowserDeviceCapabilities());
+    setEffectivePerfMode(resolved);
+    applyPerformanceModeToDocument(resolved);
+  }, [perfPreference]);
+
+  const setPerfPreference = useCallback((next: PerformanceModePreference) => {
+    setPerfPreferenceState(next);
+    writeStoredPerformancePref(next);
+  }, []);
+
   const value = useMemo(
-    () => ({ theme, isDark: theme === 'dark' }),
-    [theme],
+    () => ({
+      theme,
+      isDark: theme === 'dark',
+      setTheme,
+      toggleTheme: () => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark')),
+      perfPreference,
+      effectivePerfMode,
+      setPerfPreference,
+    }),
+    [theme, perfPreference, effectivePerfMode, setPerfPreference],
   );
 
   return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>;

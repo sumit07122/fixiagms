@@ -5,45 +5,56 @@ import {
   AlertTriangle,
   ArrowRight,
   Award,
+  Building2,
   CalendarClock,
   CheckCircle2,
   Clock,
   Copy,
   CreditCard,
   Crosshair,
+  Download,
+  FileText,
   Flame,
+  Gauge,
+  Globe,
   Layers,
   Loader2,
-  LogIn,
   LogOut,
   MapPin,
   Megaphone,
   Navigation,
   PauseCircle,
+  Play,
+  Plus,
+  Printer,
   QrCode,
   Share2,
   ShieldCheck,
   ShoppingBag,
+  Smartphone,
   Snowflake,
+  Trash2,
   Trophy,
   Utensils,
   Wallet,
   Wrench,
 } from 'lucide-react';
-import { doc, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
 import QRCode from 'qrcode';
 import { useAuth } from '../../context/AuthContext';
-import { db } from '../../lib/firebase';
+import { useTheme } from '../../context/ThemeContext';
+import { useMemberLocale } from '../../context/MemberLocaleContext';
+import { usePWAInstall } from '../../hooks/usePWAInstall';
+import { PWAInstallButton } from '../../components/PWAInstallButton';
 import { EmptyStateCard } from '../../components/EmptyStateCard';
 import { MemberClubDirectionsMap } from '../../components/maps/MemberClubDirectionsMap';
 import type { MemberOutletContext } from './MemberLayout';
-import type { Plan } from '../../types/schema';
+import type { Payment, Plan, StoreOrder } from '../../types/schema';
 import { formatCurrency } from '../../utils/tenant';
 import { computeMemberValidity, formatLocalDateIso } from '../../utils/gymOperations';
 import {
   computeCheckInStreak,
   computeGstTaxSplit,
-  formatAttendanceMethodLabel,
+  formatGpsVerificationBadge,
 } from '../../utils/gstReports';
 import {
   calculateDistanceMeters,
@@ -60,9 +71,15 @@ import {
 } from '../../components/ui/LiquidGlass';
 import { MiniSparkline, RadialProgressRing } from '../../components/ui/AnimatedCharts';
 import { useToast } from '../../components/ui/ToastProvider';
+import { FitnessRingsCard } from '../../components/member/FitnessRingsCard';
+import { CircularDigitalPass } from '../../components/member/CircularDigitalPass';
+
+const SHOW_SIMULATOR =
+  import.meta.env.DEV || import.meta.env.VITE_ENABLE_SIMULATOR === 'true';
 
 export function MemberPassPage() {
   const { profile, tenant } = useAuth();
+  const { t } = useMemberLocale();
   const { pushToast } = useToast();
   const {
     memberRecord,
@@ -75,19 +92,22 @@ export function MemberPassPage() {
     loading,
     recordPassCheckIn,
     recordPassCheckOut,
+    confirmGpsCheckOut,
     toggleLeaderboardOptIn,
   } = useOutletContext<MemberOutletContext>();
 
   const [checkBusy, setCheckBusy] = useState(false);
   const [locatingGps, setLocatingGps] = useState(false);
   const [lastDistanceM, setLastDistanceM] = useState<number | null>(null);
+  const [permissionDenied, setPermissionDenied] = useState(false);
   const [gpsStatusNote, setGpsStatusNote] = useState<string | null>(null);
   const [bannerError, setBannerError] = useState<string | null>(null);
 
   const gymName = tenant?.name || 'Fixia GymOS';
-  const clubHasGpsPin = typeof tenant?.lat === 'number' && typeof tenant?.lng === 'number';
+  const clubLat = typeof tenant?.lat === 'number' ? tenant.lat : 12.9716;
+  const clubLng = typeof tenant?.lng === 'number' ? tenant.lng : 77.6412;
   const geofenceRadiusM = clampGeofenceRadius(tenant?.geofenceRadiusMeters);
-  const geofenceEnabled = clubHasGpsPin && tenant?.geofenceAutoPrompt !== false;
+  const gpsEnabled = tenant?.featureFlags?.geofenceAttendance !== false;
   const memberName = memberRecord?.name || profile?.name || 'Member';
   const expiryDate = memberRecord?.expiryDate || '';
   const planName = memberRecord?.planName || 'Membership';
@@ -99,14 +119,14 @@ export function MemberPassPage() {
 
   const statusLabel =
     validity?.category === 'pending'
-      ? 'Pending Activation'
+      ? t('pass.status.pending')
       : validity?.category === 'paused'
-        ? 'Paused / Frozen'
+        ? t('pass.status.paused')
         : validity?.isExpired
-          ? 'Expired'
+          ? t('pass.status.expired')
           : validity?.isExpiringSoon
-            ? 'Expiring Soon'
-            : 'Active';
+            ? t('pass.status.expiring')
+            : t('pass.status.active');
 
   const statusTone =
     validity?.isExpired
@@ -151,42 +171,110 @@ export function MemberPassPage() {
       }
       navigator.geolocation.getCurrentPosition(resolve, reject, {
         enableHighAccuracy: true,
-        timeout: 10000,
+        timeout: 4500,
         maximumAge: 15000,
       });
     });
 
-  const handleGpsCheckIn = async () => {
+  const handleGpsCheckIn = async (simulatedDistanceM?: number) => {
     if (!membershipActive) {
       setBannerError('Your membership is inactive. Renew your plan to check in.');
       return;
     }
-    if (!clubHasGpsPin || typeof tenant?.lat !== 'number' || typeof tenant?.lng !== 'number') {
-      await handleManualPassCheckIn();
-      return;
-    }
     setCheckBusy(true);
-    setLocatingGps(true);
+    setLocatingGps(gpsEnabled);
+    setPermissionDenied(false);
     setBannerError(null);
-    setGpsStatusNote('Checking your GPS distance from the club...');
+    setGpsStatusNote(
+      gpsEnabled
+        ? 'Verifying live GPS coordinates & accuracy against club entrance...'
+        : 'Checking in with your club pass...',
+    );
 
     try {
-      const pos = await requestCurrentPosition();
-      const userLat = Number(pos.coords.latitude.toFixed(6));
-      const userLng = Number(pos.coords.longitude.toFixed(6));
-      const distanceMeters = Math.round(
-        calculateDistanceMeters(
-          { lat: userLat, lng: userLng },
-          { lat: tenant.lat, lng: tenant.lng },
-        ),
-      );
+      if (!gpsEnabled) {
+        const res = await recordPassCheckIn({ verifiedByGps: false });
+        setLastDistanceM(null);
+        setLocatingGps(false);
+        setGpsStatusNote(`Checked in at ${gymName} (Front-desk / Pass mode)`);
+        pushToast({
+          tone: 'success',
+          title: res.alreadyActive ? 'Already checked in' : 'Checked In',
+          detail: `Session active at ${gymName}. Tap the circle when you finish.`,
+        });
+        return;
+      }
+
+      let userLat: number;
+      let userLng: number;
+      let accuracyM: number;
+      let distanceMeters: number;
+
+      if (SHOW_SIMULATOR && typeof simulatedDistanceM === 'number') {
+        userLat = Number((clubLat + simulatedDistanceM / 111320).toFixed(6));
+        userLng = clubLng;
+        accuracyM = 12;
+        distanceMeters = Math.round(
+          calculateDistanceMeters(
+            { lat: userLat, lng: userLng },
+            { lat: clubLat, lng: clubLng },
+          ),
+        );
+      } else {
+        let pos: GeolocationPosition;
+        try {
+          pos = await requestCurrentPosition();
+        } catch (geoErr) {
+          setLocatingGps(false);
+          setGpsStatusNote(null);
+          if (
+            typeof geoErr === 'object' &&
+            geoErr !== null &&
+            'code' in geoErr &&
+            (geoErr as { code?: number }).code === 1
+          ) {
+            setPermissionDenied(true);
+            setBannerError(
+              'Location access denied. Allow GPS permission above or ask reception for front-desk check-in.',
+            );
+          } else {
+            setBannerError(
+              'Unable to read your live GPS location. Step near the entrance and retry, or check in at reception.',
+            );
+          }
+          return;
+        }
+
+        userLat = Number(pos.coords.latitude.toFixed(6));
+        userLng = Number(pos.coords.longitude.toFixed(6));
+        accuracyM = Number.isFinite(pos.coords.accuracy)
+          ? Math.max(1, Math.round(pos.coords.accuracy))
+          : 25;
+
+        if (accuracyM > 100) {
+          setLocatingGps(false);
+          setGpsStatusNote(null);
+          setBannerError(
+            `GPS accuracy (${accuracyM}m) is weaker than the 100m limit. Wait a moment near the entrance or ask reception to check you in.`,
+          );
+          return;
+        }
+
+        distanceMeters = Math.round(
+          calculateDistanceMeters(
+            { lat: userLat, lng: userLng },
+            { lat: clubLat, lng: clubLng },
+          ),
+        );
+      }
+
       setLastDistanceM(distanceMeters);
       setLocatingGps(false);
 
       if (distanceMeters > geofenceRadiusM) {
         setGpsStatusNote(null);
         setBannerError(
-          `You are ${distanceMeters}m away from ${gymName}. Move within ${geofenceRadiusM}m of the club entrance to GPS check in.`,
+          `You are ${distanceMeters}m away from ${gymName}. Move within ${geofenceRadiusM}m of the club entrance to check in.`,
         );
         return;
       }
@@ -194,52 +282,21 @@ export function MemberPassPage() {
       const res = await recordPassCheckIn({
         lat: userLat,
         lng: userLng,
+        accuracyM,
         distanceMeters,
         verifiedByGps: true,
       });
-      setGpsStatusNote(`GPS verified · ${distanceMeters}m from entrance`);
+      const resolvedDist = res.distanceMeters ?? distanceMeters;
+      setLastDistanceM(resolvedDist);
+      setGpsStatusNote(`GPS Geofence verified · ${resolvedDist}m from club entrance`);
       pushToast({
         tone: 'success',
-        title: res.alreadyActive ? 'Already checked in' : `GPS Verified (${distanceMeters}m)`,
-        detail: `Checked in at ${gymName}. Tap Check Out when you finish.`,
+        title: res.alreadyActive ? 'Already checked in' : `GPS Verified (${resolvedDist}m)`,
+        detail: `Session active at ${gymName}. Tap the circle when you finish.`,
       });
     } catch (err) {
       setLocatingGps(false);
       setGpsStatusNote(null);
-      const geoErr = err as GeolocationPositionError | Error;
-      if ('code' in geoErr && typeof geoErr.code === 'number') {
-        if (geoErr.code === 1) {
-          setBannerError(
-            'Location permission denied. Allow browser location for GPS Check-In, or use Digital Pass / Front Desk below.',
-          );
-        } else if (geoErr.code === 3) {
-          setBannerError('GPS signal timed out indoors. Try again near the entrance or use Digital Pass below.');
-        } else {
-          setBannerError('Unable to read GPS coordinates right now. Try again or use Digital Pass below.');
-        }
-      } else {
-        setBannerError(err instanceof Error ? err.message : 'Unable to record GPS check-in.');
-      }
-    } finally {
-      setCheckBusy(false);
-    }
-  };
-
-  const handleManualPassCheckIn = async () => {
-    if (!membershipActive) {
-      setBannerError('Your membership is inactive. Renew your plan to check in.');
-      return;
-    }
-    setCheckBusy(true);
-    setBannerError(null);
-    try {
-      const res = await recordPassCheckIn();
-      pushToast({
-        tone: 'success',
-        title: res.alreadyActive ? 'Already checked in' : `Checked in at ${gymName}`,
-        detail: 'Tap Check Out when you finish your workout.',
-      });
-    } catch (err) {
       setBannerError(err instanceof Error ? err.message : 'Unable to record check-in.');
     } finally {
       setCheckBusy(false);
@@ -252,33 +309,79 @@ export function MemberPassPage() {
     setBannerError(null);
     try {
       let gpsPayload:
-        | { lat: number; lng: number; distanceMeters: number; verifiedByGps: boolean }
+        | { lat?: number; lng?: number; accuracyM?: number; verifiedByGps: boolean }
         | undefined;
-      if (clubHasGpsPin && typeof tenant?.lat === 'number' && typeof tenant?.lng === 'number') {
+
+      if (!gpsEnabled) {
+        gpsPayload = { verifiedByGps: false };
+      } else if (SHOW_SIMULATOR) {
+        gpsPayload = {
+          lat: Number((clubLat + 0.0001).toFixed(6)),
+          lng: clubLng,
+          accuracyM: 12,
+          verifiedByGps: true,
+        };
+      } else {
+        let pos: GeolocationPosition;
         try {
-          const pos = await requestCurrentPosition();
-          const lat = Number(pos.coords.latitude.toFixed(6));
-          const lng = Number(pos.coords.longitude.toFixed(6));
-          const distanceMeters = Math.round(
-            calculateDistanceMeters(
-              { lat, lng },
-              { lat: tenant.lat, lng: tenant.lng },
-            ),
-          );
-          gpsPayload = { lat, lng, distanceMeters, verifiedByGps: true };
+          pos = await requestCurrentPosition();
         } catch {
-          // Non-blocking: allow checkout even if indoor GPS is weak
+          setBannerError(
+            'Unable to verify GPS for check-out. Step near an open area and retry, or ask reception to check you out.',
+          );
+          return;
         }
+        const lat = Number(pos.coords.latitude.toFixed(6));
+        const lng = Number(pos.coords.longitude.toFixed(6));
+        const accuracyM = Number.isFinite(pos.coords.accuracy)
+          ? Math.max(1, Math.round(pos.coords.accuracy))
+          : 25;
+        if (accuracyM > 100) {
+          setBannerError(
+            `GPS accuracy (${accuracyM}m) is weaker than 100m. Retry in a clearer area or ask reception to check you out.`,
+          );
+          return;
+        }
+        gpsPayload = { lat, lng, accuracyM, verifiedByGps: true };
       }
+
       const res = await recordPassCheckOut(activeSession.id, gpsPayload);
       setGpsStatusNote(null);
       pushToast({
         tone: 'success',
-        title: 'Checked out cleanly',
+        title: gpsEnabled ? 'GPS Check-Out Confirmed' : 'Checked Out',
         detail: `Session logged (${res.durationMinutes} min). Great work today!`,
       });
     } catch (err) {
       setBannerError(err instanceof Error ? err.message : 'Unable to record check-out.');
+    } finally {
+      setCheckBusy(false);
+    }
+  };
+
+  const handleDriftPromptAction = async (
+    action: 'confirm_checkout' | 'still_inside' | 'trigger_prompt',
+  ) => {
+    if (!activeSession) return;
+    setCheckBusy(true);
+    setBannerError(null);
+    try {
+      await confirmGpsCheckOut(activeSession.id, action);
+      if (action === 'confirm_checkout') {
+        pushToast({
+          tone: 'success',
+          title: 'GPS Check-Out Confirmed',
+          detail: 'Workout session completed cleanly.',
+        });
+      } else if (action === 'still_inside') {
+        pushToast({
+          tone: 'info',
+          title: 'Kept checked in on floor',
+          detail: 'GPS drift ignored — your floor session remains active.',
+        });
+      }
+    } catch (err) {
+      setBannerError(err instanceof Error ? err.message : 'Unable to update GPS session.');
     } finally {
       setCheckBusy(false);
     }
@@ -320,7 +423,7 @@ export function MemberPassPage() {
               <Badge tone={statusTone}>{statusLabel}</Badge>
               <Badge tone="warning">
                 <Flame className="h-3 w-3 mr-1 inline" />
-                {streakDays}d Streak
+                {t('pass.streak', { days: streakDays })}
               </Badge>
             </div>
           </div>
@@ -334,153 +437,87 @@ export function MemberPassPage() {
                 ? validity.isExpired
                   ? '0d'
                   : `${validity.daysRemaining}d`
-                : 'Active'
+                : t('pass.status.active')
             }
-            sublabel="left"
+            sublabel={t('pass.daysLeft')}
             color={validity?.isExpired ? '#ef4444' : '#82CB15'}
           />
         </div>
 
-        {/* Live GPS Geofence & Digital Pass Check-In / Check-Out */}
-        <div
-          data-testid="digital-pass-checkin-card"
-          className="relative rounded-2xl bg-black/[0.04] dark:bg-white/[0.05] border border-black/8 dark:border-white/10 p-4 space-y-3"
-        >
-          <div className="flex items-start justify-between gap-3">
-            <div>
-              <div className="flex items-center gap-2 flex-wrap">
-                <p className="text-sm font-bold">
-                  {activeSession
-                    ? 'Checked In on Floor'
-                    : geofenceEnabled
-                      ? 'GPS Geofence Check-In'
-                      : 'Digital Pass Check-In'}
-                </p>
-                {geofenceEnabled && (
-                  <Badge tone={lastDistanceM !== null && lastDistanceM <= geofenceRadiusM ? 'lime' : 'neutral'}>
-                    <Navigation className="h-3 w-3 mr-1 inline" />
-                    {lastDistanceM !== null
-                      ? `${lastDistanceM}m away · ${geofenceRadiusM}m zone`
-                      : `${geofenceRadiusM}m GPS zone`}
-                  </Badge>
-                )}
-              </div>
-              <p className="text-[11px] text-[#525E56] dark:text-[#9AA39C] mt-1">
-                {loading
-                  ? 'Verifying membership...'
-                  : activeSession
-                    ? `Checked in at ${new Date(
-                        String(activeSession.checkInTime || activeSession.createdAt),
-                      ).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}${
-                        typeof activeSession.checkInDistanceM === 'number'
-                          ? ` · GPS ${activeSession.checkInDistanceM}m`
-                          : ''
-                      }`
-                    : geofenceEnabled
-                      ? `Tap below at ${gymName} to verify your GPS location within ${geofenceRadiusM}m.`
-                      : 'Tap below when you arrive at the club, or check in at the front desk.'}
-              </p>
-            </div>
-            <span
-              className={`h-2.5 w-2.5 rounded-full shrink-0 mt-1 ${
-                activeSession
-                  ? 'bg-[#20D477] shadow-[0_0_10px_#20D477]'
-                  : 'bg-[#82CB15]/50'
-              }`}
-            />
-          </div>
+        {/* Hero 220px 7-State Circular Digital Pass */}
+        <CircularDigitalPass
+          gymName={gymName}
+          geofenceRadiusM={geofenceRadiusM}
+          gpsEnabled={gpsEnabled}
+          membershipActive={membershipActive}
+          isFrozen={validity?.category === 'paused'}
+          loading={loading}
+          checkBusy={checkBusy}
+          locatingGps={locatingGps}
+          activeSession={activeSession}
+          lastDistanceM={lastDistanceM}
+          permissionDenied={permissionDenied}
+          onCheckIn={handleGpsCheckIn}
+          onCheckOut={handleCheckOut}
+          onDriftAction={handleDriftPromptAction}
+          onRetryPermission={() => {
+            setPermissionDenied(false);
+            void handleGpsCheckIn();
+          }}
+        />
 
-          {gpsStatusNote && !bannerError && (
-            <p className="text-xs text-[#4D7C0F] dark:text-[#82CB15] bg-[#82CB15]/10 border border-[#82CB15]/25 rounded-xl px-3 py-2">
-              {gpsStatusNote}
-            </p>
-          )}
+        {gpsStatusNote && !bannerError && (
+          <p className="text-xs text-[#446E0B] dark:text-[#C6FF3D] bg-[#C6FF3D]/12 border border-[#C6FF3D]/30 rounded-xl px-3.5 py-2.5">
+            {gpsStatusNote}
+          </p>
+        )}
 
-          {bannerError && (
-            <p className="text-xs text-rose-600 dark:text-rose-300 bg-rose-500/12 border border-rose-500/25 rounded-xl px-3 py-2">
-              {bannerError}
-            </p>
-          )}
-
-          {activeSession ? (
-            <button
-              type="button"
-              disabled={checkBusy}
-              onClick={() => void handleCheckOut()}
-              data-testid="pass-checkout-btn"
-              className="w-full h-11 rounded-xl bg-[#0A0C10] dark:bg-white text-white dark:text-[#0A0C10] text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
-            >
-              {checkBusy ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
-              ) : (
-                <LogOut className="h-4 w-4" />
-              )}
-              Check Out Now
-            </button>
-          ) : geofenceEnabled ? (
-            <div className="space-y-2">
-              <button
-                type="button"
-                disabled={checkBusy || !membershipActive || loading}
-                onClick={() => void handleGpsCheckIn()}
-                data-testid="pass-gps-checkin-btn"
-                className="w-full h-11 rounded-xl bg-[#82CB15] hover:bg-[#73b610] text-[#0A0C10] text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 shadow-sm shadow-[#82CB15]/30"
-              >
-                {checkBusy ? (
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                ) : (
-                  <Crosshair className="h-4 w-4" />
-                )}
-                {locatingGps ? 'Verifying GPS Location...' : 'Verify GPS & Check In'}
-              </button>
-              <button
-                type="button"
-                disabled={checkBusy || !membershipActive || loading}
-                onClick={() => void handleManualPassCheckIn()}
-                data-testid="pass-checkin-btn"
-                className="w-full h-9 rounded-xl border border-black/10 dark:border-white/12 text-[11px] font-semibold text-[#525E56] dark:text-[#9AA39C] hover:text-[#0A0C10] dark:hover:text-[#F5F7F5] inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
-              >
-                <LogIn className="h-3.5 w-3.5" />
-                Indoor / Front Desk Digital Pass Check-In
-              </button>
-            </div>
-          ) : (
-            <button
-              type="button"
-              disabled={checkBusy || !membershipActive || loading}
-              onClick={() => void handleManualPassCheckIn()}
-              data-testid="pass-checkin-btn"
-              className="w-full h-11 rounded-xl bg-[#82CB15] hover:bg-[#73b610] text-[#0A0C10] text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 shadow-sm shadow-[#82CB15]/30"
-            >
-              {checkBusy ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
-              ) : (
-                <LogIn className="h-4 w-4" />
-              )}
-              Tap to Check In
-            </button>
-          )}
-        </div>
+        {bannerError && (
+          <p className="text-xs text-rose-600 dark:text-rose-300 bg-rose-500/12 border border-rose-500/25 rounded-xl px-3.5 py-2.5">
+            {bannerError}
+          </p>
+        )}
 
         <div className="pt-3 border-t border-black/8 dark:border-white/10 flex items-center justify-between text-xs">
           <div>
-            <p className="text-[#525E56] dark:text-[#9AA39C]">Valid Until</p>
+            <p className="text-[#526071] dark:text-[#8B97A6]">{t('pass.validUntil')}</p>
             <p className="font-mono font-bold text-sm tabular-nums mt-0.5">
               {expiryDate || 'Not set'}
             </p>
           </div>
           <div className="text-right">
-            <p className="text-[#525E56] dark:text-[#9AA39C]">Branch</p>
-            <p className="font-bold text-sm mt-0.5">{tenant?.city || 'Main Branch'}</p>
+            <p className="text-[#526071] dark:text-[#8B97A6]">{t('pass.branch')}</p>
+            <p className="font-bold text-sm mt-0.5">{tenant?.city || t('pass.mainBranch')}</p>
           </div>
         </div>
       </GlassCard>
+
+      {/* Apple Fitness Concentric Daily Activity Rings */}
+      {(() => {
+        const todayLog = nutritionLogs.find((l) => l.dateIso === todayIso);
+        const macroTotals = computeNutritionTotals(todayLog?.meals ?? []);
+        const weekAgoMs = Date.now() - 7 * 86_400_000;
+        const weeklyVisits = attendanceRecords.filter((r) => {
+          const ts = Date.parse(String(r.checkInTime || r.createdAt || ''));
+          return !Number.isNaN(ts) && ts >= weekAgoMs;
+        }).length;
+        return (
+          <FitnessRingsCard
+            weeklyVisits={Math.max(weeklyVisits, activeSession ? 1 : 0)}
+            weeklyVisitGoal={5}
+            proteinLoggedG={macroTotals.proteinG}
+            proteinTargetG={todayLog?.proteinTargetG ?? 140}
+            streakDays={Math.max(streakDays, activeSession ? 1 : 0)}
+            streakGoal={7}
+          />
+        );
+      })()}
 
       {tenant?.noticeBoard && (
         <GlassCard padding="md" className="flex items-start gap-3">
           <Megaphone className="h-4 w-4 text-[#4D7C0F] dark:text-[#82CB15] mt-0.5 shrink-0" />
           <div className="text-xs space-y-1">
-            <p className="font-bold">Club Notice Board</p>
+            <p className="font-bold">{t('pass.noticeBoard')}</p>
             <p className="text-[#525E56] dark:text-[#9AA39C] leading-relaxed">
               {tenant.noticeBoard}
             </p>
@@ -504,13 +541,13 @@ export function MemberPassPage() {
           </span>
           <div className="min-w-0">
             <p className="text-[10px] font-bold uppercase tracking-widest text-[#4D7C0F] dark:text-[#82CB15]">
-              Interactive Anatomy
+              {t('pass.interactiveAnatomy')}
             </p>
             <h3 className="text-sm sm:text-base font-bold tracking-tight truncate">
-              Muscle Explorer &amp; Workout Builder
+              {t('pass.muscleExplorerTitle')}
             </h3>
             <p className="text-xs text-[#525E56] dark:text-[#9AA39C] truncate">
-              Tap 20 muscle regions, watch animated form guides &amp; log personal routines
+              {t('pass.muscleExplorerDesc')}
             </p>
           </div>
         </div>
@@ -539,7 +576,7 @@ export function MemberPassPage() {
               </span>
               <div className="min-w-0">
                 <p className="text-[11px] font-bold uppercase tracking-wider text-[#525E56] dark:text-[#9AA39C]">
-                  Nutrition Today
+                  {t('pass.nutritionToday')}
                 </p>
                 <p className="text-sm font-bold font-mono tabular-nums truncate">
                   {macroTotals.proteinG}g / {targetProtein}g P
@@ -559,7 +596,7 @@ export function MemberPassPage() {
               </span>
               <div className="min-w-0">
                 <p className="text-[11px] font-bold uppercase tracking-wider text-[#525E56] dark:text-[#9AA39C]">
-                  Gym Store
+                  {t('pass.gymStore')}
                 </p>
                 <p className="text-sm font-bold truncate">
                   {activeOrder ? activeOrder.orderCode : `${storeItems.filter((i) => i.isActive).length} Club Items`}
@@ -583,10 +620,10 @@ export function MemberPassPage() {
               </span>
               <div className="min-w-0">
                 <p className="text-[11px] font-bold uppercase tracking-wider text-[#525E56] dark:text-[#9AA39C]">
-                  Next Class
+                  {t('pass.nextClass')}
                 </p>
                 <p className="text-sm font-bold truncate">
-                  {nextClass ? nextClass.title : 'Book a Class'}
+                  {nextClass ? nextClass.title : t('pass.bookAClass')}
                 </p>
                 <p className="text-[11px] text-[#525E56] dark:text-[#9AA39C] truncate">
                   {nextClass ? `${nextClass.dateIso} · ${nextClass.startTime}` : 'View club schedule'}
@@ -672,7 +709,7 @@ export function MemberPassPage() {
                 className="flex items-center justify-between gap-2 text-xs py-2 border-b border-black/6 dark:border-white/8 last:border-0"
               >
                 <div>
-                  <p className="font-bold">{formatAttendanceMethodLabel(entry.method)}</p>
+                  <p className="font-bold">{formatGpsVerificationBadge(entry)}</p>
                   <p className="text-[11px] text-[#525E56] dark:text-[#9AA39C] font-mono">
                     {entry.dateIso || String(entry.checkInTime || '').slice(0, 10)} · In{' '}
                     {new Date(String(entry.checkInTime || entry.createdAt)).toLocaleTimeString([], {
@@ -715,8 +752,8 @@ export function MemberPassPage() {
       <SolidPanel padding="sm" className="flex items-center gap-3 text-xs text-[#525E56] dark:text-[#9AA39C]">
         <ShieldCheck className="h-4 w-4 text-[#4D7C0F] dark:text-[#82CB15] shrink-0" />
         <span>
-          Privacy-first attendance: zero background GPS or location tracking. Visits are logged only
-          when you tap Check In on your Digital Pass or verify at the front desk.
+          Privacy-first GPS attendance: zero background location tracking. Your Haversine distance
+          from the club entrance pin is checked only when you tap Check In or Check Out.
         </span>
       </SolidPanel>
     </div>
@@ -735,16 +772,18 @@ interface MemberUpiOrder {
 }
 
 export function MemberPlansPage() {
-  const { firebaseUser, profile, tenant, tenantId, isDevPreviewSession } = useAuth();
+  const { firebaseUser, profile, tenant, isDevPreviewSession } = useAuth();
   const { pushToast } = useToast();
   const {
     plans,
     memberRecord,
     memberPayments,
+    storeOrders,
     walletBalanceInr,
     installments,
     loading,
     requestSelfFreeze,
+    unfreezeMembership,
   } = useOutletContext<MemberOutletContext>();
   const activePlans = plans.filter((p) => p.isActive);
 
@@ -760,10 +799,35 @@ export function MemberPlansPage() {
   const [freezeDays, setFreezeDays] = useState(7);
   const [freezeReason, setFreezeReason] = useState('');
   const [freezeSaving, setFreezeSaving] = useState(false);
+  const [unfreezing, setUnfreezing] = useState(false);
+  const [selectedReceipt, setSelectedReceipt] = useState<
+    | { kind: 'membership'; payment: Payment }
+    | { kind: 'store'; order: StoreOrder }
+    | null
+  >(null);
 
   const gymHasUpi = Boolean(tenant?.gymUpiVpa && tenant.gymUpiVpa.includes('@'));
   const pendingVerifications = memberPayments.filter((p) => p.status === 'pending_verification');
+  const rejectedSubmissions = memberPayments.filter((p) => p.status === 'rejected');
   const maxSelfFreeze = tenant?.selfFreezeMaxDays ?? 21;
+  const isFrozen = memberRecord?.status === 'paused';
+
+  const handleEarlyUnfreeze = async () => {
+    setUnfreezing(true);
+    setError(null);
+    try {
+      await unfreezeMembership();
+      pushToast({
+        tone: 'success',
+        title: 'Membership resumed!',
+        detail: 'Your GPS Digital Pass is now active again.',
+      });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to resume membership.');
+    } finally {
+      setUnfreezing(false);
+    }
+  };
 
   const startMemberUpiOrder = async (plan: Plan) => {
     setCheckoutPlan(plan);
@@ -779,7 +843,10 @@ export function MemberPlansPage() {
 
     setCreatingOrder(true);
     try {
-      if (firebaseUser) {
+      if (!isDevPreviewSession) {
+        if (!firebaseUser) {
+          throw new Error('Authentication required to start UPI checkout.');
+        }
         const token = await firebaseUser.getIdToken();
         const res = await fetch('/api/member-payments/upi/create-order', {
           method: 'POST',
@@ -788,16 +855,14 @@ export function MemberPlansPage() {
             Authorization: `Bearer ${token}`,
           },
           body: JSON.stringify({ planId: plan.id }),
-        }).catch(() => null);
-        if (res?.ok) {
+        });
+        if (res.ok) {
           const data = (await res.json()) as MemberUpiOrder;
           setUpiOrder(data);
           return;
         }
-        if (res && res.status < 500 && res.status !== 404) {
-          const errBody = (await res.json().catch(() => ({}))) as { error?: string };
-          throw new Error(errBody.error || 'Could not create UPI checkout order.');
-        }
+        const errBody = (await res.json().catch(() => ({}))) as { error?: string };
+        throw new Error(errBody.error || 'Could not create UPI checkout order.');
       }
 
       if (!tenant?.gymUpiVpa) {
@@ -821,24 +886,6 @@ export function MemberPlansPage() {
         margin: 2,
         errorCorrectionLevel: 'M',
       });
-
-      if (firebaseUser && tenantId) {
-        const targetMemberId = memberRecord?.id || firebaseUser.uid;
-        await setDoc(doc(db, 'tenants', tenantId, 'payments', orderId), {
-          tenantId,
-          memberId: targetMemberId,
-          memberName: memberRecord?.name || profile?.name || 'Member',
-          planId: plan.id,
-          planName: plan.name,
-          amount: plan.price,
-          currency: plan.currency,
-          method: 'UPI',
-          status: 'pending',
-          gateway: 'direct_upi',
-          gatewayOrderId: orderId,
-          createdAt: serverTimestamp(),
-        });
-      }
 
       setUpiOrder({
         orderId,
@@ -873,41 +920,35 @@ export function MemberPlansPage() {
     setSubmittingUtr(true);
     setError(null);
     try {
-      let submittedViaApi = false;
-      if (firebaseUser) {
-        const token = await firebaseUser.getIdToken();
-        const res = await fetch('/api/member-payments/upi/verify-utr', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${token}`,
-          },
-          body: JSON.stringify({ orderId: upiOrder.orderId, utr: cleaned }),
-        }).catch(() => null);
-        if (res?.ok) {
-          const data = (await res.json().catch(() => ({}))) as { message?: string };
-          submittedViaApi = true;
-          setSubmittedNotice(
-            data.message ||
-              'UTR submitted! Your gym owner will approve and extend your pass shortly.',
-          );
-        } else if (res && res.status < 500 && res.status !== 404) {
-          const data = (await res.json().catch(() => ({}))) as { error?: string };
-          throw new Error(data.error || 'Could not submit UTR.');
-        }
+      if (isDevPreviewSession) {
+        setSubmittedNotice(
+          'UTR submitted in preview mode! Your gym owner will approve and extend your pass shortly.',
+        );
+        pushToast({ tone: 'success', title: 'UTR submitted for owner approval' });
+        return;
       }
 
-      if (!submittedViaApi) {
-        if (firebaseUser && tenantId) {
-          await updateDoc(doc(db, 'tenants', tenantId, 'payments', upiOrder.orderId), {
-            status: 'pending_verification',
-            gatewayPaymentId: cleaned,
-          });
-        }
-        setSubmittedNotice(
-          'UTR submitted! Your gym owner will approve and extend your pass shortly.',
-        );
+      if (!firebaseUser) {
+        throw new Error('Authentication required to submit UTR.');
       }
+
+      const token = await firebaseUser.getIdToken();
+      const res = await fetch('/api/member-payments/upi/verify-utr', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ orderId: upiOrder.orderId, utr: cleaned }),
+      });
+      const data = (await res.json().catch(() => ({}))) as { message?: string; error?: string };
+      if (!res.ok) {
+        throw new Error(data.error || 'Could not submit UTR.');
+      }
+      setSubmittedNotice(
+        data.message ||
+          'UTR submitted! Your gym owner will approve and extend your pass shortly.',
+      );
       pushToast({ tone: 'success', title: 'UTR submitted for owner approval' });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to submit UTR.');
@@ -947,17 +988,59 @@ export function MemberPlansPage() {
         }
         actions={
           memberRecord ? (
-            <button
-              type="button"
-              onClick={() => setShowFreezeModal(true)}
-              className="h-9 px-3.5 rounded-xl border border-black/10 dark:border-white/12 glass-chrome text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer shrink-0"
-            >
-              <Snowflake className="h-3.5 w-3.5 text-sky-500" />
-              Freeze Plan
-            </button>
+            isFrozen ? (
+              <button
+                type="button"
+                disabled={unfreezing}
+                onClick={() => void handleEarlyUnfreeze()}
+                data-testid="member-unfreeze-btn"
+                className="h-9 px-3.5 rounded-xl bg-[#82CB15] hover:bg-[#73b610] text-[#0A0C10] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer shrink-0"
+              >
+                <Play className="h-3.5 w-3.5" />
+                {unfreezing ? 'Resuming...' : 'Resume Plan Now'}
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setShowFreezeModal(true)}
+                data-testid="member-open-freeze-btn"
+                className="h-9 px-3.5 rounded-xl border border-black/10 dark:border-white/12 glass-chrome text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer shrink-0"
+              >
+                <Snowflake className="h-3.5 w-3.5 text-sky-500" />
+                Freeze Plan
+              </button>
+            )
           ) : undefined
         }
       />
+
+      {isFrozen && (
+        <GlassCard
+          padding="md"
+          className="border-sky-500/35 bg-sky-500/8 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+        >
+          <div className="space-y-0.5">
+            <p className="text-xs font-bold text-sky-700 dark:text-sky-300 flex items-center gap-1.5">
+              <Snowflake className="h-4 w-4" />
+              Membership Currently Frozen
+              {memberRecord?.freezeUntil ? ` until ${memberRecord.freezeUntil}` : ''}
+            </p>
+            <p className="text-[11px] text-[#525E56] dark:text-[#9AA39C]">
+              Your pass will auto-resume on the end date, or you can resume early anytime in 1 tap.
+            </p>
+          </div>
+          <button
+            type="button"
+            disabled={unfreezing}
+            onClick={() => void handleEarlyUnfreeze()}
+            data-testid="member-banner-unfreeze-btn"
+            className="h-9 px-3.5 rounded-xl bg-[#82CB15] text-[#0A0C10] text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer shrink-0"
+          >
+            <Play className="h-3.5 w-3.5" />
+            {unfreezing ? 'Resuming...' : 'Resume Membership'}
+          </button>
+        </GlassCard>
+      )}
 
       <div className="grid grid-cols-2 gap-3">
         <MetricCard
@@ -982,6 +1065,21 @@ export function MemberPlansPage() {
           {pendingVerifications.map((p) => (
             <p key={p.id} className="font-mono text-[11px] text-[#525E56] dark:text-[#9AA39C]">
               {p.planName} · UTR {p.gatewayPaymentId} · {formatCurrency(p.amount, p.currency)}
+            </p>
+          ))}
+        </GlassCard>
+      )}
+
+      {rejectedSubmissions.length > 0 && (
+        <GlassCard padding="md" className="border-rose-500/35 space-y-1.5 text-xs">
+          <div className="flex items-center gap-2 font-bold text-rose-700 dark:text-rose-300">
+            <AlertTriangle className="h-4 w-4 shrink-0" />
+            <span>Declined UPI Submissions ({rejectedSubmissions.length})</span>
+          </div>
+          {rejectedSubmissions.slice(0, 3).map((p) => (
+            <p key={p.id} className="text-[11px] text-[#525E56] dark:text-[#9AA39C]">
+              <span className="font-mono font-semibold">UTR {p.gatewayPaymentId || '—'}</span> ·{' '}
+              {p.rejectionReason || 'Rejected after bank statement verification.'}
             </p>
           ))}
         </GlassCard>
@@ -1048,28 +1146,77 @@ export function MemberPlansPage() {
         />
       )}
 
-      {memberPayments.filter((p) => p.status === 'paid').length > 0 && (
+      {(memberPayments.filter((p) => p.status === 'paid').length > 0 ||
+        storeOrders.filter((o) => o.paymentStatus === 'paid').length > 0) && (
         <SolidPanel padding="md" className="space-y-2.5">
-          <h3 className="text-xs font-bold uppercase tracking-wider text-[#525E56] dark:text-[#9AA39C]">
-            Recent Receipts
-          </h3>
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="text-xs font-bold uppercase tracking-wider text-[#525E56] dark:text-[#9AA39C]">
+              Tax Invoices &amp; Paid Receipts
+            </h3>
+            <span className="text-[11px] text-[#525E56] dark:text-[#9AA39C]">
+              Tap any receipt to view or print GST invoice
+            </span>
+          </div>
           {memberPayments
             .filter((p) => p.status === 'paid')
             .slice(0, 5)
             .map((p) => (
               <div
                 key={p.id}
-                className="flex items-center justify-between text-xs py-2 border-b border-black/6 dark:border-white/8 last:border-0"
+                className="flex items-center justify-between gap-3 text-xs py-2.5 border-b border-black/6 dark:border-white/8 last:border-0"
               >
-                <div>
-                  <p className="font-bold">{p.planName || 'Membership'}</p>
-                  <p className="text-[11px] font-mono text-[#525E56] dark:text-[#9AA39C]">
-                    {p.invoiceNo || p.id} · {(p.paidAt || '').slice(0, 10)}
+                <div className="min-w-0">
+                  <p className="font-bold truncate">{p.planName || 'Membership'}</p>
+                  <p className="text-[11px] font-mono text-[#525E56] dark:text-[#9AA39C] truncate">
+                    {p.invoiceNo || p.id} · {(p.paidAt || '').slice(0, 10)} · {p.method}
                   </p>
                 </div>
-                <span className="font-mono font-bold text-[#4D7C0F] dark:text-[#82CB15]">
-                  {formatCurrency(p.amount, p.currency)}
-                </span>
+                <div className="flex items-center gap-2.5 shrink-0">
+                  <span className="font-mono font-bold text-[#4D7C0F] dark:text-[#82CB15]">
+                    {formatCurrency(p.amount, p.currency)}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedReceipt({ kind: 'membership', payment: p })}
+                    data-testid="view-tax-receipt-btn"
+                    className="h-8 px-2.5 rounded-lg border border-black/10 dark:border-white/12 hover:border-[#82CB15]/50 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <FileText className="h-3 w-3 text-[#4D7C0F] dark:text-[#82CB15]" />
+                    Receipt
+                  </button>
+                </div>
+              </div>
+            ))}
+          {storeOrders
+            .filter((o) => o.paymentStatus === 'paid')
+            .slice(0, 3)
+            .map((o) => (
+              <div
+                key={o.id}
+                className="flex items-center justify-between gap-3 text-xs py-2.5 border-b border-black/6 dark:border-white/8 last:border-0"
+              >
+                <div className="min-w-0">
+                  <p className="font-bold truncate">
+                    Gym Store · {o.items.map((it) => `${it.qty}x ${it.name}`).join(', ')}
+                  </p>
+                  <p className="text-[11px] font-mono text-[#525E56] dark:text-[#9AA39C] truncate">
+                    {o.orderCode} · {String(o.createdAt).slice(0, 10)}
+                  </p>
+                </div>
+                <div className="flex items-center gap-2.5 shrink-0">
+                  <span className="font-mono font-bold text-[#4D7C0F] dark:text-[#82CB15]">
+                    {formatCurrency(o.subtotalInr, tenant?.currency ?? 'INR')}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedReceipt({ kind: 'store', order: o })}
+                    data-testid="view-store-receipt-btn"
+                    className="h-8 px-2.5 rounded-lg border border-black/10 dark:border-white/12 hover:border-[#82CB15]/50 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <FileText className="h-3 w-3 text-[#4D7C0F] dark:text-[#82CB15]" />
+                    Receipt
+                  </button>
+                </div>
               </div>
             ))}
         </SolidPanel>
@@ -1215,15 +1362,143 @@ export function MemberPlansPage() {
           ) : null}
         </div>
       </Dialog>
+      {/* Self-Service Printable Tax Receipt Dialog */}
+      <Dialog
+        open={Boolean(selectedReceipt)}
+        onClose={() => setSelectedReceipt(null)}
+        title="Tax Invoice & Payment Receipt"
+        subtitle={`${tenant?.name || 'Fixia GymOS'}${tenant?.taxNumber ? ` · GSTIN ${tenant.taxNumber}` : ''}`}
+      >
+        {selectedReceipt &&
+          (() => {
+            const totalAmount =
+              selectedReceipt.kind === 'membership'
+                ? selectedReceipt.payment.amount
+                : selectedReceipt.order.subtotalInr;
+            const currencyCode =
+              selectedReceipt.kind === 'membership'
+                ? selectedReceipt.payment.currency
+                : (tenant?.currency ?? 'INR');
+            const invoiceNo =
+              selectedReceipt.kind === 'membership'
+                ? selectedReceipt.payment.invoiceNo || selectedReceipt.payment.id
+                : selectedReceipt.order.orderCode;
+            const paidDate =
+              selectedReceipt.kind === 'membership'
+                ? (selectedReceipt.payment.paidAt || '').slice(0, 10)
+                : String(selectedReceipt.order.createdAt).slice(0, 10);
+            const itemTitle =
+              selectedReceipt.kind === 'membership'
+                ? selectedReceipt.payment.planName || 'Club Membership'
+                : selectedReceipt.order.items.map((it) => `${it.qty}x ${it.name}`).join(', ');
+            const gstSplit = computeGstTaxSplit({
+              amount: totalAmount,
+              taxRate: tenant?.taxRate ?? 0,
+              clubStateCode: tenant?.stateCode,
+            });
+            return (
+              <div data-testid="member-printable-receipt" className="space-y-4 text-xs">
+                <div className="rounded-2xl border border-black/10 dark:border-white/12 p-4 space-y-3 bg-black/[0.02] dark:bg-white/[0.02]">
+                  <div className="flex items-start justify-between gap-3 border-b border-black/8 dark:border-white/10 pb-3">
+                    <div>
+                      <p className="font-bold text-sm">{tenant?.name || 'Fixia Club'}</p>
+                      <p className="text-[11px] text-[#525E56] dark:text-[#9AA39C]">
+                        {tenant?.address || tenant?.city || ''}
+                      </p>
+                      {tenant?.taxNumber && (
+                        <p className="text-[11px] font-mono text-[#525E56] dark:text-[#9AA39C]">
+                          {tenant.taxLabel || 'GSTIN'}: {tenant.taxNumber}
+                        </p>
+                      )}
+                    </div>
+                    <div className="text-right font-mono">
+                      <Badge tone="lime">PAID</Badge>
+                      <p className="font-bold mt-1">{invoiceNo}</p>
+                      <p className="text-[11px] text-[#525E56] dark:text-[#9AA39C]">{paidDate}</p>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-between">
+                    <span className="text-[#525E56] dark:text-[#9AA39C]">Billed To</span>
+                    <span className="font-bold">{memberRecord?.name || profile?.name || 'Member'}</span>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span className="text-[#525E56] dark:text-[#9AA39C]">Item / Package</span>
+                    <span className="font-semibold text-right max-w-[60%]">{itemTitle}</span>
+                  </div>
+                  <div className="flex items-center justify-between font-mono">
+                    <span className="text-[#525E56] dark:text-[#9AA39C]">Taxable Subtotal</span>
+                    <span>{formatCurrency(gstSplit.subtotal, currencyCode)}</span>
+                  </div>
+                  {gstSplit.taxRate > 0 && (
+                    <>
+                      <div className="flex items-center justify-between font-mono">
+                        <span className="text-[#525E56] dark:text-[#9AA39C]">
+                          CGST ({gstSplit.taxRate / 2}%)
+                        </span>
+                        <span>{formatCurrency(gstSplit.cgst, currencyCode)}</span>
+                      </div>
+                      <div className="flex items-center justify-between font-mono">
+                        <span className="text-[#525E56] dark:text-[#9AA39C]">
+                          SGST ({gstSplit.taxRate / 2}%)
+                        </span>
+                        <span>{formatCurrency(gstSplit.sgst, currencyCode)}</span>
+                      </div>
+                    </>
+                  )}
+                  <div className="flex items-center justify-between pt-2 border-t border-black/8 dark:border-white/10 text-sm font-bold font-mono">
+                    <span>Total Paid</span>
+                    <span className="text-[#4D7C0F] dark:text-[#82CB15]">
+                      {formatCurrency(gstSplit.total, currencyCode)}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => window.print()}
+                    className="flex-1 h-10 rounded-xl bg-[#82CB15] hover:bg-[#73b610] text-[#0A0C10] text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <Printer className="h-3.5 w-3.5" />
+                    Print / Save PDF
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedReceipt(null)}
+                    className="h-10 px-4 rounded-xl border border-black/10 dark:border-white/12 text-xs font-bold cursor-pointer"
+                  >
+                    Close
+                  </button>
+                </div>
+              </div>
+            );
+          })()}
+      </Dialog>
     </div>
   );
 }
 
 export function MemberProfilePage() {
-  const { profile, tenant, logout } = useAuth();
+  const {
+    firebaseUser,
+    profile,
+    tenant,
+    tenantId,
+    isDevPreviewSession,
+    switchGymWorkspace,
+    joinExistingGym,
+    logout,
+  } = useAuth();
+  const { locale, setLocale, t } = useMemberLocale();
+  const { perfPreference, effectivePerfMode, setPerfPreference } = useTheme();
+  const { isInstalled, canInstall } = usePWAInstall();
   const { pushToast } = useToast();
   const {
     memberRecord,
+    attendanceRecords,
+    memberPayments,
+    storeOrders,
     bodyMetrics,
     dailyHabits,
     saveBodyMetric,
@@ -1248,6 +1523,82 @@ export function MemberProfilePage() {
 
   const [equipName, setEquipName] = useState('');
   const [equipIssue, setEquipIssue] = useState('');
+
+  const [showJoinGymModal, setShowJoinGymModal] = useState(false);
+  const [newGymCode, setNewGymCode] = useState('');
+  const [newGymPhone, setNewGymPhone] = useState('');
+  const [switchingGymId, setSwitchingGymId] = useState<string | null>(null);
+  const [joiningGymBusy, setJoiningGymBusy] = useState(false);
+
+  const [exportingData, setExportingData] = useState(false);
+  const [showDeleteAccountModal, setShowDeleteAccountModal] = useState(false);
+  const [deleteConfirmText, setDeleteConfirmText] = useState('');
+  const [deletingAccount, setDeletingAccount] = useState(false);
+
+  const joinedClubs = useMemo(() => {
+    const list = profile?.joinedTenants ?? [];
+    if (list.length > 0) return list;
+    if (tenantId) {
+      return [
+        {
+          tenantId,
+          gymName: tenant?.name || tenantId,
+          gymSlug: tenant?.slug || tenantId,
+          role: profile?.role || ('member' as const),
+          memberId: memberRecord?.id || null,
+        },
+      ];
+    }
+    return [];
+  }, [profile?.joinedTenants, profile?.role, tenantId, tenant?.name, tenant?.slug, memberRecord?.id]);
+
+  const handleSwitchClub = async (targetTenantId: string, gymLabel: string) => {
+    if (targetTenantId === tenantId) return;
+    setSwitchingGymId(targetTenantId);
+    try {
+      await switchGymWorkspace(targetTenantId);
+      pushToast({
+        tone: 'success',
+        title: `Switched to ${gymLabel}`,
+        detail: 'Your Digital Pass, workouts, and store now reflect this club.',
+      });
+    } catch (err) {
+      pushToast({
+        tone: 'error',
+        title: err instanceof Error ? err.message : 'Unable to switch club.',
+      });
+    } finally {
+      setSwitchingGymId(null);
+    }
+  };
+
+  const handleJoinAnotherClub = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!newGymCode.trim()) return;
+    setJoiningGymBusy(true);
+    try {
+      const joined = await joinExistingGym({
+        gymCode: newGymCode.trim(),
+        role: 'member',
+        phone: newGymPhone.trim() || undefined,
+      });
+      setShowJoinGymModal(false);
+      setNewGymCode('');
+      setNewGymPhone('');
+      pushToast({
+        tone: 'success',
+        title: `Joined ${joined.name}`,
+        detail: 'Added to your multi-gym switcher and set as active club.',
+      });
+    } catch (err) {
+      pushToast({
+        tone: 'error',
+        title: err instanceof Error ? err.message : 'Unable to join club.',
+      });
+    } finally {
+      setJoiningGymBusy(false);
+    }
+  };
 
   const referralCode =
     memberRecord?.referralCode ||
@@ -1298,35 +1649,361 @@ export function MemberProfilePage() {
     });
   };
 
+  const handleExportMyData = async () => {
+    setExportingData(true);
+    try {
+      let exportPayload: unknown;
+      if (isDevPreviewSession || !firebaseUser) {
+        exportPayload = {
+          exportedAt: new Date().toISOString(),
+          dpdpVersion: profile?.dpdpConsentVersion ?? '2026-dpdp-v1',
+          account: {
+            uid: profile?.uid ?? 'dev-preview-user',
+            name: profile?.name ?? 'Member',
+            email: profile?.email ?? '',
+            dpdpConsentAcceptedAt: profile?.dpdpConsentAcceptedAt ?? null,
+            dpdpConsentLocation: Boolean(profile?.dpdpConsentLocation),
+            dpdpConsentHealthData: Boolean(profile?.dpdpConsentHealthData),
+          },
+          memberships: joinedClubs,
+          records: {
+            members: memberRecord ? [memberRecord] : [],
+            attendance: attendanceRecords,
+            bodyMetrics,
+            dailyHabits,
+            payments: memberPayments,
+            storeOrders,
+          },
+          retentionNotice:
+            'Statutory GST invoices and payment ledgers remain archived under "Deleted member" even after account deletion.',
+        };
+      } else {
+        const token = await firebaseUser.getIdToken();
+        const res = await fetch('/api/privacy/export', {
+          method: 'GET',
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        const data = (await res.json().catch(() => ({}))) as { error?: string };
+        if (!res.ok) {
+          throw new Error(data.error || 'Could not export your personal data right now.');
+        }
+        exportPayload = data;
+      }
+
+      const blob = new Blob([JSON.stringify(exportPayload, null, 2)], {
+        type: 'application/json',
+      });
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement('a');
+      anchor.href = url;
+      anchor.download = `fixia-dpdp-export-${formatLocalDateIso()}.json`;
+      document.body.appendChild(anchor);
+      anchor.click();
+      document.body.removeChild(anchor);
+      URL.revokeObjectURL(url);
+
+      pushToast({
+        tone: 'success',
+        title: 'Personal data exported (JSON)',
+        detail: 'Your profile, consent timestamps, attendance, body stats, and GST receipts were downloaded.',
+      });
+    } catch (err) {
+      pushToast({
+        tone: 'error',
+        title: err instanceof Error ? err.message : 'Unable to export personal data.',
+      });
+    } finally {
+      setExportingData(false);
+    }
+  };
+
+  const handleConfirmDeleteAccount = async (e: FormEvent) => {
+    e.preventDefault();
+    if (deleteConfirmText.trim().toUpperCase() !== 'DELETE') return;
+    setDeletingAccount(true);
+    try {
+      if (isDevPreviewSession || !firebaseUser) {
+        setShowDeleteAccountModal(false);
+        setDeleteConfirmText('');
+        pushToast({
+          tone: 'info',
+          title: 'Account anonymization simulated (Preview)',
+          detail:
+            'Personal fields cleared to "Deleted member"; statutory GST invoices & payment totals retained.',
+        });
+        return;
+      }
+
+      const token = await firebaseUser.getIdToken();
+      const res = await fetch('/api/privacy/delete-account', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ confirmation: 'DELETE' }),
+      });
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) {
+        throw new Error(data.error || 'Could not delete account right now.');
+      }
+      setShowDeleteAccountModal(false);
+      pushToast({
+        tone: 'success',
+        title: 'Account anonymized & deleted',
+        detail:
+          'Personal details cleared. Statutory GST invoices are retained under "Deleted member".',
+      });
+      await logout();
+    } catch (err) {
+      pushToast({
+        tone: 'error',
+        title: err instanceof Error ? err.message : 'Unable to delete account.',
+      });
+    } finally {
+      setDeletingAccount(false);
+    }
+  };
+
   return (
     <div className="space-y-5">
       <PageHeader
-        eyebrow="Member Account"
-        title="Profile & Progress"
-        description="Personal details, daily habits, 1RM records, referral pass, and safety waiver."
+        eyebrow={t('profile.eyebrow')}
+        title={t('profile.title')}
+        description={t('profile.description')}
       />
 
       <SolidPanel padding="none" className="divide-y divide-black/8 dark:divide-white/10 text-sm">
         <div className="p-4 flex items-center justify-between gap-3">
-          <span className="text-[#525E56] dark:text-[#9AA39C]">Name</span>
+          <span className="text-[#525E56] dark:text-[#9AA39C]">{t('profile.name')}</span>
           <span className="font-bold truncate">{profile?.name || 'Member'}</span>
         </div>
         <div className="p-4 flex items-center justify-between gap-3">
-          <span className="text-[#525E56] dark:text-[#9AA39C]">Email</span>
+          <span className="text-[#525E56] dark:text-[#9AA39C]">{t('profile.email')}</span>
           <span className="font-mono text-xs truncate">{profile?.email || '—'}</span>
         </div>
         <div className="p-4 flex items-center justify-between gap-3">
-          <span className="text-[#525E56] dark:text-[#9AA39C]">Gym</span>
+          <span className="text-[#525E56] dark:text-[#9AA39C]">{t('profile.activeGym')}</span>
           <span className="font-bold truncate">{tenant?.name || '—'}</span>
         </div>
       </SolidPanel>
+
+      {/* App Language (EN / Hindi), PWA Install & Low-End Android Performance Mode */}
+      <SolidPanel padding="md" className="space-y-4" data-testid="member-app-preferences-panel">
+        <h3 className="text-xs font-bold uppercase tracking-wider flex items-center gap-1.5">
+          <Globe className="h-3.5 w-3.5 text-[#4D7C0F] dark:text-[#82CB15]" />
+          {t('profile.appPreferences')}
+        </h3>
+
+        {/* English / Hindi Switcher */}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+          <div>
+            <p className="text-xs font-bold">{t('profile.languageLabel')}</p>
+            <p className="text-[11px] text-[#525E56] dark:text-[#9AA39C]">
+              {t('profile.languageHint')}
+            </p>
+          </div>
+          <div className="inline-flex rounded-xl bg-black/[0.04] dark:bg-white/[0.06] p-1 gap-1 self-start sm:self-auto">
+            <button
+              type="button"
+              onClick={() => setLocale('en')}
+              data-testid="member-profile-lang-en"
+              className={[
+                'h-8 px-3 rounded-lg text-xs font-bold transition-colors cursor-pointer',
+                locale === 'en'
+                  ? 'bg-[#3DD6FF] text-[#0B0F14]'
+                  : 'text-[#525E56] dark:text-[#9AA39C] hover:text-[#0B0F14] dark:hover:text-white',
+              ].join(' ')}
+            >
+              English
+            </button>
+            <button
+              type="button"
+              onClick={() => setLocale('hi')}
+              data-testid="member-profile-lang-hi"
+              className={[
+                'h-8 px-3 rounded-lg text-xs font-bold transition-colors cursor-pointer',
+                locale === 'hi'
+                  ? 'bg-[#3DD6FF] text-[#0B0F14]'
+                  : 'text-[#525E56] dark:text-[#9AA39C] hover:text-[#0B0F14] dark:hover:text-white',
+              ].join(' ')}
+            >
+              हिंदी
+            </button>
+          </div>
+        </div>
+
+        {/* Low-End Android GPU / Reduced-Transparency Performance Mode */}
+        <div className="pt-3 border-t border-black/8 dark:border-white/10 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+          <div>
+            <p className="text-xs font-bold flex items-center gap-1.5">
+              <Gauge className="h-3.5 w-3.5 text-[#4D7C0F] dark:text-[#82CB15]" />
+              {t('profile.perfLabel')}
+              <span className="font-mono text-[10px] font-semibold uppercase px-1.5 py-0.5 rounded bg-black/6 dark:bg-white/10">
+                {effectivePerfMode}
+              </span>
+            </p>
+            <p className="text-[11px] text-[#525E56] dark:text-[#9AA39C]">
+              {t('profile.perfHint')}
+            </p>
+          </div>
+          <div className="inline-flex rounded-xl bg-black/[0.04] dark:bg-white/[0.06] p-1 gap-1 self-start sm:self-auto">
+            {(
+              [
+                { id: 'auto', label: t('profile.perfAuto') },
+                { id: 'lite', label: t('profile.perfLite') },
+                { id: 'full', label: t('profile.perfFull') },
+              ] as const
+            ).map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => setPerfPreference(opt.id)}
+                data-testid={`perf-mode-${opt.id}`}
+                className={[
+                  'h-8 px-2.5 rounded-lg text-[11px] font-bold transition-colors cursor-pointer whitespace-nowrap',
+                  perfPreference === opt.id
+                    ? 'bg-[#82CB15] text-[#0A0C10]'
+                    : 'text-[#525E56] dark:text-[#9AA39C] hover:text-[#0B0F14] dark:hover:text-white',
+                ].join(' ')}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* In-App PWA Install Row */}
+        <div className="pt-3 border-t border-black/8 dark:border-white/10 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+          <div className="flex items-start gap-2">
+            <Smartphone className="h-4 w-4 text-[#4D7C0F] dark:text-[#82CB15] mt-0.5 shrink-0" />
+            <div>
+              <p className="text-xs font-bold">{t('profile.installTitle')}</p>
+              <p className="text-[11px] text-[#525E56] dark:text-[#9AA39C]">
+                {t('profile.installHint')}
+              </p>
+            </div>
+          </div>
+          <div className="shrink-0">
+            {isInstalled ? (
+              <Badge tone="lime">{t('profile.installedBadge')}</Badge>
+            ) : canInstall ? (
+              <PWAInstallButton />
+            ) : (
+              <span className="text-[11px] font-mono text-[#525E56] dark:text-[#9AA39C]">
+                Chrome Menu → Add to Home Screen
+              </span>
+            )}
+          </div>
+        </div>
+      </SolidPanel>
+
+      {/* Multi-Gym Club Switcher & Join Another Club */}
+      <GlassCard padding="md">
+        <div data-testid="member-multi-gym-panel" className="space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <h3 className="text-xs font-bold uppercase tracking-wider flex items-center gap-1.5">
+                <Building2 className="h-3.5 w-3.5 text-[#4D7C0F] dark:text-[#82CB15]" />
+                {t('profile.myClubs')}
+              </h3>
+              <p className="text-[11px] text-[#525E56] dark:text-[#9AA39C] mt-0.5">
+                Switch between branches or join another Fixia-powered gym with one login.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowJoinGymModal(true)}
+              data-testid="open-join-gym-modal-btn"
+              className="h-8 px-3 rounded-xl bg-[#82CB15] text-[#0A0C10] text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer shrink-0"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              {t('profile.joinClub')}
+            </button>
+          </div>
+
+          <div className="divide-y divide-black/8 dark:divide-white/10">
+            {joinedClubs.map((club) => {
+              const isCurrent = club.tenantId === tenantId;
+              return (
+                <div
+                  key={club.tenantId}
+                  className="py-2.5 flex items-center justify-between gap-3 text-xs"
+                >
+                  <div className="min-w-0">
+                    <p className="font-bold truncate">{club.gymName || club.tenantId}</p>
+                    <p className="text-[11px] font-mono text-[#525E56] dark:text-[#9AA39C] truncate">
+                      Code: {club.gymSlug || club.tenantId}
+                    </p>
+                  </div>
+                  {isCurrent ? (
+                    <Badge tone="lime">Active Pass</Badge>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={switchingGymId === club.tenantId}
+                      onClick={() =>
+                        void handleSwitchClub(club.tenantId, club.gymName || club.tenantId)
+                      }
+                      data-testid={`switch-gym-${club.tenantId}`}
+                      className="h-8 px-3 rounded-xl border border-black/12 dark:border-white/15 hover:border-[#82CB15]/60 text-[11px] font-bold cursor-pointer shrink-0"
+                    >
+                      {switchingGymId === club.tenantId ? 'Switching...' : 'Switch'}
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      </GlassCard>
+
+      <Dialog
+        open={showJoinGymModal}
+        onClose={() => setShowJoinGymModal(false)}
+        title="Join Another Gym"
+        subtitle="Enter the Gym Code shared by your second club's front desk to link it to your account."
+      >
+        <form onSubmit={(e) => void handleJoinAnotherClub(e)} className="space-y-3">
+          <div>
+            <label className="block text-xs font-semibold mb-1">Gym Code or Club Slug</label>
+            <input
+              type="text"
+              required
+              value={newGymCode}
+              onChange={(e) => setNewGymCode(e.target.value)}
+              placeholder="e.g. ironforge-hsr"
+              className="w-full h-10 rounded-xl border border-black/10 dark:border-white/12 bg-white dark:bg-[#0A0C10] px-3 text-sm font-mono"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold mb-1">
+              Phone Number Registered at Club (Optional)
+            </label>
+            <input
+              type="tel"
+              value={newGymPhone}
+              onChange={(e) => setNewGymPhone(e.target.value)}
+              placeholder="+91 98765 43210"
+              className="w-full h-10 rounded-xl border border-black/10 dark:border-white/12 bg-white dark:bg-[#0A0C10] px-3 text-sm font-mono"
+            />
+          </div>
+          <button
+            type="submit"
+            disabled={joiningGymBusy}
+            className="w-full h-11 rounded-xl bg-[#82CB15] hover:bg-[#73b610] text-[#0A0C10] text-xs font-bold cursor-pointer"
+          >
+            {joiningGymBusy ? 'Linking Club...' : 'Link & Switch to Gym'}
+          </button>
+        </form>
+      </Dialog>
 
       {/* Referral Glass Card */}
       <GlassCard padding="md" className="space-y-2.5">
         <div className="flex items-center justify-between">
           <h3 className="text-xs font-bold uppercase tracking-wider flex items-center gap-1.5">
             <Share2 className="h-3.5 w-3.5 text-[#4D7C0F] dark:text-[#82CB15]" />
-            Refer a Friend
+            {t('profile.referFriend')}
           </h3>
           <span className="font-mono text-xs font-bold text-[#4D7C0F] dark:text-[#82CB15]">
             {referralCode}
@@ -1344,7 +2021,7 @@ export function MemberProfilePage() {
             }}
             className="flex-1 h-9 rounded-xl border border-black/10 dark:border-white/12 text-xs font-semibold cursor-pointer"
           >
-            Copy Code
+            {t('profile.copyCode')}
           </button>
           <a
             href={`https://wa.me/?text=${encodeURIComponent(
@@ -1354,7 +2031,7 @@ export function MemberProfilePage() {
             rel="noopener noreferrer"
             className="flex-1 h-9 rounded-xl bg-[#82CB15] text-[#0A0C10] text-xs font-bold inline-flex items-center justify-center"
           >
-            Share on WhatsApp
+            {t('profile.shareWhatsapp')}
           </a>
         </div>
       </GlassCard>
@@ -1555,12 +2232,140 @@ export function MemberProfilePage() {
         </form>
       </SolidPanel>
 
+      {/* DPDP Privacy & Data Rights */}
+      <SolidPanel padding="md" className="space-y-3" data-testid="dpdp-privacy-panel">
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <h3 className="text-xs font-bold uppercase tracking-wider flex items-center gap-1.5">
+              <ShieldCheck className="h-3.5 w-3.5 text-[#4D7C0F] dark:text-[#82CB15]" />
+              {t('profile.privacyTitle')}
+            </h3>
+            <p className="text-[11px] text-[#525E56] dark:text-[#9AA39C] mt-0.5">
+              {profile?.dpdpConsentAcceptedAt
+                ? `Location & health/body data consent recorded on ${String(profile.dpdpConsentAcceptedAt).slice(0, 10)}.`
+                : 'Manage your DPDP data export and account anonymization rights.'}
+            </p>
+          </div>
+          <Badge tone="lime">DPDP Ready</Badge>
+        </div>
+
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            disabled={exportingData}
+            data-testid="dpdp-export-data-btn"
+            onClick={() => void handleExportMyData()}
+            className="h-9 px-3.5 rounded-xl bg-black/5 dark:bg-white/10 hover:bg-black/10 dark:hover:bg-white/15 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+          >
+            {exportingData ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <Download className="h-3.5 w-3.5" />
+            )}
+            {t('profile.downloadData')}
+          </button>
+
+          <button
+            type="button"
+            data-testid="dpdp-delete-account-btn"
+            onClick={() => {
+              setDeleteConfirmText('');
+              setShowDeleteAccountModal(true);
+            }}
+            className="h-9 px-3.5 rounded-xl border border-rose-500/30 bg-rose-500/10 text-rose-700 dark:text-rose-400 hover:bg-rose-500/20 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+            {t('profile.deleteAccount')}
+          </button>
+        </div>
+
+        <div className="pt-2 border-t border-black/8 dark:border-white/10 flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-[#525E56] dark:text-[#9AA39C]">
+          <Link to="/privacy" className="hover:text-[#4D7C0F] dark:hover:text-[#82CB15] underline">
+            Privacy Policy
+          </Link>
+          <Link to="/terms" className="hover:text-[#4D7C0F] dark:hover:text-[#82CB15] underline">
+            Terms of Service
+          </Link>
+          <Link
+            to="/refund-policy"
+            className="hover:text-[#4D7C0F] dark:hover:text-[#82CB15] underline"
+          >
+            Refund Policy
+          </Link>
+          <Link to="/contact" className="hover:text-[#4D7C0F] dark:hover:text-[#82CB15] underline">
+            Grievance &amp; Contact
+          </Link>
+        </div>
+      </SolidPanel>
+
+      <Dialog
+        open={showDeleteAccountModal}
+        onClose={() => setShowDeleteAccountModal(false)}
+        title="Delete & Anonymize Account"
+        subtitle="Personal data is permanently erased; statutory GST tax records are retained as required by Indian law."
+      >
+        <form onSubmit={(e) => void handleConfirmDeleteAccount(e)} className="space-y-4">
+          <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-xs leading-relaxed text-amber-900 dark:text-amber-200 space-y-1">
+            <p className="font-bold">What happens when you delete your account:</p>
+            <ul className="list-disc pl-4 space-y-1">
+              <li>
+                Your name, email, phone, address, emergency contact, and login link are permanently
+                anonymized to <strong>&ldquo;Deleted member&rdquo;</strong>.
+              </li>
+              <li>
+                Historical <strong>GST invoices and payment ledger records</strong> are retained
+                with your name replaced by <strong>&ldquo;Deleted member&rdquo;</strong> to meet
+                statutory tax retention laws.
+              </li>
+            </ul>
+          </div>
+
+          <div className="space-y-1.5">
+            <label
+              htmlFor="dpdp-delete-confirm-input"
+              className="block text-xs font-semibold text-[#0B0D0C] dark:text-[#F4F6F4]"
+            >
+              Type <span className="font-mono text-rose-600 dark:text-rose-400">DELETE</span> to
+              confirm
+            </label>
+            <input
+              id="dpdp-delete-confirm-input"
+              data-testid="dpdp-delete-confirm-input"
+              type="text"
+              value={deleteConfirmText}
+              onChange={(e) => setDeleteConfirmText(e.target.value)}
+              placeholder="DELETE"
+              className="w-full h-10 rounded-xl border border-black/15 dark:border-white/15 bg-black/[0.02] dark:bg-[#0A0C10] px-3 text-sm font-mono uppercase"
+            />
+          </div>
+
+          <div className="flex items-center justify-end gap-2 pt-2">
+            <button
+              type="button"
+              onClick={() => setShowDeleteAccountModal(false)}
+              className="h-9 px-3.5 rounded-xl border border-black/12 dark:border-white/12 text-xs font-semibold cursor-pointer"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={deletingAccount || deleteConfirmText.trim().toUpperCase() !== 'DELETE'}
+              data-testid="dpdp-confirm-delete-submit"
+              className="h-9 px-4 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+            >
+              {deletingAccount ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
+              Permanently Delete Account
+            </button>
+          </div>
+        </form>
+      </Dialog>
+
       <Link
         to="/member/plans"
         className="w-full h-11 rounded-xl solid-surface hover:border-[#82CB15]/50 text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors"
       >
         <Layers className="h-4 w-4 text-[#4D7C0F] dark:text-[#82CB15]" />
-        View Plans, Freeze &amp; Renewals
+        {t('profile.viewPlans')}
       </Link>
 
       <button
@@ -1569,7 +2374,7 @@ export function MemberProfilePage() {
         className="w-full h-11 rounded-xl border border-rose-500/30 bg-rose-500/8 text-rose-700 dark:text-rose-400 hover:bg-rose-500/15 text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
       >
         <LogOut className="h-4 w-4" aria-hidden="true" />
-        Sign Out
+        {t('profile.signOut')}
       </button>
     </div>
   );

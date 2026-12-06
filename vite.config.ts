@@ -25,7 +25,7 @@ export default defineConfig({
       manifestFilename: 'manifest.json',
       includeAssets: ['icon.svg', 'apple-touch-icon.png', 'pwa-192x192.png', 'pwa-512x512.png', 'pwa-maskable-512x512.png'],
       devOptions: {
-        enabled: true,
+        enabled: process.env.NODE_ENV === 'development',
         type: 'module',
       },
       manifest: {
@@ -62,10 +62,23 @@ export default defineConfig({
         ],
       },
       workbox: {
-        maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
-        globPatterns: ['**/*.{js,css,html,ico,png,svg,jpg,webp,woff2}'],
-        navigateFallbackDenylist: [/^\/api\//],
+        cleanupOutdatedCaches: true,
+        maximumFileSizeToCacheInBytes: 3 * 1024 * 1024,
+        globPatterns: ['**/*.{js,css,html,ico,png,svg,webp,woff2}'],
+        globIgnores: ['**/assets/aistudio/**', '**/*.map'],
+        navigateFallback: '/index.html',
+        navigateFallbackDenylist: [/^\/api\//, /^\/__/],
         runtimeCaching: [
+          {
+            // Never cache API money, payment, attendance, billing, or mutation responses
+            urlPattern: ({ url }) => url.pathname.startsWith('/api/'),
+            handler: 'NetworkOnly',
+          },
+          {
+            // Never cache live Firebase Auth / Firestore RPC calls in SW Cache Storage
+            urlPattern: /^https:\/\/(?:firestore|identitytoolkit|securetoken)\.googleapis\.com\/.*/i,
+            handler: 'NetworkOnly',
+          },
           {
             urlPattern: /^https:\/\/fonts\.(?:googleapis|gstatic)\.com\/.*/i,
             handler: 'CacheFirst',
@@ -90,6 +103,7 @@ export default defineConfig({
     },
   },
   build: {
+    sourcemap: false,
     rolldownOptions: {
       output: {
         codeSplitting: {
@@ -100,7 +114,27 @@ export default defineConfig({
             },
             {
               name: 'react-vendor',
-              test: /node_modules[\\/](?:react|react-dom|react-router|motion|lucide-react)/,
+              test: /node_modules[\\/](?:react|react-dom|react-router|lucide-react)/,
+            },
+            {
+              name: 'motion-vendor',
+              test: /node_modules[\\/](?:motion|framer-motion)/,
+            },
+            {
+              name: 'portal-super-admin',
+              test: /src[\\/]pages[\\/]super-admin[\\/]/,
+            },
+            {
+              name: 'portal-owner',
+              test: /src[\\/]pages[\\/]owner[\\/]/,
+            },
+            {
+              name: 'portal-trainer',
+              test: /src[\\/]pages[\\/]trainer[\\/]/,
+            },
+            {
+              name: 'portal-member',
+              test: /src[\\/]pages[\\/]member[\\/]/,
             },
           ],
         },

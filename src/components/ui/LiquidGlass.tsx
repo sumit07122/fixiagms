@@ -1,4 +1,4 @@
-import { useEffect, type ButtonHTMLAttributes, type ReactNode } from 'react';
+import { useEffect, type ButtonHTMLAttributes, type HTMLAttributes, type ReactNode } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { Search, X, type LucideIcon } from 'lucide-react';
 
@@ -99,6 +99,7 @@ export function SolidPanel({
   action,
   padded,
   padding,
+  ...rest
 }: {
   children: ReactNode;
   className?: string;
@@ -107,7 +108,7 @@ export function SolidPanel({
   action?: ReactNode;
   padded?: boolean;
   padding?: 'none' | 'sm' | 'md' | 'lg' | string;
-}) {
+} & Omit<HTMLAttributes<HTMLDivElement>, 'title'>) {
   const padClass =
     padding && padding in PANEL_PADDING
       ? PANEL_PADDING[padding as keyof typeof PANEL_PADDING]
@@ -121,7 +122,7 @@ export function SolidPanel({
 
   if (title || subtitle || action) {
     return (
-      <div className={['solid-surface rounded-2xl overflow-hidden', className].join(' ')}>
+      <div {...rest} className={['solid-surface rounded-2xl overflow-hidden', className].join(' ')}>
         <div className="flex flex-wrap items-center justify-between gap-2 px-4 sm:px-5 py-3.5 border-b border-black/[0.06] dark:border-white/[0.07]">
           <div className="min-w-0">
             {title && (
@@ -143,7 +144,7 @@ export function SolidPanel({
   }
 
   return (
-    <div className={['solid-surface rounded-2xl', padClass, className].join(' ')}>
+    <div {...rest} className={['solid-surface rounded-2xl', padClass, className].join(' ')}>
       {children}
     </div>
   );
@@ -167,11 +168,11 @@ export function PageHeader({
     <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 sm:gap-4">
       <div className="min-w-0">
         {eyebrow && (
-          <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#4D7C0F] dark:text-[#82CB15] mb-1">
+          <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#5B8500] dark:text-[#C6FF3D] mb-1">
             {eyebrow}
           </p>
         )}
-        <h2 className="font-display text-xl sm:text-2xl font-bold tracking-tight text-[#0A0C10] dark:text-[#F5F7F5] truncate">
+        <h2 className="font-display text-xl sm:text-2xl font-bold tracking-tight text-[#0B0F14] dark:text-[#F5F7FA] truncate">
           {title}
         </h2>
         {sub && (
@@ -201,22 +202,21 @@ export type BadgeTone =
   | 'neutral';
 
 const BADGE_STYLES: Record<BadgeTone, string> = {
-  lime: 'bg-[#82CB15]/15 text-[#3F6212] dark:text-[#82CB15] border-[#82CB15]/30',
-  green: 'bg-[#20D477]/15 text-[#15803D] dark:text-[#20D477] border-[#20D477]/30',
-  emerald: 'bg-[#20D477]/15 text-[#15803D] dark:text-[#20D477] border-[#20D477]/30',
-  amber: 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/30',
-  warning: 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/30',
-  rose: 'bg-rose-500/15 text-rose-700 dark:text-rose-300 border-rose-500/30',
-  danger: 'bg-rose-500/15 text-rose-700 dark:text-rose-300 border-rose-500/30',
-  sky: 'bg-sky-500/15 text-sky-700 dark:text-sky-300 border-sky-500/30',
-  neutral: 'bg-black/5 dark:bg-white/8 text-[#525E56] dark:text-[#9AA39C] border-black/10 dark:border-white/10',
+  lime: 'text-[#4D7200] dark:text-[#C6FF3D]',
+  green: 'text-[#15803D] dark:text-[#22C55E]',
+  emerald: 'text-[#15803D] dark:text-[#22C55E]',
+  amber: 'text-amber-700 dark:text-amber-300',
+  warning: 'text-amber-700 dark:text-amber-300',
+  rose: 'text-rose-700 dark:text-rose-400',
+  danger: 'text-rose-700 dark:text-rose-400',
+  sky: 'text-sky-700 dark:text-[#3DD6FF]',
+  neutral: 'text-[#525E56] dark:text-[#8B97A8]',
 };
 
 export function StatusBadge({
   label,
   children,
   tone = 'neutral',
-  dot = false,
 }: {
   label?: string;
   children?: ReactNode;
@@ -226,28 +226,10 @@ export function StatusBadge({
   return (
     <span
       className={[
-        'inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-[11px] font-semibold tracking-wide whitespace-nowrap shrink-0',
+        'inline-flex items-center font-mono text-[11px] font-semibold tracking-tight whitespace-nowrap shrink-0 tabular-nums',
         BADGE_STYLES[tone] ?? BADGE_STYLES.neutral,
       ].join(' ')}
     >
-      {dot && (
-        <span
-          className={[
-            'h-1.5 w-1.5 rounded-full shrink-0',
-            tone === 'lime'
-              ? 'bg-[#82CB15]'
-              : tone === 'green' || tone === 'emerald'
-                ? 'bg-[#20D477]'
-                : tone === 'amber' || tone === 'warning'
-                  ? 'bg-amber-500'
-                  : tone === 'rose' || tone === 'danger'
-                    ? 'bg-rose-500'
-                    : tone === 'sky'
-                      ? 'bg-sky-500'
-                      : 'bg-[#9AA39C]',
-          ].join(' ')}
-        />
-      )}
       {children ?? label}
     </span>
   );
@@ -261,7 +243,6 @@ export function MetricCard({
   hint,
   delta,
   deltaTone = 'green',
-  icon: Icon,
   accent = false,
   sparkline,
   onClick,
@@ -271,54 +252,34 @@ export function MetricCard({
   hint?: string;
   delta?: string;
   deltaTone?: BadgeTone;
-  icon: LucideIcon;
+  icon?: LucideIcon;
   accent?: boolean | 'lime' | 'emerald' | 'green' | 'amber' | 'neutral' | string;
   sparkline?: ReactNode;
   onClick?: () => void;
 }) {
   const isLimeAccent = accent === true || accent === 'lime';
   const isAmberAccent = accent === 'amber';
-  const isGreenAccent = accent === 'emerald' || accent === 'green';
 
   const inner = (
     <div className="flex flex-col justify-between h-full gap-3">
-      <div className="flex items-start justify-between gap-2">
-        <div className="min-w-0">
-          <p className="text-xs font-medium text-[#525E56] dark:text-[#9AA39C] truncate">
-            {label}
-          </p>
-          <p className="font-display text-2xl sm:text-[26px] font-bold tracking-tight tabular-nums text-[#0A0C10] dark:text-[#F5F7F5] mt-1">
-            {value}
-          </p>
-        </div>
-        <div
-          className={[
-            'h-9 w-9 rounded-xl flex items-center justify-center shrink-0 transition-transform duration-200',
-            isLimeAccent
-              ? 'bg-[#82CB15] text-[#0A0C10] shadow-sm shadow-[#82CB15]/30'
-              : isAmberAccent
-                ? 'bg-amber-500/15 text-amber-600 dark:text-amber-300'
-                : isGreenAccent
-                  ? 'bg-[#20D477]/15 text-[#15803D] dark:text-[#20D477]'
-                  : 'bg-black/[0.04] dark:bg-white/[0.06] text-[#4D7C0F] dark:text-[#82CB15]',
-          ].join(' ')}
-        >
-          <Icon className="h-4 w-4" aria-hidden="true" />
-        </div>
+      <div className="flex items-baseline justify-between gap-2">
+        <p className="text-xs font-medium text-[#525E56] dark:text-[#9AA39C] truncate">
+          {label}
+        </p>
+        {delta && <StatusBadge label={delta} tone={deltaTone} />}
       </div>
+
+      <p className="font-display text-2xl sm:text-3xl font-bold tracking-tight tabular-nums text-[#0A0C10] dark:text-[#F5F7F5]">
+        {value}
+      </p>
 
       {sparkline && <div className="pt-0.5">{sparkline}</div>}
 
-      {(hint || delta) && (
-        <div className="flex items-center justify-between gap-2 pt-1 border-t border-black/[0.06] dark:border-white/[0.07]">
-          {hint ? (
-            <span className="text-[11px] text-[#525E56] dark:text-[#9AA39C] truncate">
-              {hint}
-            </span>
-          ) : (
-            <span />
-          )}
-          {delta && <StatusBadge label={delta} tone={deltaTone} />}
+      {hint && (
+        <div className="pt-2 border-t border-black/[0.06] dark:border-white/[0.07]">
+          <span className="text-[11px] text-[#525E56] dark:text-[#9AA39C] block truncate">
+            {hint}
+          </span>
         </div>
       )}
     </div>
@@ -347,13 +308,13 @@ export interface ActionButtonProps extends ButtonHTMLAttributes<HTMLButtonElemen
 
 const BUTTON_VARIANTS = {
   primary:
-    'bg-[#82CB15] hover:bg-[#73b610] text-[#0A0C10] font-semibold shadow-sm shadow-[#82CB15]/25 border border-[#82CB15]',
+    'bg-[#C6FF3D] hover:bg-[#A8E01F] text-[#0B0F14] font-semibold shadow-sm shadow-[#C6FF3D]/20 border border-[#C6FF3D]',
   secondary:
-    'bg-[#E8EEEA] hover:bg-[#dbe4de] dark:bg-[#242B27] dark:hover:bg-[#2e3732] text-[#0A0C10] dark:text-[#F5F7F5] font-medium border border-black/10 dark:border-white/10',
+    'bg-[#E6ECF2] hover:bg-[#DAE2EC] dark:bg-[#1E2733] dark:hover:bg-[#273241] text-[#0B0F14] dark:text-[#F5F7FA] font-medium border border-black/10 dark:border-white/10',
   glass:
-    'glass-chrome hover:border-[#82CB15]/45 text-[#0A0C10] dark:text-[#F5F7F5] font-medium',
+    'glass-chrome hover:border-[#C6FF3D]/50 text-[#0B0F14] dark:text-[#F5F7FA] font-medium',
   ghost:
-    'bg-transparent hover:bg-black/5 dark:hover:bg-white/8 text-[#525E56] dark:text-[#9AA39C] hover:text-[#0A0C10] dark:hover:text-[#F5F7F5] font-medium border border-transparent',
+    'bg-transparent hover:bg-black/5 dark:hover:bg-white/8 text-[#5A6778] dark:text-[#8B97A8] hover:text-[#0B0F14] dark:hover:text-[#F5F7FA] font-medium border border-transparent',
   danger:
     'bg-rose-600 hover:bg-rose-700 text-white font-semibold border border-rose-600',
 };
@@ -507,8 +468,8 @@ export function FilterBar<T extends string>({
             className={[
               'h-9 px-3 rounded-xl text-xs font-semibold transition-all duration-150 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer border',
               active
-                ? 'bg-[#82CB15] text-[#0A0C10] border-[#82CB15] shadow-xs shadow-[#82CB15]/25'
-                : 'bg-white/70 dark:bg-[#151A18] text-[#525E56] dark:text-[#9AA39C] border-black/8 dark:border-white/10 hover:border-[#82CB15]/40 hover:text-[#0A0C10] dark:hover:text-[#F5F7F5]',
+                ? 'bg-[#C6FF3D] text-[#0B0F14] border-[#C6FF3D] shadow-xs shadow-[#C6FF3D]/25'
+                : 'bg-white/75 dark:bg-[#161D27] text-[#5A6778] dark:text-[#8B97A8] border-black/8 dark:border-white/10 hover:border-[#C6FF3D]/45 hover:text-[#0B0F14] dark:hover:text-[#F5F7FA]',
             ].join(' ')}
           >
             <span>{opt.label}</span>

@@ -41,20 +41,22 @@ export function FaqPage() {
 
   return (
     <MotionConfig reducedMotion="user">
-      <div className="bg-[#EEF2EF] dark:bg-[#080B0A] text-[#0A0C10] dark:text-[#F5F7F5]">
+      <div className="bg-[#F4F5F2] dark:bg-[#080A09] text-[#0B0D0C] dark:text-[#F4F6F4]">
         <section className="py-16 sm:py-24">
           <div className="max-w-3xl mx-auto px-4 sm:px-6 lg:px-8 space-y-12">
             <div className="space-y-3">
-              <p className="text-xs font-semibold text-[#4D7C0F] dark:text-[#82CB15]">FAQ</p>
-              <h1 className="text-4xl sm:text-5xl font-extrabold tracking-[-0.03em] leading-[1.06]">
+              <p className="font-mono text-xs font-semibold text-[#446E0B] dark:text-[#82CB15]">
+                Frequently Asked Questions
+              </p>
+              <h1 className="font-display text-4xl sm:text-5xl font-extrabold tracking-[-0.03em] leading-[1.06]">
                 Straight answers.
               </h1>
-              <p className="text-base text-[#525E56] dark:text-[#9AA39C]">
+              <p className="text-base text-[#525B55] dark:text-[#939D96]">
                 Everything gym owners ask before moving off paper registers or legacy software.
               </p>
             </div>
 
-            <div className="divide-y divide-black/[0.08] dark:divide-white/[0.08] border-y border-black/[0.08] dark:border-white/[0.08]">
+            <div className="divide-y divide-black/[0.09] dark:divide-white/[0.09] border-y border-black/[0.09] dark:border-white/[0.09]">
               {FAQ_ITEMS.map((item, idx) => {
                 const isOpen = openIndex === idx;
                 return (
@@ -65,11 +67,11 @@ export function FaqPage() {
                       aria-expanded={isOpen}
                       className="w-full flex items-center justify-between gap-4 text-left cursor-pointer"
                     >
-                      <span className="font-semibold text-base">{item.q}</span>
+                      <span className="font-display font-semibold text-base">{item.q}</span>
                       <ChevronDown
                         className={[
-                          'h-4 w-4 shrink-0 text-[#525E56] dark:text-[#9AA39C] transition-transform duration-200',
-                          isOpen ? 'rotate-180 text-[#4D7C0F] dark:text-[#82CB15]' : '',
+                          'h-4 w-4 shrink-0 text-[#525B55] dark:text-[#939D96] transition-transform duration-150',
+                          isOpen ? 'rotate-180 text-[#446E0B] dark:text-[#82CB15]' : '',
                         ].join(' ')}
                         aria-hidden="true"
                       />
@@ -80,8 +82,8 @@ export function FaqPage() {
                           initial={{ opacity: 0, height: 0 }}
                           animate={{ opacity: 1, height: 'auto' }}
                           exit={{ opacity: 0, height: 0 }}
-                          transition={{ duration: 0.18 }}
-                          className="overflow-hidden pt-2.5 text-sm leading-relaxed text-[#525E56] dark:text-[#9AA39C] pr-8"
+                          transition={{ duration: 0.16 }}
+                          className="overflow-hidden pt-2.5 text-sm leading-relaxed text-[#525B55] dark:text-[#939D96] pr-8"
                         >
                           {item.a}
                         </motion.p>
@@ -92,24 +94,24 @@ export function FaqPage() {
               })}
             </div>
 
-            <div className="rounded-3xl bg-[#080B0A] border border-white/[0.08] text-[#F5F7F5] p-8 flex flex-col sm:flex-row sm:items-center justify-between gap-6">
+            <div className="rounded-2xl bg-[#080A09] border border-white/12 text-[#F4F6F4] p-8 flex flex-col sm:flex-row sm:items-center justify-between gap-6">
               <div className="space-y-1">
-                <h2 className="text-xl font-bold">Still have a question?</h2>
-                <p className="text-sm text-[#9AA39C]">
+                <h2 className="font-display text-xl font-bold">Still have a question?</h2>
+                <p className="text-sm text-[#939D96]">
                   Start a free 14-day trial or speak directly with our onboarding desk.
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-3 shrink-0">
                 <Link
                   to="/contact"
-                  className="h-11 px-4 rounded-xl border border-white/14 text-sm font-semibold inline-flex items-center justify-center hover:bg-white/[0.06] transition-colors whitespace-nowrap"
+                  className="h-11 px-4 rounded-lg border border-white/15 text-sm font-medium inline-flex items-center justify-center hover:bg-white/[0.06] transition-colors whitespace-nowrap"
                 >
                   Contact Team
                 </Link>
                 <button
                   type="button"
                   onClick={() => openAuthModal('signup', 'all_in_one')}
-                  className="h-11 px-5 rounded-xl bg-[#82CB15] hover:bg-[#91df1d] text-[#080B0A] text-sm font-bold inline-flex items-center gap-2 transition-colors cursor-pointer whitespace-nowrap"
+                  className="h-11 px-5 rounded-lg bg-[#82CB15] hover:bg-[#75b812] text-[#080A09] text-sm font-semibold inline-flex items-center gap-2 transition-colors cursor-pointer whitespace-nowrap"
                 >
                   Start Free Trial
                   <ArrowRight className="h-4 w-4" aria-hidden="true" />

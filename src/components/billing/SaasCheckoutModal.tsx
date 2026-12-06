@@ -10,7 +10,7 @@ import {
   ShieldCheck,
   X,
 } from 'lucide-react';
-import { doc, getDoc, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
+import { doc, getDoc } from 'firebase/firestore';
 import QRCode from 'qrcode';
 import { useAuth } from '../../context/AuthContext';
 import { db } from '../../lib/firebase';
@@ -85,7 +85,7 @@ export function SaasCheckoutModal({
   onClose,
   onSuccess,
 }: SaasCheckoutModalProps) {
-  const { firebaseUser } = useAuth();
+  const { firebaseUser, isDevPreviewSession, inspectSession, isInspectReadOnly } = useAuth();
   const preview = computeSubscriptionCheckoutAmount(tenant);
 
   const [tab, setTab] = useState<CheckoutTab>('upi');
@@ -154,17 +154,26 @@ export function SaasCheckoutModal({
       setLoadingOrder(true);
       setError(null);
       try {
-        if (firebaseUser) {
+        if (!isDevPreviewSession) {
+          if (!firebaseUser) {
+            throw new Error('Authentication required to generate a UPI payment order.');
+          }
+          if (isInspectReadOnly) {
+            throw new Error('Read & Assist Only: Billing mutations are disabled during inspection.');
+          }
           const token = await getToken();
           const orderRes = await fetch('/api/billing/upi/create-order', {
             method: 'POST',
             headers: {
               'Content-Type': 'application/json',
               Authorization: `Bearer ${token}`,
+              ...(inspectSession?.sessionId
+                ? { 'X-Inspect-Session-Id': inspectSession.sessionId }
+                : {}),
             },
             body: JSON.stringify({ tenantId: tenant.id }),
-          }).catch(() => null);
-          if (orderRes?.ok) {
+          });
+          if (orderRes.ok) {
             const orderData = (await orderRes.json()) as UpiOrderState;
             if (!cancelled) {
               setUpiOrder(orderData);
@@ -172,22 +181,18 @@ export function SaasCheckoutModal({
             }
             return;
           }
-          if (orderRes && orderRes.status < 500 && orderRes.status !== 404) {
-            const errBody = (await orderRes.json().catch(() => ({}))) as { error?: string };
-            throw new Error(errBody.error || 'Could not generate UPI checkout QR right now.');
-          }
+          const errBody = (await orderRes.json().catch(() => ({}))) as { error?: string };
+          throw new Error(errBody.error || 'Could not generate UPI checkout QR right now.');
         }
 
-        // Direct client-side UPI QR + Firestore order creation fallback
+        // Dev preview offline QR generation (no Firestore write)
         let vpa = 'fixiagms@nyes';
         let payeeName = 'Fixia GMS';
-        if (firebaseUser) {
-          const cfgSnap = await getDoc(doc(db, 'platformConfig', 'billing')).catch(() => null);
-          if (cfgSnap?.exists()) {
-            const cfg = cfgSnap.data() as { upiVpa?: string; payeeName?: string };
-            if (cfg.upiVpa?.trim()) vpa = cfg.upiVpa.trim();
-            if (cfg.payeeName?.trim()) payeeName = cfg.payeeName.trim();
-          }
+        const cfgSnap = await getDoc(doc(db, 'platformConfig', 'billing')).catch(() => null);
+        if (cfgSnap?.exists()) {
+          const cfg = cfgSnap.data() as { upiVpa?: string; payeeName?: string };
+          if (cfg.upiVpa?.trim()) vpa = cfg.upiVpa.trim();
+          if (cfg.payeeName?.trim()) payeeName = cfg.payeeName.trim();
         }
 
         const orderId = `FIXUPI_${tenant.id.slice(0, 8).toUpperCase()}_${Date.now().toString(36).toUpperCase()}`;
@@ -206,21 +211,6 @@ export function SaasCheckoutModal({
           margin: 2,
           errorCorrectionLevel: 'M',
         });
-
-        if (firebaseUser) {
-          await setDoc(doc(db, 'saasPayments', orderId), {
-            tenantId: tenant.id,
-            tenantName: tenant.name,
-            ownerUid: tenant.ownerUid || firebaseUser.uid,
-            orderId,
-            amountInr: preview.amountInr,
-            paymentType: preview.paymentType,
-            gateway: 'direct_upi',
-            status: 'pending_payment',
-            upiVpa: vpa,
-            createdAt: serverTimestamp(),
-          });
-        }
 
         if (!cancelled) {
           setUpiOrder({
@@ -255,7 +245,7 @@ export function SaasCheckoutModal({
     return () => {
       cancelled = true;
     };
-  }, [open, tab, upiOrder, tenant.id, tenant.name, tenant.ownerUid, preview.amountInr, preview.paymentType, firebaseUser]);
+  }, [open, tab, upiOrder, tenant.id, tenant.name, preview.amountInr, preview.paymentType, firebaseUser, isDevPreviewSession]);
 
   // Countdown timer for UPI QR session
   useEffect(() => {
@@ -334,43 +324,37 @@ export function SaasCheckoutModal({
 
     setSubmittingUtr(true);
     try {
-      let submittedViaApi = false;
-      if (firebaseUser) {
-        const token = await getToken();
-        const res = await fetch('/api/billing/upi/verify-utr', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${token}`,
-          },
-          body: JSON.stringify({ orderId: upiOrder.orderId, utr: cleaned }),
-        }).catch(() => null);
-        if (res?.ok) {
-          const data = (await res.json().catch(() => ({}))) as { message?: string };
-          submittedViaApi = true;
-          setPendingOrderId(upiOrder.orderId);
-          setSuccessMsg(
-            data.message || 'UTR submitted! Our team verifies UPI transfers within a few minutes.',
-          );
-        } else if (res && res.status < 500 && res.status !== 404) {
-          const data = (await res.json().catch(() => ({}))) as { error?: string };
-          throw new Error(data.error || 'Could not submit UTR.');
-        }
+      if (isDevPreviewSession) {
+        setPendingOrderId(upiOrder.orderId);
+        setSuccessMsg('UTR submitted in preview mode! Super Admin will verify your transfer shortly.');
+        return;
       }
 
-      if (!submittedViaApi) {
-        if (firebaseUser) {
-          await updateDoc(doc(db, 'saasPayments', upiOrder.orderId), {
-            status: 'pending_verification',
-            utr: cleaned,
-            gatewayPaymentId: cleaned,
-            submittedByUid: firebaseUser.uid,
-            submittedAt: new Date().toISOString(),
-          });
-        }
-        setPendingOrderId(upiOrder.orderId);
-        setSuccessMsg('UTR submitted! Super Admin will verify your transfer shortly.');
+      if (!firebaseUser) {
+        throw new Error('Authentication required to submit UTR.');
       }
+      if (isInspectReadOnly) {
+        throw new Error('Read & Assist Only: Billing mutations are disabled during inspection.');
+      }
+
+      const token = await getToken();
+      const res = await fetch('/api/billing/upi/verify-utr', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+          ...(inspectSession?.sessionId ? { 'X-Inspect-Session-Id': inspectSession.sessionId } : {}),
+        },
+        body: JSON.stringify({ orderId: upiOrder.orderId, utr: cleaned }),
+      });
+      const data = (await res.json().catch(() => ({}))) as { message?: string; error?: string };
+      if (!res.ok) {
+        throw new Error(data.error || 'Could not submit UTR.');
+      }
+      setPendingOrderId(upiOrder.orderId);
+      setSuccessMsg(
+        data.message || 'UTR submitted! Our team verifies UPI transfers within a few minutes.',
+      );
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to submit UTR.');
     } finally {
@@ -382,12 +366,16 @@ export function SaasCheckoutModal({
     setError(null);
     setSubmittingUtr(true);
     try {
+      if (isInspectReadOnly) {
+        throw new Error('Read & Assist Only: Billing mutations are disabled during inspection.');
+      }
       const token = await getToken();
       const res = await fetch('/api/billing/cashfree/create-order', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${token}`,
+          ...(inspectSession?.sessionId ? { 'X-Inspect-Session-Id': inspectSession.sessionId } : {}),
         },
         body: JSON.stringify({
           tenantId: tenant.id,

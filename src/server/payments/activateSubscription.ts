@@ -1,18 +1,23 @@
-import { Timestamp, type Firestore } from 'firebase-admin/firestore';
+import { Timestamp, type DocumentReference, type Firestore } from 'firebase-admin/firestore';
 import type { SaasPayment, Tenant } from '../../types/schema.js';
 import { calculateSubscriptionPeriodEnd } from '../../utils/tenant.js';
+import { verifyUtrFormat } from './upiGateway.js';
 
 export interface ActivateSubscriptionParams {
   db: Firestore;
   orderId: string;
   gatewayPaymentRef: string;
   verifiedBy: string;
+  verifiedByEmail?: string | null;
+  verifiedByName?: string | null;
   now?: Date;
 }
 
 export interface ActivateSubscriptionResult {
   alreadyPaid: boolean;
   tenantId: string;
+  amountInr: number;
+  verifiedAt?: string | null;
   currentPeriodEnd?: string;
 }
 
@@ -36,6 +41,8 @@ export async function activateTenantSubscription(
       return {
         alreadyPaid: true,
         tenantId: payment.tenantId,
+        amountInr: Number(payment.amountInr) || 0,
+        verifiedAt: payment.verifiedAt ?? null,
       };
     }
     if (payment.status === 'rejected' || payment.status === 'refunded') {
@@ -58,6 +65,35 @@ export async function activateTenantSubscription(
       );
     }
 
+    // Enforce & finalize UTR lock inside the exact same transaction for manual UPI orders
+    const candidateUtr = (payment.utr || params.gatewayPaymentRef || '').trim();
+    const shouldLockUtr = payment.gateway === 'manual_upi' && verifyUtrFormat(candidateUtr);
+    let lockRef: DocumentReference | null = null;
+    let existingLockData: Record<string, unknown> | undefined;
+
+    if (shouldLockUtr) {
+      lockRef = params.db.collection('utrLocks').doc(`saas_${candidateUtr}`);
+      const lockSnap = await tx.get(lockRef);
+      if (lockSnap.exists) {
+        existingLockData = lockSnap.data() as Record<string, unknown>;
+        const lockedOrderId =
+          typeof existingLockData.orderId === 'string'
+            ? existingLockData.orderId
+            : typeof existingLockData.paymentId === 'string'
+              ? existingLockData.paymentId
+              : null;
+        if (lockedOrderId && lockedOrderId !== params.orderId) {
+          const otherSnap = await tx.get(params.db.collection('saasPayments').doc(lockedOrderId));
+          const otherStatus = (otherSnap.data() as SaasPayment | undefined)?.status;
+          if (otherSnap.exists && otherStatus !== 'rejected') {
+            throw new Error(
+              `This 12-digit UTR (${candidateUtr}) has already been used for another payment.`,
+            );
+          }
+        }
+      }
+    }
+
     // Stack +30 days onto max(now, currentPeriodEnd ?? remaining trialEndsAt on initial activation)
     const baseWindowEnd =
       tenant.currentPeriodEnd ??
@@ -68,17 +104,44 @@ export async function activateTenantSubscription(
     const nextEndTs = Timestamp.fromDate(nextPeriodEnd);
     const onboardingFeePaid =
       Boolean(tenant.onboardingFeePaid) || payment.paymentType === 'onboarding_and_month_1';
+    const verifiedAmount = Number(payment.amountInr) || 0;
+
+    if (lockRef) {
+      tx.set(lockRef, {
+        orderId: params.orderId,
+        paymentId: params.orderId,
+        utr: candidateUtr,
+        tenantId: payment.tenantId,
+        lockedByUid:
+          (typeof existingLockData?.lockedByUid === 'string' && existingLockData.lockedByUid) ||
+          payment.submittedByUid ||
+          params.verifiedBy,
+        status: 'approved',
+        amountInr: verifiedAmount,
+        verifiedBy: params.verifiedBy,
+        verifiedByEmail: params.verifiedByEmail ?? null,
+        verifiedAt: isoNow,
+        lockedAt: tsNow,
+        createdAt:
+          (typeof existingLockData?.createdAt === 'string' && existingLockData.createdAt) || isoNow,
+      });
+    }
 
     tx.update(paymentRef, {
       status: 'paid',
       gatewayPaymentId: params.gatewayPaymentRef,
+      ...(shouldLockUtr ? { utr: candidateUtr } : {}),
       verifiedBy: params.verifiedBy,
+      verifiedByEmail: params.verifiedByEmail ?? null,
+      verifiedByName: params.verifiedByName ?? null,
       verifiedAt: isoNow,
+      verifiedAmount,
+      rejectionReason: null,
       paidAt: tsNow,
     });
 
     tx.update(tenantRef, {
-      saasPlan: 'all_in_one',
+      saasPlan: tenant.saasPlan || 'all_in_one',
       subscriptionStatus: 'active',
       onboardingFeePaid,
       currentPeriodEnd: nextEndTs,
@@ -88,6 +151,8 @@ export async function activateTenantSubscription(
     return {
       alreadyPaid: false,
       tenantId: payment.tenantId,
+      amountInr: verifiedAmount,
+      verifiedAt: isoNow,
       currentPeriodEnd: nextEndIso,
     };
   });

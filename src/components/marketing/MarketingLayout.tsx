@@ -1,9 +1,8 @@
 import { useEffect, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation } from 'react-router-dom';
-import { Dumbbell, Menu, Phone, X } from 'lucide-react';
+import { Menu, X } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { AuthCard } from '../auth/AuthCard';
-import { WhatsAppIcon } from '../WhatsAppIcon';
 
 export interface MarketingOutletContext {
   openAuthModal: (mode: 'signin' | 'signup', plan?: 'all_in_one' | 'starter' | 'pro') => void;
@@ -31,7 +30,7 @@ const ROUTE_SEO: Record<string, { title: string; description: string }> = {
   '/for-gyms': {
     title: 'Owner, Trainer & Member Apps | Fixia GymOS',
     description:
-      'Dedicated Liquid Glass portals for gym owners, personal trainers, and members — built for desktop, tablet, and installable mobile PWA.',
+      'Dedicated portals for gym owners, personal trainers, and members — built for desktop, tablet, and installable mobile PWA.',
   },
   '/pricing': {
     title: 'Pricing — ₹4,999 Setup + ₹999/mo Zero GST | Fixia GymOS',
@@ -68,7 +67,9 @@ export function MarketingLayout() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [modalMode, setModalMode] = useState<'signin' | 'signup'>('signin');
-  const [selectedPlanHint, setSelectedPlanHint] = useState<'all_in_one' | 'starter' | 'pro' | null>(null);
+  const [selectedPlanHint, setSelectedPlanHint] = useState<'all_in_one' | 'starter' | 'pro' | null>(
+    null,
+  );
 
   const isVerificationActive = Boolean(needsEmailVerification && firebaseUser);
   const isModalVisible = authModalOpen || isVerificationActive;
@@ -84,7 +85,9 @@ export function MarketingLayout() {
     const canonicalUrl = `https://gms.fixia.in${normalized === '/' ? '/' : normalized}`;
     document.querySelector('meta[name="description"]')?.setAttribute('content', seo.description);
     document.querySelector('meta[property="og:title"]')?.setAttribute('content', seo.title);
-    document.querySelector('meta[property="og:description"]')?.setAttribute('content', seo.description);
+    document
+      .querySelector('meta[property="og:description"]')
+      ?.setAttribute('content', seo.description);
     document.querySelector('meta[property="og:url"]')?.setAttribute('content', canonicalUrl);
     document.querySelector('link[rel="canonical"]')?.setAttribute('href', canonicalUrl);
   }, [pathname]);
@@ -116,36 +119,37 @@ export function MarketingLayout() {
   };
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#EEF2EF] dark:bg-[#080B0A] text-[#0A0C10] dark:text-[#F5F7F5]">
+    <div className="min-h-screen flex flex-col bg-[#F4F5F2] dark:bg-[#080A09] text-[#0B0D0C] dark:text-[#F4F6F4]">
       <a
         href="#main-content"
-        className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:px-4 focus:py-2 focus:rounded-xl focus:bg-[#82CB15] focus:text-[#0A0C10] focus:font-semibold focus:shadow-lg"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:px-4 focus:py-2 focus:rounded-lg focus:bg-[#82CB15] focus:text-[#080A09] focus:font-semibold"
       >
         Skip to main content
       </a>
-      {/* Floating Liquid Glass Navbar */}
-      <header className="sticky top-0 z-40 pt-safe px-3 sm:px-5 pt-2.5 pb-1">
-        <div className="max-w-7xl mx-auto glass-chrome rounded-2xl h-15 px-3.5 sm:px-5 flex items-center justify-between gap-4">
-          <Link to="/" className="flex items-center gap-2.5 shrink-0 focus:outline-none">
-            <span className="h-8 w-8 rounded-xl bg-[#0A0C10] dark:bg-[#82CB15] text-[#82CB15] dark:text-[#0A0C10] flex items-center justify-center shrink-0 shadow-sm shadow-[#82CB15]/25">
-              <Dumbbell className="h-4 w-4" aria-hidden="true" />
-            </span>
-            <span className="font-display font-bold text-base tracking-tight whitespace-nowrap">
-              Fixia GymOS
-            </span>
+
+      {/* Strict 3-Zone Top Bar Contract: [1-line Brand Wordmark] — [5 single-line nav links] — [1 primary action] */}
+      <header className="sticky top-0 z-40 border-b border-black/[0.08] dark:border-white/[0.08] bg-[#F4F5F2]/90 dark:bg-[#080A09]/90 backdrop-blur-md">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-8">
+          {/* Zone 1: Single text element wordmark */}
+          <Link
+            to="/"
+            className="font-display text-lg font-bold tracking-tight text-[#0B0D0C] dark:text-[#F4F6F4] whitespace-nowrap shrink-0 focus:outline-none"
+          >
+            Fixia GymOS
           </Link>
 
-          <nav aria-label="Primary navigation" className="hidden md:flex items-center gap-6">
+          {/* Zone 2: 5 clean single-line text navigation links */}
+          <nav aria-label="Primary navigation" className="hidden md:flex items-center gap-7">
             {NAV_LINKS.map((item) => (
               <NavLink
                 key={item.to}
                 to={item.to}
                 className={({ isActive }) =>
                   [
-                    'text-sm font-medium transition-colors whitespace-nowrap shrink-0',
+                    'text-sm font-medium transition-colors whitespace-nowrap shrink-0 underline-offset-8',
                     isActive
-                      ? 'text-[#4D7C0F] dark:text-[#82CB15] font-semibold'
-                      : 'text-[#525E56] dark:text-[#9AA39C] hover:text-[#0A0C10] dark:hover:text-[#F5F7F5]',
+                      ? 'text-[#0B0D0C] dark:text-[#F4F6F4] underline decoration-[#82CB15] decoration-2'
+                      : 'text-[#525B55] dark:text-[#939D96] hover:text-[#0B0D0C] dark:hover:text-[#F4F6F4] hover:underline',
                   ].join(' ')
                 }
               >
@@ -154,18 +158,12 @@ export function MarketingLayout() {
             ))}
           </nav>
 
-          <div className="flex items-center gap-4 shrink-0">
-            <button
-              type="button"
-              onClick={() => openAuthModal('signin')}
-              className="hidden sm:inline-flex items-center text-sm font-medium text-[#525E56] dark:text-[#9AA39C] hover:text-[#0A0C10] dark:hover:text-[#F5F7F5] transition-colors cursor-pointer whitespace-nowrap"
-            >
-              Sign in
-            </button>
+          {/* Zone 3: 1 primary action */}
+          <div className="flex items-center gap-3 shrink-0">
             <button
               type="button"
               onClick={() => openAuthModal('signup', 'all_in_one')}
-              className="hidden sm:inline-flex items-center justify-center h-9 px-4 rounded-xl bg-[#82CB15] hover:bg-[#91df1d] text-[#080B0A] text-sm font-bold transition-colors cursor-pointer whitespace-nowrap shadow-sm shadow-[#82CB15]/25"
+              className="px-4 py-2 rounded-lg bg-[#82CB15] hover:bg-[#75b812] text-[#080A09] text-xs sm:text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0"
             >
               Start Free Trial
             </button>
@@ -175,16 +173,16 @@ export function MarketingLayout() {
               onClick={() => setMobileMenuOpen((prev) => !prev)}
               aria-label={mobileMenuOpen ? 'Close navigation menu' : 'Open navigation menu'}
               aria-expanded={mobileMenuOpen}
-              className="md:hidden h-9 w-9 rounded-xl bg-black/5 dark:bg-white/8 flex items-center justify-center text-[#0A0C10] dark:text-[#F5F7F5] cursor-pointer"
+              className="md:hidden h-9 w-9 rounded-lg border border-black/10 dark:border-white/10 flex items-center justify-center text-[#0B0D0C] dark:text-[#F4F6F4] cursor-pointer"
             >
               {mobileMenuOpen ? <X className="h-4 w-4" /> : <Menu className="h-4 w-4" />}
             </button>
           </div>
         </div>
 
-        {/* Mobile Liquid Glass Menu Drawer */}
+        {/* Mobile Navigation Sheet */}
         {mobileMenuOpen && (
-          <div className="md:hidden max-w-7xl mx-auto mt-2 glass-chrome-strong rounded-2xl px-4 py-4 space-y-2">
+          <div className="md:hidden border-t border-black/[0.08] dark:border-white/[0.08] bg-[#F4F5F2] dark:bg-[#0B0E0C] px-4 py-4 space-y-1.5">
             {NAV_LINKS.map((item) => (
               <NavLink
                 key={item.to}
@@ -192,28 +190,28 @@ export function MarketingLayout() {
                 onClick={() => setMobileMenuOpen(false)}
                 className={({ isActive }) =>
                   [
-                    'block px-3.5 py-2.5 rounded-xl text-sm font-semibold transition-colors',
+                    'block px-3 py-2.5 rounded-lg text-sm font-medium transition-colors',
                     isActive
-                      ? 'bg-[#82CB15] text-[#0A0C10]'
-                      : 'text-[#0A0C10] dark:text-[#F5F7F5] hover:bg-black/5 dark:hover:bg-white/8',
+                      ? 'bg-[#82CB15] text-[#080A09] font-semibold'
+                      : 'text-[#0B0D0C] dark:text-[#F4F6F4] hover:bg-black/5 dark:hover:bg-white/5',
                   ].join(' ')
                 }
               >
                 {item.label}
               </NavLink>
             ))}
-            <div className="pt-2.5 grid grid-cols-2 gap-2 border-t border-black/8 dark:border-white/10">
+            <div className="pt-3 mt-2 border-t border-black/[0.08] dark:border-white/[0.08] grid grid-cols-2 gap-2">
               <button
                 type="button"
                 onClick={() => openAuthModal('signin')}
-                className="h-10 rounded-xl bg-black/5 dark:bg-white/8 text-sm font-semibold text-[#0A0C10] dark:text-[#F5F7F5] cursor-pointer"
+                className="h-10 rounded-lg border border-black/12 dark:border-white/12 text-sm font-medium text-[#0B0D0C] dark:text-[#F4F6F4] cursor-pointer"
               >
                 Sign In
               </button>
               <button
                 type="button"
                 onClick={() => openAuthModal('signup', 'all_in_one')}
-                className="h-10 rounded-xl bg-[#82CB15] text-[#0A0C10] text-sm font-bold cursor-pointer"
+                className="h-10 rounded-lg bg-[#82CB15] text-[#080A09] text-sm font-semibold cursor-pointer"
               >
                 Start Free Trial
               </button>
@@ -226,54 +224,57 @@ export function MarketingLayout() {
         <Outlet context={{ openAuthModal } satisfies MarketingOutletContext} />
       </main>
 
-      {/* Minimal Footer */}
-      <footer className="border-t border-black/[0.08] dark:border-white/[0.08] bg-white dark:bg-[#080B0A]">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12 space-y-8">
-          <div className="grid grid-cols-1 md:grid-cols-4 gap-8">
-            <div className="md:col-span-2 space-y-3">
-              <Link to="/" className="flex items-center gap-2.5 w-fit">
-                <span className="h-8 w-8 rounded-xl bg-[#0A0C10] dark:bg-[#82CB15] text-[#82CB15] dark:text-[#0A0C10] flex items-center justify-center">
-                  <Dumbbell className="h-4 w-4" aria-hidden="true" />
-                </span>
-                <span className="font-display font-bold text-base tracking-tight">Fixia GymOS</span>
+      {/* Quiet Architectural Footer */}
+      <footer className="border-t border-black/[0.09] dark:border-white/[0.09] bg-[#ECEFE9] dark:bg-[#080A09]">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-14 space-y-10">
+          <div className="grid grid-cols-1 md:grid-cols-12 gap-10">
+            <div className="md:col-span-5 space-y-3">
+              <Link
+                to="/"
+                className="font-display font-bold text-lg tracking-tight text-[#0B0D0C] dark:text-[#F4F6F4] block w-fit"
+              >
+                Fixia GymOS
               </Link>
-              <p className="text-sm text-[#525E56] dark:text-[#9AA39C] max-w-sm leading-relaxed">
-                Your gym. One powerful system for memberships, UPI billing, trainers, and workouts.
+              <p className="text-sm text-[#525B55] dark:text-[#939D96] max-w-sm leading-relaxed">
+                Operating system for independent gyms and strength clubs across India. Direct bank
+                UPI renewals, live floor attendance, trainer PT splits, and member workout tracking.
               </p>
-              <div className="flex flex-wrap items-center gap-4 pt-1 text-xs font-medium text-[#525E56] dark:text-[#9AA39C]">
+              <div className="pt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[#525B55] dark:text-[#939D96]">
                 <a
                   href="mailto:support@fixia.in"
-                  className="hover:text-[#4D7C0F] dark:hover:text-[#82CB15] transition-colors"
+                  className="hover:text-[#0B0D0C] dark:hover:text-[#F4F6F4] underline-offset-4 hover:underline"
                 >
                   support@fixia.in
                 </a>
+                <span aria-hidden="true">·</span>
                 <a
                   href="tel:+917017936338"
-                  className="inline-flex items-center gap-1.5 hover:text-[#4D7C0F] dark:hover:text-[#82CB15] transition-colors"
+                  className="font-mono hover:text-[#0B0D0C] dark:hover:text-[#F4F6F4] underline-offset-4 hover:underline tabular-nums"
                 >
-                  <Phone className="h-3.5 w-3.5" aria-hidden="true" />
                   +91 70179 36338
                 </a>
+                <span aria-hidden="true">·</span>
                 <a
                   href="https://wa.me/917017936338?text=Hi%20Fixia%20GymOS%20team%2C%20I%20would%20like%20a%20demo%20for%20my%20gym."
                   target="_blank"
                   rel="noreferrer"
-                  className="inline-flex items-center gap-1.5 text-[#15803d] dark:text-[#20D477] hover:underline"
+                  className="hover:text-[#0B0D0C] dark:hover:text-[#F4F6F4] underline-offset-4 hover:underline"
                 >
-                  <WhatsAppIcon className="h-3.5 w-3.5" />
-                  WhatsApp Support
+                  WhatsApp Desk
                 </a>
               </div>
             </div>
 
-            <div className="space-y-2.5 text-sm">
-              <p className="font-semibold text-[#0A0C10] dark:text-[#F5F7F5]">Product</p>
-              <ul className="space-y-2 text-[#525E56] dark:text-[#9AA39C]">
+            <div className="md:col-span-3 space-y-2.5 text-sm">
+              <p className="font-display font-semibold text-[#0B0D0C] dark:text-[#F4F6F4]">
+                Platform
+              </p>
+              <ul className="space-y-2 text-[#525B55] dark:text-[#939D96]">
                 {NAV_LINKS.map((item) => (
                   <li key={item.to}>
                     <Link
                       to={item.to}
-                      className="hover:text-[#0A0C10] dark:hover:text-[#F5F7F5] transition-colors"
+                      className="hover:text-[#0B0D0C] dark:hover:text-[#F4F6F4] transition-colors"
                     >
                       {item.label}
                     </Link>
@@ -282,49 +283,73 @@ export function MarketingLayout() {
               </ul>
             </div>
 
-            <div className="space-y-2.5 text-sm">
-              <p className="font-semibold text-[#0A0C10] dark:text-[#F5F7F5]">Legal</p>
-              <ul className="space-y-2 text-[#525E56] dark:text-[#9AA39C]">
+            <div className="md:col-span-2 space-y-2.5 text-sm">
+              <p className="font-display font-semibold text-[#0B0D0C] dark:text-[#F4F6F4]">
+                Workspace
+              </p>
+              <ul className="space-y-2 text-[#525B55] dark:text-[#939D96]">
                 <li>
-                  <Link to="/terms" className="hover:text-[#0A0C10] dark:hover:text-[#F5F7F5] transition-colors">
+                  <button
+                    type="button"
+                    onClick={() => openAuthModal('signin')}
+                    className="hover:text-[#0B0D0C] dark:hover:text-[#F4F6F4] transition-colors cursor-pointer"
+                  >
+                    Sign In
+                  </button>
+                </li>
+                <li>
+                  <button
+                    type="button"
+                    onClick={() => openAuthModal('signup', 'all_in_one')}
+                    className="hover:text-[#0B0D0C] dark:hover:text-[#F4F6F4] transition-colors cursor-pointer"
+                  >
+                    Start 14-Day Trial
+                  </button>
+                </li>
+              </ul>
+            </div>
+
+            <div className="md:col-span-2 space-y-2.5 text-sm">
+              <p className="font-display font-semibold text-[#0B0D0C] dark:text-[#F4F6F4]">
+                Legal
+              </p>
+              <ul className="space-y-2 text-[#525B55] dark:text-[#939D96]">
+                <li>
+                  <Link
+                    to="/terms"
+                    className="hover:text-[#0B0D0C] dark:hover:text-[#F4F6F4] transition-colors"
+                  >
                     Terms of Service
                   </Link>
                 </li>
                 <li>
-                  <Link to="/privacy" className="hover:text-[#0A0C10] dark:hover:text-[#F5F7F5] transition-colors">
+                  <Link
+                    to="/privacy"
+                    className="hover:text-[#0B0D0C] dark:hover:text-[#F4F6F4] transition-colors"
+                  >
                     Privacy Policy
                   </Link>
                 </li>
                 <li>
                   <Link
                     to="/refund-policy"
-                    className="hover:text-[#0A0C10] dark:hover:text-[#F5F7F5] transition-colors"
+                    className="hover:text-[#0B0D0C] dark:hover:text-[#F4F6F4] transition-colors"
                   >
-                    Refund &amp; Cancellation
+                    Refund Policy
                   </Link>
                 </li>
               </ul>
             </div>
           </div>
 
-          <div className="pt-6 border-t border-black/[0.06] dark:border-white/[0.08] flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-[#525E56] dark:text-[#9AA39C]">
-            <p>© {new Date().getFullYear()} Fixia GymOS. All rights reserved.</p>
-            <p>₹4,999 one-time setup + ₹999/mo · Zero GST · 14-day free trial</p>
+          <div className="pt-6 border-t border-black/[0.08] dark:border-white/[0.08] flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-[#525B55] dark:text-[#939D96]">
+            <p>© {new Date().getFullYear()} Fixia GymOS. Built for Indian fitness clubs.</p>
+            <p className="font-mono tabular-nums">
+              ₹4,999 setup (incl. Month 1) · ₹999/mo · Zero GST
+            </p>
           </div>
         </div>
       </footer>
-
-      {/* Floating WhatsApp Quick Chat */}
-      <a
-        href="https://wa.me/917017936338?text=Hi%20Fixia%20GMS%20team%2C%20I%20want%20to%20start%20my%2014-day%20free%20trial%20for%20my%20gym."
-        target="_blank"
-        rel="noreferrer"
-        aria-label="Chat on WhatsApp with Fixia GMS support at +91 70179 36338"
-        className="fixed bottom-5 right-5 z-40 h-12 sm:h-11 px-3.5 sm:px-4 rounded-full bg-[#25d366] hover:bg-[#20bd5a] text-[#0a0c10] font-bold text-xs sm:text-sm inline-flex items-center gap-2 shadow-xl shadow-[#25d366]/30 transition-transform hover:-translate-y-0.5"
-      >
-        <WhatsAppIcon className="h-5 w-5 shrink-0" />
-        <span className="hidden sm:inline">WhatsApp Demo</span>
-      </a>
 
       {/* Auth Modal */}
       {isModalVisible && (
@@ -336,7 +361,7 @@ export function MarketingLayout() {
           onClick={closeAuthModal}
         >
           <div
-            className="relative w-full max-w-md rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#12151c] p-6 sm:p-8 shadow-2xl my-auto"
+            className="relative w-full max-w-md rounded-xl border border-black/12 dark:border-white/12 bg-white dark:bg-[#111513] p-6 sm:p-8 shadow-2xl my-auto"
             onClick={(e) => e.stopPropagation()}
           >
             {!isVerificationActive && (
@@ -344,7 +369,7 @@ export function MarketingLayout() {
                 type="button"
                 onClick={closeAuthModal}
                 aria-label="Close authentication modal"
-                className="absolute top-4 right-4 h-9 w-9 rounded-lg inline-flex items-center justify-center text-zinc-500 hover:text-zinc-950 dark:hover:text-zinc-50 hover:bg-zinc-100 dark:hover:bg-zinc-800 cursor-pointer"
+                className="absolute top-4 right-4 h-9 w-9 rounded-lg inline-flex items-center justify-center text-[#525B55] dark:text-[#939D96] hover:text-[#0B0D0C] dark:hover:text-[#F4F6F4] hover:bg-black/5 dark:hover:bg-white/8 cursor-pointer"
               >
                 <X className="h-4 w-4" />
               </button>
