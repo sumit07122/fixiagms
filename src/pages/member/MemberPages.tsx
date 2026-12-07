@@ -74,8 +74,7 @@ import { useToast } from '../../components/ui/ToastProvider';
 import { FitnessRingsCard } from '../../components/member/FitnessRingsCard';
 import { CircularDigitalPass } from '../../components/member/CircularDigitalPass';
 
-const SHOW_SIMULATOR =
-  import.meta.env.DEV || import.meta.env.VITE_ENABLE_SIMULATOR === 'true';
+const SHOW_SIMULATOR = false;
 
 export function MemberPassPage() {
   const { profile, tenant } = useAuth();

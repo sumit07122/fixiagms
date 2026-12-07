@@ -490,25 +490,6 @@ export function DashboardPage() {
             <ActionButton
               variant="glass"
               size="sm"
-              icon={Sparkles}
-              disabled={seedingDemo}
-              data-testid="owner-load-demo-btn"
-              onClick={async () => {
-                setSeedingDemo(true);
-                try {
-                  await seedOwnerDemoData();
-                } catch (err) {
-                  toast.error(err instanceof Error ? err.message : 'Could not seed demo data.');
-                } finally {
-                  setSeedingDemo(false);
-                }
-              }}
-            >
-              {seedingDemo ? 'Loading...' : 'Load Demo Data'}
-            </ActionButton>
-            <ActionButton
-              variant="glass"
-              size="sm"
               icon={SlidersHorizontal}
               onClick={() => setCustomizeOpen(true)}
             >
@@ -705,24 +686,6 @@ export function DashboardPage() {
                   onClick={() => navigate('/owner/members?action=add')}
                 >
                   Add First Member
-                </ActionButton>
-                <ActionButton
-                  variant="glass"
-                  size="sm"
-                  icon={Sparkles}
-                  disabled={seedingDemo}
-                  onClick={async () => {
-                    setSeedingDemo(true);
-                    try {
-                      await seedOwnerDemoData();
-                    } catch (err) {
-                      toast.error(err instanceof Error ? err.message : 'Could not seed demo data.');
-                    } finally {
-                      setSeedingDemo(false);
-                    }
-                  }}
-                >
-                  {seedingDemo ? 'Loading...' : 'Load Demo Data'}
                 </ActionButton>
               </div>
             </div>

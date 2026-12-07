@@ -486,19 +486,6 @@ export function SuperAdminTenants() {
             </div>
 
             <ActionButton
-              variant="secondary"
-              disabled={seedingDemo}
-              onClick={() => void seedDemoData().catch(() => {})}
-            >
-              {seedingDemo ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <DatabaseZap className="h-3.5 w-3.5 text-[#4D7C0F] dark:text-[#82CB15]" />
-              )}
-              {seedingDemo ? 'Loading...' : 'Load Demo'}
-            </ActionButton>
-
-            <ActionButton
               data-testid="open-provision-gym-btn"
               onClick={openBlankProvisionModal}
             >

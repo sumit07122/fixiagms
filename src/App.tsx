@@ -17,9 +17,6 @@ const AuthPage = lazy(() =>
 const VerifyEmailPage = lazy(() =>
   import('./pages/auth/VerifyEmailPage').then((m) => ({ default: m.VerifyEmailPage })),
 );
-const DevKitPage = lazy(() =>
-  import('./pages/dev/DevKitPage').then((m) => ({ default: m.DevKitPage })),
-);
 const FeaturesPage = lazy(() =>
   import('./pages/marketing/FeaturesPage').then((m) => ({ default: m.FeaturesPage })),
 );
@@ -187,7 +184,6 @@ const PUBLIC_MARKETING_PATHS = new Set([
   '/privacy',
   '/refund-policy',
   '/verify-email',
-  ...(import.meta.env.DEV ? ['/dev/kit'] : []),
 ]);
 
 function AppRoutes() {
@@ -249,7 +245,6 @@ function AppRoutes() {
             <Route path="/refund-policy" element={<RefundPolicyPage />} />
           </Route>
           <Route path="/club/:slug" element={<PublicClubPage />} />
-          {import.meta.env.DEV && <Route path="/dev/kit" element={<DevKitPage />} />}
           <Route path="/verify-email" element={<VerifyEmailPage />} />
           <Route path="*" element={<VerifyEmailPage />} />
         </Routes>
@@ -306,7 +301,6 @@ function AppRoutes() {
           }
         />
         <Route path="/verify-email" element={<VerifyEmailPage />} />
-        {import.meta.env.DEV && <Route path="/dev/kit" element={<DevKitPage />} />}
         <Route path="/owner/*" element={<Navigate to={loginRedirectTarget} replace />} />
         <Route path="/trainer/*" element={<Navigate to={loginRedirectTarget} replace />} />
         <Route path="/member/*" element={<Navigate to={loginRedirectTarget} replace />} />
@@ -369,7 +363,6 @@ function AppRoutes() {
       </Route>
       <Route path="/club/:slug" element={<PublicClubPage />} />
       <Route path="/verify-email" element={<VerifyEmailPage />} />
-      {import.meta.env.DEV && <Route path="/dev/kit" element={<DevKitPage />} />}
 
       {role === 'super_admin' && (
         <Route

@@ -106,18 +106,6 @@ export function SuperAdminOverview() {
         subtitle="Live club subscriptions, 14-day trials, verified SaaS revenue, and pending onboarding leads."
         actions={
           <div className="flex flex-wrap gap-2">
-            <ActionButton
-              variant="secondary"
-              disabled={seedingDemo}
-              onClick={() => void handleLoadDemo()}
-            >
-              {seedingDemo ? (
-                <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-              ) : (
-                <DatabaseZap className="h-4 w-4 text-[#4D7C0F] dark:text-[#82CB15]" aria-hidden="true" />
-              )}
-              {seedingDemo ? 'Loading...' : 'Load Demo Data'}
-            </ActionButton>
             <Link
               to="/super-admin/billing"
               className="inline-flex items-center gap-2 h-10 rounded-xl border border-black/10 dark:border-white/10 bg-white dark:bg-[#151A18] hover:border-[#82CB15]/50 px-3.5 text-sm font-semibold text-zinc-900 dark:text-[#F5F7F5] transition-colors whitespace-nowrap"

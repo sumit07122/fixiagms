@@ -1,4 +1,4 @@
-import { Suspense, lazy, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   AlertTriangle,
@@ -15,15 +15,6 @@ import {
 import type { Attendance } from '../../types/schema';
 import { BottomSheet } from '../ui/LiquidGlass';
 import { useMemberLocale } from '../../context/MemberLocaleContext';
-
-const DevDistanceSimulator =
-  import.meta.env.DEV || import.meta.env.VITE_ENABLE_SIMULATOR === 'true'
-    ? lazy(() =>
-        import('./DevDistanceSimulator').then((mod) => ({
-          default: mod.DevDistanceSimulator,
-        })),
-      )
-    : null;
 
 export type PassVisualState =
   | 'locating'
@@ -82,8 +73,6 @@ export function CircularDigitalPass({
 }: CircularDigitalPassProps) {
   const { t } = useMemberLocale();
   const [nowMs, setNowMs] = useState(() => Date.now());
-  const [simDistanceM, setSimDistanceM] = useState<number>(18);
-  const [simPermissionDenied, setSimPermissionDenied] = useState(false);
 
   // Live HH:MM:SS session timer when checked in
   useEffect(() => {
@@ -92,11 +81,8 @@ export function CircularDigitalPass({
     return () => window.clearInterval(id);
   }, [activeSession]);
 
-  const showSimulator =
-    import.meta.env.DEV || import.meta.env.VITE_ENABLE_SIMULATOR === 'true';
-  const effectiveDistanceM =
-    showSimulator && gpsEnabled ? simDistanceM : lastDistanceM;
-  const isDenied = permissionDenied || (showSimulator && gpsEnabled && simPermissionDenied);
+  const effectiveDistanceM = gpsEnabled ? lastDistanceM : null;
+  const isDenied = permissionDenied;
   const isDriftPending = activeSession?.checkOutConfirmationStatus === 'pending';
 
   const passState: PassVisualState = !membershipActive
@@ -127,15 +113,14 @@ export function CircularDigitalPass({
       return;
     }
     if (passState === 'in_range') {
-      void onCheckIn(showSimulator ? simDistanceM : undefined);
+      void onCheckIn();
       return;
     }
     if (passState === 'out_of_range') {
-      void onCheckIn(showSimulator ? simDistanceM : undefined);
+      void onCheckIn();
       return;
     }
     if (passState === 'permission_denied') {
-      setSimPermissionDenied(false);
       onRetryPermission();
     }
   };
@@ -354,19 +339,6 @@ export function CircularDigitalPass({
             Exit Prompt ({geofenceRadiusM + 25}m)
           </button>
         </div>
-      )}
-
-      {/* DEV-ONLY Distance Simulator — Strictly stripped from production builds */}
-      {DevDistanceSimulator && gpsEnabled && (
-        <Suspense fallback={null}>
-          <DevDistanceSimulator
-            simDistanceM={simDistanceM}
-            geofenceRadiusM={geofenceRadiusM}
-            simPermissionDenied={simPermissionDenied}
-            onDistanceChange={setSimDistanceM}
-            onTogglePermissionDenied={() => setSimPermissionDenied((prev) => !prev)}
-          />
-        </Suspense>
       )}
 
       {/* State 5: Drift Prompt Liquid Glass BottomSheet */}
