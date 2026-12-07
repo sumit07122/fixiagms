@@ -235,3 +235,194 @@ export function readFirestoreRestTimestamp(
   if (!field) return null;
   return field.timestampValue ?? field.stringValue ?? null;
 }
+
+/**
+ * Constant-time comparison of shared secrets (such as hardware biometric bridge headers)
+ * by comparing SHA-256 digests with crypto.timingSafeEqual so neither length nor byte
+ * prefixes leak via timing side-channels.
+ */
+export function verifyConstantTimeSecret(
+  provided: string | undefined | null,
+  expected: string | undefined | null,
+): boolean {
+  const cleanProvided = typeof provided === 'string' ? provided.trim() : '';
+  const cleanExpected = typeof expected === 'string' ? expected.trim() : '';
+  if (!cleanProvided || !cleanExpected) {
+    return false;
+  }
+  const hashA = crypto.createHash('sha256').update(cleanProvided, 'utf8').digest();
+  const hashB = crypto.createHash('sha256').update(cleanExpected, 'utf8').digest();
+  return crypto.timingSafeEqual(hashA, hashB) && cleanProvided.length === cleanExpected.length;
+}
+
+/**
+ * Sanitizes untrusted user text inputs by removing null bytes, control characters,
+ * and angle-bracket HTML tags to prevent stored XSS and log injection.
+ */
+export function sanitizePlainText(
+  input: string | undefined | null,
+  maxLength: number = 500,
+): string {
+  if (typeof input !== 'string') return '';
+  return input
+    .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, '')
+    .replace(/[<>]/g, '')
+    .trim()
+    .slice(0, maxLength);
+}
+
+/**
+ * Protects exported CSV cells against spreadsheet formula injection (=, +, -, @, tab, CR)
+ * when opened in Excel, Google Sheets, or LibreOffice Calc.
+ */
+export function sanitizeCsvFormulaCell(value: string | number | null | undefined): string {
+  if (typeof value === 'number') {
+    return Number.isFinite(value) ? String(value) : '0';
+  }
+  const raw = String(value ?? '').replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, '');
+  if (/^[=+\-@\t\r]/.test(raw) && !/^-[0-9]+(\.[0-9]+)?$/.test(raw)) {
+    return `'${raw}`;
+  }
+  return raw;
+}
+
+/**
+ * Sanitizes a phone string for safe use inside a `tel:` href attribute, blocking
+ * `javascript:` or `data:` URI injection.
+ */
+export function sanitizePhoneHref(phone: string | undefined | null): string {
+  if (typeof phone !== 'string') return '';
+  return phone.replace(/[^0-9+\-() ]/g, '').trim().slice(0, 30);
+}
+
+/**
+ * Resolves the canonical server-side application base URL from environment configuration,
+ * ignoring untrusted client-supplied origins for webhook notify URLs.
+ */
+export function resolveTrustedAppBaseUrl(envUrl?: string | null): string {
+  const candidate =
+    (envUrl ?? process.env.PUBLIC_APP_URL ?? process.env.APP_URL ?? 'https://gms.fixia.in').trim();
+  try {
+    const parsed = new URL(candidate);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      return `${parsed.protocol}//${parsed.host}`;
+    }
+  } catch {
+    // Fall back to default production domain
+  }
+  return 'https://gms.fixia.in';
+}
+
+/**
+ * Validates a client-supplied checkout returnUrl against the trusted application origin,
+ * preventing open-redirect and `javascript:` URI attacks after payment completion.
+ */
+export function resolveSafeReturnUrl(
+  candidateUrl: string | undefined | null,
+  trustedBaseUrl: string,
+  defaultPath: string,
+): string {
+  const safeBase = resolveTrustedAppBaseUrl(trustedBaseUrl);
+  const fallback = `${safeBase}${defaultPath.startsWith('/') ? defaultPath : `/${defaultPath}`}`;
+  if (!candidateUrl || typeof candidateUrl !== 'string') {
+    return fallback;
+  }
+  const trimmed = candidateUrl.trim();
+  if (!trimmed) return fallback;
+
+  try {
+    const baseParsed = new URL(safeBase);
+    const parsed = trimmed.startsWith('/')
+      ? new URL(trimmed, safeBase)
+      : new URL(trimmed);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+      return fallback;
+    }
+    if (parsed.host !== baseParsed.host) {
+      return fallback;
+    }
+    return parsed.toString();
+  } catch {
+    return fallback;
+  }
+}
+
+/**
+ * Parses comma-separated explicit origins from `CORS_ALLOWED_ORIGINS`.
+ * Wildcard entries (`*`) or malformed URLs are ignored.
+ */
+export function parseAllowedCorsOrigins(rawEnv?: string | null): string[] {
+  const source = rawEnv ?? process.env.CORS_ALLOWED_ORIGINS ?? '';
+  if (!source.trim()) return [];
+  const origins: string[] = [];
+  for (const token of source.split(',')) {
+    const trimmed = token.trim();
+    if (!trimmed || trimmed === '*' || trimmed.includes('*')) continue;
+    try {
+      const parsed = new URL(trimmed);
+      if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+        origins.push(parsed.origin.toLowerCase());
+      }
+    } catch {
+      // Ignore invalid origin entry
+    }
+  }
+  return origins;
+}
+
+/**
+ * Validates whether a request `Origin` header is permitted to access API routes.
+ * Never allows wildcard `*` on authenticated routes; permits same-origin, configured
+ * `CORS_ALLOWED_ORIGINS`, `PUBLIC_APP_URL`/`APP_URL`, AI Studio `.run.app` preview origins,
+ * and localhost in non-production environments.
+ */
+export function isAllowedCorsOrigin(
+  origin: string | undefined | null,
+  hostHeader?: string | null,
+  extraAllowedEnv?: string | null,
+): boolean {
+  if (!origin || typeof origin !== 'string') {
+    return false;
+  }
+  if (origin.trim() === '*' || origin.includes('*')) {
+    return false;
+  }
+  try {
+    const parsed = new URL(origin);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+      return false;
+    }
+    const normalizedOrigin = parsed.origin.toLowerCase();
+    const cleanHost = (hostHeader ?? '').trim().toLowerCase();
+    if (cleanHost && parsed.host.toLowerCase() === cleanHost) {
+      return true;
+    }
+    const configuredAllowList = parseAllowedCorsOrigins(extraAllowedEnv);
+    if (configuredAllowList.includes(normalizedOrigin)) {
+      return true;
+    }
+    const trustedBase = resolveTrustedAppBaseUrl();
+    if (normalizedOrigin === trustedBase.toLowerCase()) {
+      return true;
+    }
+    const hostname = parsed.hostname.toLowerCase();
+    if (
+      hostname === 'gms.fixia.in' ||
+      hostname.endsWith('.fixia.in') ||
+      hostname.endsWith('.run.app')
+    ) {
+      return true;
+    }
+    if (
+      process.env.NODE_ENV !== 'production' &&
+      (hostname === 'localhost' || hostname === '127.0.0.1')
+    ) {
+      return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+

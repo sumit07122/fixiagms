@@ -6,7 +6,13 @@ import {
   handleOwnerReviewMemberPayment,
   handleBookClass,
   handleCancelClassBooking,
+  handleJoinClassWaitlist,
   handleJoinTrainerWithInvite,
+  handleGeofenceAttendance,
+  handleMemberFreezeRequest,
+  handleMemberUnfreezeRequest,
+  handleCreateStoreOrder,
+  handleOwnerReviewStoreOrder,
   type OperationsRouteDeps,
 } from './operationsRoutes';
 
@@ -52,8 +58,12 @@ function createNestedMockDb(initialPaths: Record<string, MockDocData>) {
     },
   });
 
+  let autoCounter = 1;
   const makeColRef = (prefix: string) => ({
-    doc: (id: string) => makeDocRef(`${prefix}/${id}`, id),
+    doc: (id?: string) => {
+      const resolvedId = id || `auto_${autoCounter++}`;
+      return makeDocRef(`${prefix}/${resolvedId}`, resolvedId);
+    },
     where: (field: string, _op: string, val: unknown) =>
       makeQuery(prefix, false, [{ field, val }]),
   });
@@ -82,6 +92,24 @@ function createNestedMockDb(initialPaths: Record<string, MockDocData>) {
   const db = {
     collection: (col: string) => makeColRef(col),
     collectionGroup: (sub: string) => makeQuery(sub, true),
+    batch: () => {
+      const ops: Array<() => void> = [];
+      return {
+        set: (ref: { path: string }, data: MockDocData) => {
+          ops.push(() => {
+            store[ref.path] = { ...data };
+          });
+        },
+        update: (ref: { path: string }, updates: MockDocData) => {
+          ops.push(() => {
+            store[ref.path] = { ...store[ref.path], ...updates };
+          });
+        },
+        commit: async () => {
+          ops.forEach((fn) => fn());
+        },
+      };
+    },
     runTransaction: async <T>(fn: (tx: any) => Promise<T>): Promise<T> => {
       const tx = {
         get: async (ref: { path: string; id: string }) => {
@@ -386,4 +414,351 @@ describe('operationsRoutes', () => {
     assert.equal(store['tenants/gym_1/trainerInvites/inv_email'].isActive, false);
     assert.equal(store['tenants/gym_1/trainerInvites/inv_email'].usedByUid, 'new_uid_1');
   });
+
+  it('auto-records geofence check-in on gym entry and prompts checkout confirmation on exit', async () => {
+    const checkInNow = new Date('2026-12-05T07:00:00.000Z');
+    const checkOutNow = new Date('2026-12-05T07:45:00.000Z');
+    let clock = checkInNow;
+
+    const { db, store } = createNestedMockDb({
+      'tenants/gym_1': {
+        name: 'IronForge Koramangala',
+        status: 'active',
+        subscriptionStatus: 'active',
+        onboardingFeePaid: true,
+        currentPeriodEnd: '2027-01-15T00:00:00.000Z',
+        lat: 12.9352,
+        lng: 77.6245,
+        geofenceRadiusMeters: 100,
+      },
+      'tenants/gym_1/members/mem_1': {
+        tenantId: 'gym_1',
+        uid: 'member_uid_1',
+        name: 'Aarav Sharma',
+        status: 'active',
+        expiryDate: '2027-02-01',
+      },
+    });
+
+    const deps: OperationsRouteDeps = {
+      db,
+      now: () => clock,
+      authenticate: async () => ({
+        uid: 'member_uid_1',
+        email: 'aarav@gym.in',
+        emailVerified: true,
+        role: 'member',
+        tenantId: 'gym_1',
+        memberId: 'mem_1',
+      }),
+    };
+
+    // Missing GPS accuracy -> rejected 400
+    const missingAcc = await handleGeofenceAttendance(
+      { authHeader: 'Bearer m', body: { action: 'auto_check_in', lat: 12.9353, lng: 77.6246 } },
+      deps,
+    );
+    assert.equal(missingAcc.status, 400);
+
+    // Poor GPS accuracy (> 100m) -> rejected 400
+    const badAcc = await handleGeofenceAttendance(
+      {
+        authHeader: 'Bearer m',
+        body: { action: 'auto_check_in', lat: 12.9353, lng: 77.6246, accuracyM: 135 },
+      },
+      deps,
+    );
+    assert.equal(badAcc.status, 400);
+
+    // Outside radius with spoofed client distanceMeters: 5 -> server ignores client distance & rejects 403
+    const farAttempt = await handleGeofenceAttendance(
+      {
+        authHeader: 'Bearer m',
+        body: {
+          action: 'auto_check_in',
+          lat: 12.95,
+          lng: 77.64,
+          accuracyM: 18,
+          distanceMeters: 5,
+        } as any,
+      },
+      deps,
+    );
+    assert.equal(farAttempt.status, 403);
+
+    // Inside gym radius with valid accuracy -> auto check-in succeeds with server Haversine distance
+    const insideAttempt = await handleGeofenceAttendance(
+      {
+        authHeader: 'Bearer m',
+        body: { action: 'auto_check_in', lat: 12.9353, lng: 77.6246, accuracyM: 18 },
+      },
+      deps,
+    );
+    assert.equal(insideAttempt.status, 201);
+    const attId = (insideAttempt.body as any).attendance.id;
+    assert.equal(store[`tenants/gym_1/attendance/${attId}`].method, 'Geofence');
+    assert.equal(store[`tenants/gym_1/attendance/${attId}`].status, 'checked_in');
+    assert.match((insideAttempt.body as any).message, /Welcome Aarav/);
+
+    // Move 45 min later far outside gym (>135m hysteresis) -> auto check-out + pending prompt
+    clock = checkOutNow;
+    const leaveAttempt = await handleGeofenceAttendance(
+      {
+        authHeader: 'Bearer m',
+        body: {
+          action: 'auto_check_out',
+          lat: 12.9385,
+          lng: 77.6285,
+          accuracyM: 20,
+          attendanceId: attId,
+        },
+      },
+      deps,
+    );
+    assert.equal(leaveAttempt.status, 200);
+    assert.equal((leaveAttempt.body as any).action, 'checked_out');
+    assert.equal((leaveAttempt.body as any).durationMinutes, 45);
+    assert.equal(store[`tenants/gym_1/attendance/${attId}`].status, 'checked_out');
+    assert.equal(store[`tenants/gym_1/attendance/${attId}`].checkOutConfirmationStatus, 'pending');
+    assert.match((leaveAttempt.body as any).promptMessage, /IronForge Koramangala/);
+
+    // Member taps "Still Inside Gym" -> reverts check-out cleanly
+    const stillInside = await handleGeofenceAttendance(
+      { authHeader: 'Bearer m', body: { action: 'still_inside', attendanceId: attId } },
+      deps,
+    );
+    assert.equal(stillInside.status, 200);
+    assert.equal(store[`tenants/gym_1/attendance/${attId}`].status, 'checked_in');
+    assert.equal(store[`tenants/gym_1/attendance/${attId}`].checkOutConfirmationStatus, 'still_inside');
+  });
+
+  it('promotes waitlisted member FIFO on class cancel and extends expiry on membership freeze', async () => {
+    const fixedNow = new Date('2026-12-05T08:00:00.000Z');
+    const { db, store } = createNestedMockDb({
+      'tenants/gym_1': {
+        name: 'Apex',
+        status: 'active',
+        subscriptionStatus: 'active',
+        onboardingFeePaid: true,
+        currentPeriodEnd: '2027-01-15T00:00:00.000Z',
+        selfFreezeMaxDays: 14,
+      },
+      'tenants/gym_1/members/mem_1': { tenantId: 'gym_1', uid: 'u_1', name: 'Kabir', status: 'active', expiryDate: '2026-12-31' },
+      'tenants/gym_1/members/mem_2': { tenantId: 'gym_1', uid: 'u_2', name: 'Meera', status: 'active', expiryDate: '2026-12-31' },
+      'tenants/gym_1/classes/cls_1': {
+        tenantId: 'gym_1',
+        title: 'Kettlebell Power',
+        dateIso: '2026-12-06',
+        startTime: '07:00',
+        capacity: 1,
+        bookedCount: 1,
+        status: 'scheduled',
+      },
+      'tenants/gym_1/classBookings/cls_1_u_1': {
+        tenantId: 'gym_1',
+        classId: 'cls_1',
+        classTitle: 'Kettlebell Power',
+        dateIso: '2026-12-06',
+        startTime: '07:00',
+        memberId: 'mem_1',
+        memberUid: 'u_1',
+        memberName: 'Kabir',
+        status: 'booked',
+      },
+    });
+
+    const u2Wait = await handleJoinClassWaitlist(
+      { authHeader: 'Bearer 2', body: { classId: 'cls_1' } },
+      {
+        db,
+        now: () => fixedNow,
+        authenticate: async () => ({
+          uid: 'u_2',
+          email: 'u2@gym.in',
+          emailVerified: true,
+          role: 'member',
+          tenantId: 'gym_1',
+          memberId: 'mem_2',
+        }),
+      },
+    );
+    assert.equal(u2Wait.status, 201);
+
+    const cancelRes = await handleCancelClassBooking(
+      { authHeader: 'Bearer 1', body: { classId: 'cls_1' } },
+      {
+        db,
+        now: () => fixedNow,
+        authenticate: async () => ({
+          uid: 'u_1',
+          email: 'u1@gym.in',
+          emailVerified: true,
+          role: 'member',
+          tenantId: 'gym_1',
+          memberId: 'mem_1',
+        }),
+      },
+    );
+    assert.equal(cancelRes.status, 200);
+    assert.equal((cancelRes.body as any).promotedMemberName, 'Meera');
+    assert.equal(store['tenants/gym_1/classBookings/cls_1_u_2'].status, 'booked');
+    assert.equal(store['tenants/gym_1/classes/cls_1'].bookedCount, 1);
+
+    const freezeRes = await handleMemberFreezeRequest(
+      { authHeader: 'Bearer 1', body: { days: 10, reason: 'Business travel' } },
+      {
+        db,
+        now: () => fixedNow,
+        authenticate: async () => ({
+          uid: 'u_1',
+          email: 'u1@gym.in',
+          emailVerified: true,
+          role: 'member',
+          tenantId: 'gym_1',
+          memberId: 'mem_1',
+        }),
+      },
+    );
+    assert.equal(freezeRes.status, 200);
+    assert.equal(store['tenants/gym_1/members/mem_1'].status, 'paused');
+    assert.equal(store['tenants/gym_1/members/mem_1'].expiryDate, '2027-01-10');
+
+    // Member resumes early via handleMemberUnfreezeRequest
+    const unfreezeRes = await handleMemberUnfreezeRequest(
+      { authHeader: 'Bearer 1', body: {} },
+      {
+        db,
+        now: () => fixedNow,
+        authenticate: async () => ({
+          uid: 'u_1',
+          email: 'u1@gym.in',
+          emailVerified: true,
+          role: 'member',
+          tenantId: 'gym_1',
+          memberId: 'mem_1',
+        }),
+      },
+    );
+    assert.equal(unfreezeRes.status, 200);
+    assert.equal(store['tenants/gym_1/members/mem_1'].status, 'active');
+    assert.equal(store['tenants/gym_1/members/mem_1'].freezeUntil, null);
+  });
+
+  it('validates store order stock, locks 12-digit UPI UTR in utrLocks, and deducts stock on owner approval', async () => {
+    const fixedNow = new Date('2026-12-05T11:00:00.000Z');
+    const { db, store } = createNestedMockDb({
+      'tenants/gym_1': {
+        name: 'IronForge',
+        status: 'active',
+        subscriptionStatus: 'active',
+        onboardingFeePaid: true,
+        currentPeriodEnd: '2027-01-15T00:00:00.000Z',
+        ownerUid: 'owner_1',
+        taxRate: 18,
+      },
+      'tenants/gym_1/members/mem_1': {
+        tenantId: 'gym_1',
+        uid: 'u_1',
+        name: 'Aarav',
+        email: 'aarav@gym.in',
+        status: 'active',
+        expiryDate: '2027-02-01',
+      },
+      'tenants/gym_1/storeItems/prod_whey': {
+        tenantId: 'gym_1',
+        name: 'Gold Whey Isolate 2kg',
+        priceInr: 5499,
+        stockQty: 3,
+        isActive: true,
+        categorySlug: 'supplements',
+      },
+    });
+
+    const memberDeps: OperationsRouteDeps = {
+      db,
+      now: () => fixedNow,
+      authenticate: async () => ({
+        uid: 'u_1',
+        email: 'aarav@gym.in',
+        emailVerified: true,
+        role: 'member',
+        tenantId: 'gym_1',
+        memberId: 'mem_1',
+      }),
+    };
+
+    // Place valid UPI store order
+    const orderRes = await handleCreateStoreOrder(
+      {
+        authHeader: 'Bearer m',
+        body: {
+          items: [
+            {
+              itemId: 'prod_whey',
+              name: 'Gold Whey Isolate 2kg',
+              qty: 2,
+              unitPriceInr: 5499,
+            },
+          ],
+          paymentMethod: 'direct_upi',
+          utrReference: '998877665544',
+          notes: 'Leave at reception desk',
+        },
+      },
+      memberDeps,
+    );
+    assert.equal(orderRes.status, 201);
+    const createdOrder = (orderRes.body as any).order;
+    assert.equal(createdOrder.paymentStatus, 'pending_verification');
+    assert.equal(createdOrder.fulfillmentStatus, 'placed');
+    assert.equal(createdOrder.subtotalInr, 10998);
+    assert.equal(Boolean(store['tenants/gym_1/utrLocks/998877665544']), true);
+
+    // Reusing the same 12-digit UTR must fail with 409 CONFLICT
+    const dupUtrOrder = await handleCreateStoreOrder(
+      {
+        authHeader: 'Bearer m',
+        body: {
+          items: [
+            {
+              itemId: 'prod_whey',
+              name: 'Gold Whey Isolate 2kg',
+              qty: 1,
+              unitPriceInr: 5499,
+            },
+          ],
+          paymentMethod: 'direct_upi',
+          utrReference: '998877665544',
+        },
+      },
+      memberDeps,
+    );
+    assert.equal(dupUtrOrder.status, 409);
+
+    // Owner approves UPI payment -> stock is atomically deducted from 3 to 1
+    const approveRes = await handleOwnerReviewStoreOrder(
+      {
+        authHeader: 'Bearer owner',
+        body: { orderId: createdOrder.id, action: 'approve_upi' },
+      },
+      {
+        db,
+        now: () => fixedNow,
+        authenticate: async () => ({
+          uid: 'owner_1',
+          email: 'owner@gym.in',
+          emailVerified: true,
+          role: 'owner',
+          tenantId: 'gym_1',
+        }),
+      },
+    );
+    assert.equal(approveRes.status, 200);
+    assert.equal(store[`tenants/gym_1/storeOrders/${createdOrder.id}`].paymentStatus, 'paid');
+    assert.equal(store[`tenants/gym_1/storeOrders/${createdOrder.id}`].fulfillmentStatus, 'ready_for_pickup');
+    assert.equal(store[`tenants/gym_1/storeOrders/${createdOrder.id}`].stockDeducted, true);
+    assert.equal(store['tenants/gym_1/storeItems/prod_whey'].stockQty, 1);
+  });
 });
+
+

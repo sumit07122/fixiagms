@@ -1,589 +1,725 @@
-import { useMemo, useRef, useState } from 'react';
-import { useOutletContext } from 'react-router-dom';
-import { QRCodeCanvas } from 'qrcode.react';
+import { useEffect, useMemo, useState } from 'react';
+import { Link, useLocation, useOutletContext, useSearchParams } from 'react-router-dom';
 import {
   AlertTriangle,
-  CheckCircle2,
+  ArrowUpRight,
   Download,
   FileSpreadsheet,
   MessageCircle,
-  QrCode,
+  PauseCircle,
+  Pencil,
   RefreshCw,
-  Search,
+  UserCheck,
   UserPlus,
   Users,
-  X,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
-import { EmptyStateCard } from '../../components/EmptyStateCard';
-import { AddMemberModal } from '../../components/owner/AddMemberModal';
-import { CsvImportModal } from '../../components/owner/CsvImportModal';
-import { RenewMembershipModal } from '../../components/owner/RenewMembershipModal';
-import type { OwnerOutletContext } from './OwnerLayout';
 import type { Member, Payment } from '../../types/schema';
+import type { OwnerOutletContext } from './OwnerLayout';
 import {
-  computeMemberValidity,
-  extractTimestampDate,
-  filterMembersList,
-  type MemberFilterTab,
-} from '../../utils/gymOperations';
-import {
-  buildWhatsAppMessage,
-  buildWhatsAppUrl,
-  isRemindedToday,
-} from '../../utils/billing';
-import { canAddActiveMember, formatCurrency } from '../../utils/tenant';
+  ActionButton,
+  Dialog,
+  EmptyState,
+  FilterBar,
+  GlassCard,
+  LoadingSkeleton,
+  MetricCard,
+  PageHeader,
+  SearchField,
+  SolidPanel,
+  StatusBadge,
+  type BadgeTone,
+} from '../../components/ui/LiquidGlass';
+import { DataTable, type DataTableColumn } from '../../components/ui/DataTable';
+import { useToast } from '../../components/ui/ToastProvider';
+import { AddMemberModal } from '../../components/owner/AddMemberModal';
+import { EditMemberModal } from '../../components/owner/EditMemberModal';
+import { RenewMembershipModal } from '../../components/owner/RenewMembershipModal';
+import { CsvImportModal } from '../../components/owner/CsvImportModal';
+import { PrintableInvoiceModal } from '../../components/owner/PrintableInvoiceModal';
+import { Member360Drawer } from '../../components/owner/Member360Drawer';
+import { buildCsvDocument, buildRenewalRadar } from '../../utils/dashboardAnalytics';
+import { computeChurnRiskMembers } from '../../utils/gstReports';
+import { computeMemberValidity } from '../../utils/gymOperations';
+import { canAddActiveMember, resolveRolePermissions } from '../../utils/tenant';
+import { buildWhatsAppUrl, renderWhatsAppMessage } from '../../utils/billing';
 
-const FILTER_TABS: Array<{ id: MemberFilterTab; label: string }> = [
-  { id: 'all', label: 'All' },
-  { id: 'active', label: 'Active' },
-  { id: 'expiring', label: 'Expiring in 7 Days' },
-  { id: 'expired', label: 'Expired' },
-];
+type MemberTab = 'all' | 'active' | 'expiring' | 'expired' | 'risk';
+
+function validityTone(category: string): BadgeTone {
+  if (category === 'active') return 'green';
+  if (category === 'expiring') return 'amber';
+  if (category === 'expired') return 'rose';
+  return 'neutral';
+}
 
 export function MembersPage() {
-  const { tenant } = useAuth();
-  const { plans, members, payments, loading, addMember, renewMember, markReminderSent, importMembersCsv } =
-    useOutletContext<OwnerOutletContext>();
-  const currency = tenant?.currency ?? 'INR';
-  const gymName = tenant?.name || 'our gym';
+  const { tenant, role, realRole } = useAuth();
+  const location = useLocation();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const toast = useToast();
+  const {
+    plans,
+    members,
+    payments,
+    attendance,
+    loading,
+    rolePermissions: contextPermissions,
+    addMember,
+    updateMember,
+    freezeMember,
+    renewMember,
+    recordCheckIn,
+    markReminderSent,
+    importMembersCsv,
+  } = useOutletContext<OwnerOutletContext>();
 
-  const [searchQuery, setSearchQuery] = useState('');
-  const [filterTab, setFilterTab] = useState<MemberFilterTab>('all');
+  const effectiveActorRole = role ?? realRole ?? 'owner';
+  const rolePermissions = contextPermissions ?? resolveRolePermissions(tenant);
+  const canViewPhones =
+    effectiveActorRole !== 'receptionist' || rolePermissions.receptionist.canViewMemberPhones;
+  const canFreeze =
+    effectiveActorRole !== 'receptionist' || rolePermissions.receptionist.canFreezeMembers;
+  const canExportCsv =
+    effectiveActorRole === 'owner' ||
+    effectiveActorRole === 'super_admin' ||
+    (effectiveActorRole === 'manager' ? rolePermissions.manager.canExportData : false);
+
+  const currency = tenant?.currency ?? 'INR';
+  const [search, setSearch] = useState('');
+  const [tab, setTab] = useState<MemberTab>('all');
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [addOpen, setAddOpen] = useState(false);
   const [csvOpen, setCsvOpen] = useState(false);
-
-  // Drawer & Renewal state
   const [selectedMemberId, setSelectedMemberId] = useState<string | null>(null);
+  const [editTarget, setEditTarget] = useState<Member | null>(null);
   const [renewTarget, setRenewTarget] = useState<Member | null>(null);
-  const qrCanvasWrapperRef = useRef<HTMLDivElement | null>(null);
+  const [freezeTarget, setFreezeTarget] = useState<Member | null>(null);
+  const [freezeDays, setFreezeDays] = useState(7);
+  const [freezeReason, setFreezeReason] = useState('Vacation / travel hold');
+  const [freezing, setFreezing] = useState(false);
+  const [receiptPayment, setReceiptPayment] = useState<Payment | null>(null);
 
-  const memberQuota = useMemo(
-    () => canAddActiveMember(tenant, members),
-    [tenant, members],
+  // Honor URL query parameters from Command Palette / Quick Actions / Notifications
+  useEffect(() => {
+    const action = searchParams.get('action');
+    const memberParam = searchParams.get('member');
+    const filterParam = searchParams.get('filter');
+
+    if (action === 'add') {
+      setAddOpen(true);
+      searchParams.delete('action');
+      setSearchParams(searchParams, { replace: true });
+    }
+    if (memberParam) {
+      setSelectedMemberId(memberParam);
+    }
+    if (
+      filterParam === 'active' ||
+      filterParam === 'expiring' ||
+      filterParam === 'expired' ||
+      filterParam === 'risk'
+    ) {
+      setTab(filterParam);
+    }
+  }, [searchParams, setSearchParams]);
+
+  const churnRisks = useMemo(
+    () => computeChurnRiskMembers(members, attendance),
+    [members, attendance],
   );
+  const churnRiskMap = useMemo(
+    () => new Map(churnRisks.map((r) => [r.member.id, r])),
+    [churnRisks],
+  );
+  const renewalRadar = useMemo(() => buildRenewalRadar(members), [members]);
+  const quota = useMemo(() => canAddActiveMember(tenant, members), [tenant, members]);
 
-  const filterCounts = useMemo(() => {
-    const now = new Date();
+  const counts = useMemo(() => {
     let active = 0;
     let expiring = 0;
     let expired = 0;
-    for (const member of members) {
-      const validity = computeMemberValidity(member.expiryDate, member.status, now);
-      if (validity.isExpired) expired += 1;
-      else if (validity.category !== 'paused' && validity.category !== 'pending') active += 1;
-      if (validity.isExpiringSoon) expiring += 1;
+    for (const m of members) {
+      const v = computeMemberValidity(m.expiryDate, m.status);
+      if (v.category === 'active') active += 1;
+      else if (v.category === 'expiring') expiring += 1;
+      else if (v.category === 'expired') expired += 1;
     }
-    return { all: members.length, active, expiring, expired };
-  }, [members]);
+    return { all: members.length, active, expiring, expired, risk: churnRisks.length };
+  }, [members, churnRisks]);
 
-  const filteredMembers = useMemo(
-    () => filterMembersList(members, searchQuery, filterTab),
-    [members, searchQuery, filterTab],
-  );
+  const filteredMembers = useMemo(() => {
+    const needle = search.trim().toLowerCase();
+    return members.filter((m) => {
+      const v = computeMemberValidity(m.expiryDate, m.status);
+      if (tab === 'active' && v.category !== 'active') return false;
+      if (tab === 'expiring' && v.category !== 'expiring') return false;
+      if (tab === 'expired' && v.category !== 'expired') return false;
+      if (tab === 'risk' && !churnRiskMap.has(m.id)) return false;
+
+      if (!needle) return true;
+      return (
+        m.name.toLowerCase().includes(needle) ||
+        (m.phone ?? '').toLowerCase().includes(needle) ||
+        (m.email ?? '').toLowerCase().includes(needle) ||
+        (m.planName ?? '').toLowerCase().includes(needle)
+      );
+    });
+  }, [members, tab, search, churnRiskMap]);
 
   const selectedMember = useMemo(
-    () => members.find((m) => m.id === selectedMemberId) ?? null,
+    () => (selectedMemberId ? members.find((m) => m.id === selectedMemberId) ?? null : null),
     [members, selectedMemberId],
   );
 
-  const memberPayments = useMemo<Payment[]>(() => {
-    if (!selectedMember) return [];
-    return payments
-      .filter((p) => p.memberId === selectedMember.id)
-      .sort((a, b) => {
-        const msA =
-          (extractTimestampDate(a.paidAt) ?? extractTimestampDate(a.createdAt))?.getTime() ?? 0;
-        const msB =
-          (extractTimestampDate(b.paidAt) ?? extractTimestampDate(b.createdAt))?.getTime() ?? 0;
-        return msB - msA;
-      });
-  }, [payments, selectedMember]);
-
-  const selectedMemberWaUrl = useMemo(() => {
-    if (!selectedMember) return null;
-    const message = buildWhatsAppMessage(tenant?.whatsappTemplate, {
-      name: selectedMember.name,
-      gym: gymName,
-      plan: selectedMember.planName || 'Membership',
-      expiry: selectedMember.expiryDate,
+  const toggleSelect = (id: string) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
     });
-    return buildWhatsAppUrl(selectedMember.phone, message);
-  }, [selectedMember, tenant?.whatsappTemplate, gymName]);
-
-  const handleDownloadQrPass = () => {
-    if (!selectedMember || !qrCanvasWrapperRef.current) return;
-    const qrCanvas = qrCanvasWrapperRef.current.querySelector('canvas');
-    if (!qrCanvas) return;
-
-    const exportCanvas = document.createElement('canvas');
-    exportCanvas.width = 420;
-    exportCanvas.height = 520;
-    const ctx = exportCanvas.getContext('2d');
-    if (!ctx) return;
-
-    ctx.fillStyle = '#ffffff';
-    ctx.fillRect(0, 0, exportCanvas.width, exportCanvas.height);
-
-    ctx.fillStyle = '#09090b';
-    ctx.font = 'bold 20px sans-serif';
-    ctx.textAlign = 'center';
-    ctx.fillText(tenant?.name || 'Fixia GMS', 210, 46);
-
-    ctx.fillStyle = '#52525b';
-    ctx.font = '14px sans-serif';
-    ctx.fillText(selectedMember.name, 210, 74);
-
-    ctx.drawImage(qrCanvas, 85, 102, 250, 250);
-
-    ctx.fillStyle = '#09090b';
-    ctx.font = 'bold 16px monospace';
-    ctx.fillText(selectedMember.qrCodeToken || selectedMember.id, 210, 396);
-
-    ctx.fillStyle = '#71717a';
-    ctx.font = '13px sans-serif';
-    ctx.fillText(
-      `${selectedMember.planName || 'Membership'} · Valid until ${selectedMember.expiryDate}`,
-      210,
-      432,
-    );
-
-    const link = document.createElement('a');
-    const safeName = selectedMember.name.toLowerCase().replace(/[^a-z0-9]+/g, '-');
-    link.download = `qr-pass-${safeName || selectedMember.id}.png`;
-    link.href = exportCanvas.toDataURL('image/png');
-    link.click();
   };
 
-  return (
-    <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-        <div>
-          <p className="text-xs font-medium text-zinc-500 dark:text-zinc-400">
-            {filterCounts.active} active · {filterCounts.expiring} expiring in 7 days ·{' '}
-            {filterCounts.expired} expired
-          </p>
-          <h2 className="text-2xl font-bold tracking-tight mt-0.5">Members</h2>
-          <p className="text-sm text-zinc-600 dark:text-zinc-400 mt-1">
-            Enroll members, monitor dynamic expiry windows, and issue QR access passes.
-          </p>
-        </div>
+  const toggleSelectAll = (ids: string[]) => {
+    setSelectedIds((prev) => {
+      const allSelected = ids.every((id) => prev.has(id));
+      const next = new Set(prev);
+      if (allSelected) {
+        ids.forEach((id) => next.delete(id));
+      } else {
+        ids.forEach((id) => next.add(id));
+      }
+      return next;
+    });
+  };
 
-        <div className="flex flex-wrap items-center gap-2.5 self-start sm:self-auto">
-          <button
-            type="button"
-            onClick={() => setCsvOpen(true)}
-            className="h-10 px-4 rounded-lg border border-zinc-200 dark:border-zinc-700 hover:bg-zinc-100 dark:hover:bg-zinc-800 text-sm font-semibold inline-flex items-center gap-2 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+  const exportCsv = (subset?: Member[]) => {
+    const source = subset && subset.length > 0 ? subset : filteredMembers;
+    const csv = buildCsvDocument(
+      ['Name', 'Phone', 'Email', 'Plan', 'Status', 'Start Date', 'Expiry Date'],
+      source.map((m) => [
+        m.name,
+        canViewPhones ? m.phone ?? '' : 'MASKED',
+        m.email ?? '',
+        m.planName ?? '',
+        computeMemberValidity(m.expiryDate, m.status).category,
+        m.startDate ?? '',
+        m.expiryDate ?? '',
+      ]),
+    );
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `fixia-members-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+    toast.success(`Exported ${source.length} members to CSV.`);
+  };
+
+  const buildWaLink = (m: Member) =>
+    canViewPhones && m.phone
+      ? buildWhatsAppUrl(
+          m.phone,
+          renderWhatsAppMessage(
+            tenant?.whatsappTemplate ||
+              'Hi {name}, your {plan} membership at {gym} expires on {expiry}. Renew now to keep training!',
+            {
+              name: m.name,
+              plan: m.planName || 'Membership',
+              gym: tenant?.name || 'our gym',
+              expiry: m.expiryDate,
+            },
+          ),
+        )
+      : null;
+
+  const columns: DataTableColumn<Member>[] = [
+    {
+      key: 'name',
+      header: 'Member',
+      sortBy: (m) => m.name,
+      render: (m) => {
+        const risk = churnRiskMap.get(m.id);
+        return (
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <span className="font-bold text-[#0A0C10] dark:text-[#F5F7F5] truncate">
+                {m.name}
+              </span>
+              {risk && (
+                <StatusBadge
+                  label={risk.riskLevel === 'high' ? 'High Risk' : 'Inactive'}
+                  tone={risk.riskLevel === 'high' ? 'rose' : 'amber'}
+                />
+              )}
+            </div>
+            <p className="text-xs text-[#525E56] dark:text-[#9AA39C] truncate font-mono">
+              {canViewPhones ? m.phone || m.email || 'No contact' : m.email || 'Phone masked'}
+            </p>
+          </div>
+        );
+      },
+    },
+    {
+      key: 'plan',
+      header: 'Plan',
+      sortBy: (m) => m.planName || '',
+      render: (m) => (
+        <span className="text-xs font-medium text-[#0A0C10] dark:text-[#F5F7F5]">
+          {m.planName || 'Unassigned'}
+        </span>
+      ),
+    },
+    {
+      key: 'expiry',
+      header: 'Expiry',
+      sortBy: (m) => m.expiryDate || '',
+      render: (m) => {
+        const v = computeMemberValidity(m.expiryDate, m.status);
+        return (
+          <div className="font-mono text-xs tabular-nums">
+            <p className="font-semibold">{m.expiryDate || '—'}</p>
+            <p className="text-[11px] text-[#525E56] dark:text-[#9AA39C]">
+              {v.isExpired
+                ? `${v.daysOverdue}d overdue`
+                : v.category === 'paused'
+                  ? 'Frozen'
+                  : `${v.daysRemaining}d left`}
+            </p>
+          </div>
+        );
+      },
+    },
+    {
+      key: 'status',
+      header: 'Status',
+      sortBy: (m) => computeMemberValidity(m.expiryDate, m.status).category,
+      render: (m) => {
+        const v = computeMemberValidity(m.expiryDate, m.status);
+        return (
+          <StatusBadge
+            label={
+              v.category === 'expiring'
+                ? 'Expiring ≤7d'
+                : v.category === 'expired'
+                  ? 'Overdue'
+                  : v.category === 'paused'
+                    ? 'Frozen'
+                    : 'Active'
+            }
+            tone={validityTone(v.category)}
+            dot
+          />
+        );
+      },
+    },
+    {
+      key: 'actions',
+      header: 'Actions',
+      align: 'right',
+      render: (m) => {
+        const wa = buildWaLink(m);
+        return (
+          <div
+            className="inline-flex items-center justify-end gap-1.5"
+            onClick={(e) => e.stopPropagation()}
           >
-            <FileSpreadsheet className="h-4 w-4 text-[#82cb15]" aria-hidden="true" />
-            Import CSV
-          </button>
-          <button
-            type="button"
-            onClick={() => setAddOpen(true)}
-            className="h-10 px-4 rounded-lg bg-[#82cb15] hover:bg-[#75b812] text-[#0a0c10] text-sm font-semibold inline-flex items-center gap-2 transition-colors cursor-pointer whitespace-nowrap shrink-0"
-          >
-            <UserPlus className="h-4 w-4" aria-hidden="true" />
-            Add Member
-          </button>
-        </div>
+            <button
+              type="button"
+              onClick={() =>
+                void recordCheckIn(m, 'Manual').then(() =>
+                  toast.success(`Checked in ${m.name}.`),
+                )
+              }
+              title="Front-Desk Check-In"
+              aria-label={`Check in ${m.name}`}
+              className="h-8 w-8 rounded-lg bg-black/5 dark:bg-white/8 hover:text-[#82CB15] inline-flex items-center justify-center cursor-pointer"
+            >
+              <UserCheck className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setRenewTarget(m)}
+              title="Renew Membership"
+              aria-label={`Renew ${m.name}`}
+              className="h-8 w-8 rounded-lg bg-[#82CB15]/15 text-[#4D7C0F] dark:text-[#82CB15] hover:bg-[#82CB15]/25 inline-flex items-center justify-center cursor-pointer"
+            >
+              <RefreshCw className="h-3.5 w-3.5" />
+            </button>
+            {wa && (
+              <a
+                href={wa}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={() => void markReminderSent(m.id)}
+                title="WhatsApp Reminder"
+                aria-label={`WhatsApp ${m.name}`}
+                className="h-8 w-8 rounded-lg bg-[#20D477]/15 text-[#15803D] dark:text-[#20D477] hover:bg-[#20D477]/25 inline-flex items-center justify-center"
+              >
+                <MessageCircle className="h-3.5 w-3.5" />
+              </a>
+            )}
+            <button
+              type="button"
+              onClick={() => setEditTarget(m)}
+              title="Edit Member"
+              aria-label={`Edit ${m.name}`}
+              className="h-8 w-8 rounded-lg bg-black/5 dark:bg-white/8 hover:text-[#C6FF3D] inline-flex items-center justify-center cursor-pointer"
+            >
+              <Pencil className="h-3.5 w-3.5" />
+            </button>
+            <Link
+              to={`/owner/members/${encodeURIComponent(m.id)}${location.search}`}
+              title="Open 7-Tab Member 360 Profile"
+              aria-label={`Open full profile for ${m.name}`}
+              className="h-8 px-2 rounded-lg bg-black/5 dark:bg-white/8 hover:bg-[#C6FF3D]/20 text-[11px] font-semibold inline-flex items-center gap-1"
+            >
+              360°
+              <ArrowUpRight className="h-3 w-3" />
+            </Link>
+          </div>
+        );
+      },
+    },
+  ];
+
+  const handleFreezeConfirm = async () => {
+    if (!freezeTarget) return;
+    setFreezing(true);
+    try {
+      await freezeMember(freezeTarget.id, freezeDays, freezeReason);
+      toast.success(`Paused ${freezeTarget.name} for ${freezeDays} days.`);
+      setFreezeTarget(null);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Unable to freeze membership.');
+    } finally {
+      setFreezing(false);
+    }
+  };
+
+  if (loading) {
+    return (
+      <div className="space-y-5">
+        <PageHeader title="Members Directory" subtitle="Loading members..." />
+        <LoadingSkeleton rows={6} />
       </div>
+    );
+  }
 
-      {tenant?.saasPlan === 'starter' && !memberQuota.allowed && (
+  return (
+    <div className="space-y-5">
+      <PageHeader
+        eyebrow="Member CRM & Member 360"
+        title="Members Directory"
+        subtitle="Tap any member to open Member 360 with payments, receipts, attendance & timeline."
+        actions={
+          <>
+            <ActionButton
+              variant="secondary"
+              size="sm"
+              icon={FileSpreadsheet}
+              onClick={() => setCsvOpen(true)}
+            >
+              Import CSV
+            </ActionButton>
+            <ActionButton
+              variant="primary"
+              size="sm"
+              icon={UserPlus}
+              onClick={() => setAddOpen(true)}
+            >
+              Add Member
+            </ActionButton>
+          </>
+        }
+      />
+
+      {quota.limit !== null && (
         <div
           data-testid="starter-member-quota-banner"
-          className="rounded-xl border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 px-4 py-3 text-xs text-amber-900 dark:text-amber-200"
+          className={[
+            'rounded-2xl border px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs',
+            quota.allowed
+              ? 'border-black/10 dark:border-white/10 bg-black/[0.025] dark:bg-white/[0.03]'
+              : 'border-amber-500/40 bg-amber-500/12 text-amber-900 dark:text-amber-200',
+          ].join(' ')}
         >
-          Member quota reached on legacy plan. Upgrade to All-Inclusive Fixia GMS for unlimited active members.
+          <div className="flex items-center gap-2 min-w-0">
+            <Users className="h-4 w-4 shrink-0 text-[#7FB000] dark:text-[#C6FF3D]" aria-hidden="true" />
+            <span>
+              <strong>
+                Starter Member Quota: {quota.activeCount} / {quota.limit} active members
+              </strong>{' '}
+              {quota.allowed
+                ? `(${quota.limit - quota.activeCount} slots remaining)`
+                : '— Limit reached. Upgrade to Fixia Pro for unlimited members.'}
+            </span>
+          </div>
+          <Link
+            to={`/owner/subscription${location.search}`}
+            className="inline-flex items-center gap-1 rounded-xl bg-[#C6FF3D] hover:bg-[#A8E01F] text-[#0B0F14] font-bold px-3 py-1.5 text-xs shrink-0"
+          >
+            Upgrade to Pro
+            <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
+          </Link>
         </div>
       )}
 
-      {/* Search & Segmented Filter Controls */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-        <div className="relative flex-1 max-w-md">
-          <Search
-            className="h-4 w-4 text-zinc-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
-            aria-hidden="true"
-          />
-          <label htmlFor="member-search" className="sr-only">
-            Search members by name or phone
-          </label>
-          <input
-            id="member-search"
-            type="search"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search by name or phone..."
-            className="w-full h-10 pl-10 pr-3.5 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
-          />
-        </div>
-
-        <div
-          role="group"
-          aria-label="Filter members by membership status"
-          className="flex flex-wrap items-center gap-1 p-1 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 self-start"
-        >
-          {FILTER_TABS.map((tab) => {
-            const active = filterTab === tab.id;
-            const count = filterCounts[tab.id];
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => setFilterTab(tab.id)}
-                className={[
-                  'px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap',
-                  active
-                    ? 'bg-emerald-600 text-white dark:bg-lime-400 dark:text-zinc-950'
-                    : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-zinc-50 hover:bg-zinc-100 dark:hover:bg-zinc-800',
-                ].join(' ')}
-              >
-                {tab.label} ({count})
-              </button>
-            );
-          })}
-        </div>
+      {/* Quick KPI Strip */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <MetricCard
+          label="Total Members"
+          value={counts.all}
+          hint={`${counts.active} active`}
+          icon={Users}
+          accent
+        />
+        <MetricCard
+          label="Expiring ≤ 7 Days"
+          value={counts.expiring}
+          hint={`${renewalRadar.expiringToday.length} expiring today`}
+          delta={counts.expiring > 0 ? 'Follow up' : 'Clear'}
+          deltaTone={counts.expiring > 0 ? 'amber' : 'green'}
+          icon={RefreshCw}
+          onClick={() => setTab('expiring')}
+        />
+        <MetricCard
+          label="Overdue Passes"
+          value={counts.expired}
+          hint="Expired memberships"
+          deltaTone={counts.expired > 0 ? 'rose' : 'green'}
+          icon={AlertTriangle}
+          onClick={() => setTab('expired')}
+        />
+        <MetricCard
+          label="Churn Risk Watch"
+          value={counts.risk}
+          hint="Inactive 10+ days"
+          icon={PauseCircle}
+          onClick={() => setTab('risk')}
+        />
       </div>
 
-      {loading ? (
-        <div className="rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-8 text-center text-sm text-zinc-500">
-          Loading members directory...
-        </div>
-      ) : members.length === 0 ? (
-        <EmptyStateCard
-          icon={Users}
-          title="No members added yet"
-          description="Add your first gym member, assign a plan, and automatically generate their QR pass and initial invoice."
-          actionLabel="Add Member"
-          onAction={() => setAddOpen(true)}
+      {/* Filter & Search Toolbar */}
+      <GlassCard className="p-3.5 sm:p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+        <FilterBar<MemberTab>
+          ariaLabel="Filter members by status"
+          value={tab}
+          onChange={setTab}
+          options={[
+            { id: 'all', label: 'All', count: counts.all },
+            { id: 'active', label: 'Active', count: counts.active },
+            { id: 'expiring', label: 'Expiring ≤7d', count: counts.expiring },
+            { id: 'expired', label: 'Overdue', count: counts.expired },
+            { id: 'risk', label: 'Churn Risk', count: counts.risk },
+          ]}
         />
-      ) : filteredMembers.length === 0 ? (
-        <div className="rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-8 text-center space-y-2">
-          <p className="text-sm font-semibold">No members match your current filter</p>
-          <p className="text-xs text-zinc-500 dark:text-zinc-400">
-            Clear your search query or switch back to All members.
-          </p>
-          <button
-            type="button"
-            onClick={() => {
-              setSearchQuery('');
-              setFilterTab('all');
-            }}
-            className="mt-2 h-9 px-3.5 rounded-lg border border-zinc-200 dark:border-zinc-800 text-xs font-semibold hover:bg-zinc-50 dark:hover:bg-zinc-800 cursor-pointer"
-          >
-            Reset Filters
-          </button>
-        </div>
-      ) : (
-        <div className="rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 overflow-hidden">
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse">
-              <thead>
-                <tr className="border-b border-zinc-200 dark:border-zinc-800 text-xs font-semibold text-zinc-500 dark:text-zinc-400">
-                  <th className="py-3.5 px-5">Member</th>
-                  <th className="py-3.5 px-4">Plan</th>
-                  <th className="py-3.5 px-4">Expiry Date</th>
-                  <th className="py-3.5 px-4">Status</th>
-                  <th className="py-3.5 px-5 text-right">Pass</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-zinc-200 dark:divide-zinc-800 text-sm">
-                {filteredMembers.map((member) => {
-                  const validity = computeMemberValidity(member.expiryDate, member.status);
-                  return (
-                    <tr
-                      key={member.id}
-                      className="hover:bg-zinc-50 dark:hover:bg-zinc-800/40 transition-colors"
-                    >
-                      <td className="py-3.5 px-5">
-                        <button
-                          type="button"
-                          onClick={() => setSelectedMemberId(member.id)}
-                          className="text-left group cursor-pointer"
-                        >
-                          <p className="font-semibold text-zinc-950 dark:text-zinc-50 group-hover:text-emerald-700 dark:group-hover:text-lime-400 transition-colors">
-                            {member.name}
-                          </p>
-                          <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
-                            {member.phone || member.email || 'No contact listed'}
-                          </p>
-                        </button>
-                      </td>
-                      <td className="py-3.5 px-4 text-xs">
-                        <p className="font-medium text-zinc-800 dark:text-zinc-200">
-                          {member.planName || 'Membership'}
-                        </p>
-                        {member.qrCodeToken && (
-                          <p className="font-mono text-[11px] text-zinc-500 dark:text-zinc-400 mt-0.5">
-                            {member.qrCodeToken}
-                          </p>
-                        )}
-                      </td>
-                      <td className="py-3.5 px-4 font-mono text-xs tabular-nums text-zinc-700 dark:text-zinc-300">
-                        {member.expiryDate}
-                      </td>
-                      <td className="py-3.5 px-4 text-xs">
-                        {validity.category === 'pending' ? (
-                          <span className="inline-flex items-center gap-1 font-semibold text-amber-600 dark:text-amber-400 whitespace-nowrap">
-                            <AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />
-                            Pending Activation
-                          </span>
-                        ) : validity.category === 'paused' ? (
-                          <span className="inline-flex items-center gap-1 font-semibold text-zinc-500 dark:text-zinc-400 whitespace-nowrap">
-                            Paused
-                          </span>
-                        ) : validity.isExpired ? (
-                          <span className="inline-flex items-center gap-1 font-semibold text-red-600 dark:text-red-400 whitespace-nowrap">
-                            <AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />
-                            Expired ({validity.daysOverdue}d ago)
-                          </span>
-                        ) : validity.isExpiringSoon ? (
-                          <span className="inline-flex items-center gap-1 font-semibold text-amber-600 dark:text-amber-400 whitespace-nowrap">
-                            <AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />
-                            Expiring in {validity.daysRemaining}d
-                          </span>
-                        ) : (
-                          <span className="inline-flex items-center gap-1 font-semibold text-emerald-700 dark:text-lime-400 whitespace-nowrap">
-                            <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
-                            Active ({validity.daysRemaining}d left)
-                          </span>
-                        )}
-                      </td>
-                      <td className="py-3.5 px-5 text-right">
-                        <button
-                          type="button"
-                          onClick={() => setSelectedMemberId(member.id)}
-                          aria-label={`View ${member.name} QR pass and details`}
-                          className="h-9 px-3 rounded-lg border border-zinc-200 dark:border-zinc-800 hover:border-emerald-500 dark:hover:border-lime-400 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
-                        >
-                          <QrCode className="h-3.5 w-3.5" aria-hidden="true" />
-                          Details
-                        </button>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      )}
+        <SearchField
+          value={search}
+          onChange={setSearch}
+          placeholder="Search name, phone, email, plan..."
+          ariaLabel="Search members"
+          className="w-full lg:w-72"
+        />
+      </GlassCard>
+
+      {/* Members DataTable (Crisp Solid Desktop Table + Mobile Scannable Cards) */}
+      <DataTable
+        rows={filteredMembers}
+        columns={columns}
+        pageSize={12}
+        selectable={canExportCsv}
+        selectedIds={selectedIds}
+        onToggleSelect={toggleSelect}
+        onToggleSelectAll={toggleSelectAll}
+        onRowClick={(m) => setSelectedMemberId(m.id)}
+        onExportCsv={canExportCsv ? () => exportCsv() : undefined}
+        exportLabel="Export CSV"
+        bulkActions={
+          canExportCsv ? (
+            <div className="flex items-center gap-2">
+              <ActionButton
+                variant="primary"
+                size="sm"
+                icon={Download}
+                onClick={() =>
+                  exportCsv(members.filter((m) => selectedIds.has(m.id)))
+                }
+              >
+                Export Selected
+              </ActionButton>
+              <ActionButton
+                variant="ghost"
+                size="sm"
+                onClick={() => setSelectedIds(new Set())}
+              >
+                Clear
+              </ActionButton>
+            </div>
+          ) : undefined
+        }
+        emptyState={
+          <EmptyState
+            icon={Users}
+            title={search ? 'No matching members found' : 'No members in this view yet'}
+            description={
+              search
+                ? 'Try clearing your search term or switching status tabs.'
+                : 'Enroll your first gym member or import your existing spreadsheet via CSV.'
+            }
+            action={
+              !search ? (
+                <ActionButton variant="primary" size="sm" icon={UserPlus} onClick={() => setAddOpen(true)}>
+                  Enroll First Member
+                </ActionButton>
+              ) : undefined
+            }
+          />
+        }
+        renderMobileCard={(m) => {
+          const v = computeMemberValidity(m.expiryDate, m.status);
+          const wa = buildWaLink(m);
+          return (
+            <SolidPanel className="p-4 space-y-3">
+              <button
+                type="button"
+                onClick={() => setSelectedMemberId(m.id)}
+                className="w-full text-left flex items-start justify-between gap-2 cursor-pointer"
+              >
+                <div className="min-w-0">
+                  <p className="text-sm font-bold text-[#0A0C10] dark:text-[#F5F7F5] truncate">
+                    {m.name}
+                  </p>
+                  <p className="text-xs text-[#525E56] dark:text-[#9AA39C] font-mono truncate">
+                    {canViewPhones ? m.phone || m.email || 'No phone' : m.email || 'Phone masked'}
+                  </p>
+                </div>
+                <StatusBadge
+                  label={
+                    v.isExpired
+                      ? `Overdue ${v.daysOverdue}d`
+                      : v.category === 'expiring'
+                        ? `${v.daysRemaining}d left`
+                        : v.category === 'paused'
+                          ? 'Frozen'
+                          : 'Active'
+                  }
+                  tone={validityTone(v.category)}
+                  dot
+                />
+              </button>
+
+              <div className="flex items-center justify-between text-xs text-[#525E56] dark:text-[#9AA39C] border-t border-black/6 dark:border-white/6 pt-2.5">
+                <span className="font-medium truncate">{m.planName || 'No Plan'}</span>
+                <span className="font-mono tabular-nums shrink-0">Exp {m.expiryDate || '—'}</span>
+              </div>
+
+              <div className="flex items-center gap-2 pt-1">
+                <ActionButton
+                  variant="primary"
+                  size="sm"
+                  icon={RefreshCw}
+                  className="flex-1"
+                  onClick={() => setRenewTarget(m)}
+                >
+                  Renew
+                </ActionButton>
+                <ActionButton
+                  variant="secondary"
+                  size="sm"
+                  icon={UserCheck}
+                  onClick={() =>
+                    void recordCheckIn(m, 'Manual').then(() =>
+                      toast.success(`Checked in ${m.name}.`),
+                    )
+                  }
+                >
+                  Check In
+                </ActionButton>
+                <Link
+                  to={`/owner/members/${encodeURIComponent(m.id)}${location.search}`}
+                  className="h-9 px-3 rounded-xl bg-black/5 dark:bg-white/8 text-xs font-semibold inline-flex items-center gap-1 shrink-0"
+                >
+                  360°
+                  <ArrowUpRight className="h-3.5 w-3.5" />
+                </Link>
+                {wa && (
+                  <a
+                    href={wa}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onClick={() => void markReminderSent(m.id)}
+                    aria-label={`WhatsApp ${m.name}`}
+                    className="h-9 w-9 rounded-xl bg-[#22C55E]/15 text-[#15803D] dark:text-[#22C55E] inline-flex items-center justify-center shrink-0"
+                  >
+                    <MessageCircle className="h-4 w-4" />
+                  </a>
+                )}
+              </div>
+            </SolidPanel>
+          );
+        }}
+      />
+
+      {/* Member 360 Slide-Over Drawer */}
+      <Member360Drawer
+        member={selectedMember}
+        payments={payments}
+        attendance={attendance}
+        tenant={tenant}
+        currency={currency}
+        canFreeze={canFreeze}
+        canViewPhones={canViewPhones}
+        onClose={() => {
+          setSelectedMemberId(null);
+          if (searchParams.has('member')) {
+            searchParams.delete('member');
+            setSearchParams(searchParams, { replace: true });
+          }
+        }}
+        onEdit={(m) => setEditTarget(m)}
+        onRenew={(m) => setRenewTarget(m)}
+        onFreeze={(m) => {
+          setFreezeTarget(m);
+          setFreezeDays(7);
+          setFreezeReason('Vacation / travel hold');
+        }}
+        onCheckIn={async (m) => {
+          await recordCheckIn(m, 'Manual');
+          toast.success(`Checked in ${m.name} at front desk.`);
+        }}
+        onMarkReminderSent={async (id) => {
+          await markReminderSent(id);
+          toast.info('WhatsApp reminder logged.');
+        }}
+        onViewReceipt={(p) => setReceiptPayment(p)}
+      />
 
       <AddMemberModal
         open={addOpen}
         plans={plans}
         currency={currency}
-        limitReachedReason={memberQuota.allowed ? null : (memberQuota.reason ?? null)}
+        limitReachedReason={!quota.allowed ? quota.reason : null}
         onClose={() => setAddOpen(false)}
         onSubmit={addMember}
-        onSuccess={(created) => setSelectedMemberId(created.id)}
+        onSuccess={(created) => {
+          toast.success(`Enrolled ${created.name} successfully.`);
+          setSelectedMemberId(created.id);
+        }}
       />
 
-      {/* Member Detail Slide-Over Drawer */}
-      {selectedMember && (
-        <div
-          className="fixed inset-0 z-50 flex justify-end bg-zinc-950/60 backdrop-blur-xs"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="drawer-member-name"
-        >
-          <div className="w-full max-w-md h-full bg-white dark:bg-zinc-900 border-l border-zinc-200 dark:border-zinc-800 shadow-2xl flex flex-col">
-            <div className="px-6 py-4 border-b border-zinc-200 dark:border-zinc-800 flex items-center justify-between gap-3 shrink-0">
-              <div className="min-w-0">
-                <h3 id="drawer-member-name" className="text-base font-bold truncate">
-                  {selectedMember.name}
-                </h3>
-                <p className="text-xs text-zinc-500 dark:text-zinc-400 truncate mt-0.5">
-                  {selectedMember.phone || selectedMember.email || 'Member Pass'}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setSelectedMemberId(null)}
-                aria-label="Close member details drawer"
-                className="h-9 w-9 rounded-lg inline-flex items-center justify-center text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800 cursor-pointer"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-
-            <div className="flex-1 overflow-y-auto p-6 space-y-6">
-              {/* Scannable QR Pass */}
-              <section className="rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950/60 p-5 flex flex-col items-center gap-4">
-                <div
-                  ref={qrCanvasWrapperRef}
-                  className="rounded-xl bg-white p-4 border border-zinc-200"
-                >
-                  <QRCodeCanvas
-                    value={selectedMember.qrCodeToken || selectedMember.id}
-                    size={172}
-                    level="M"
-                    bgColor="#ffffff"
-                    fgColor="#09090b"
-                  />
-                </div>
-                <div className="text-center">
-                  <p className="font-mono text-xs font-semibold tracking-wide text-zinc-800 dark:text-zinc-200 tabular-nums">
-                    {selectedMember.qrCodeToken || selectedMember.id}
-                  </p>
-                  <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-1">
-                    {selectedMember.planName || 'Membership'} · Valid until{' '}
-                    <span className="font-mono tabular-nums">{selectedMember.expiryDate}</span>
-                  </p>
-                </div>
-
-                <div className="w-full grid grid-cols-2 gap-2.5">
-                  <button
-                    type="button"
-                    onClick={handleDownloadQrPass}
-                    className="h-10 px-3 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 hover:bg-zinc-50 dark:hover:bg-zinc-800 text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
-                  >
-                    <Download className="h-3.5 w-3.5" aria-hidden="true" />
-                    Download QR Pass
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setRenewTarget(selectedMember)}
-                    className="h-10 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 dark:bg-emerald-500 dark:hover:bg-emerald-400 text-white dark:text-zinc-950 text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
-                  >
-                    <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
-                    Renew Plan
-                  </button>
-                </div>
-
-                {/* 1-Click WhatsApp Reminder Action */}
-                <div className="w-full pt-2 border-t border-zinc-200 dark:border-zinc-800 flex items-center justify-between gap-3">
-                  {selectedMemberWaUrl ? (
-                    <a
-                      href={selectedMemberWaUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      onClick={() => void markReminderSent(selectedMember.id)}
-                      className="flex-1 h-10 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap"
-                    >
-                      <MessageCircle className="h-3.5 w-3.5" aria-hidden="true" />
-                      Send WhatsApp
-                    </a>
-                  ) : (
-                    <span className="text-xs text-zinc-500 dark:text-zinc-400">
-                      No phone number saved for WhatsApp
-                    </span>
-                  )}
-
-                  {isRemindedToday(selectedMember.lastReminderSentAt) && (
-                    <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 dark:text-lime-400 whitespace-nowrap shrink-0">
-                      <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
-                      Reminded today
-                    </span>
-                  )}
-                </div>
-              </section>
-
-              {/* Membership Info */}
-              <section className="rounded-xl border border-zinc-200 dark:border-zinc-800 divide-y divide-zinc-200 dark:divide-zinc-800 text-xs">
-                <div className="px-4 py-3 flex items-center justify-between gap-2">
-                  <span className="text-zinc-500 dark:text-zinc-400">Status</span>
-                  {(() => {
-                    const validity = computeMemberValidity(
-                      selectedMember.expiryDate,
-                      selectedMember.status,
-                    );
-                    if (validity.category === 'pending') {
-                      return (
-                        <span className="font-semibold text-amber-600 dark:text-amber-400">
-                          Pending Activation
-                        </span>
-                      );
-                    }
-                    if (validity.category === 'paused') {
-                      return (
-                        <span className="font-semibold text-zinc-500 dark:text-zinc-400">
-                          Paused
-                        </span>
-                      );
-                    }
-                    if (validity.isExpired) {
-                      return (
-                        <span className="font-semibold text-red-600 dark:text-red-400">
-                          Expired ({validity.daysOverdue}d overdue)
-                        </span>
-                      );
-                    }
-                    if (validity.isExpiringSoon) {
-                      return (
-                        <span className="font-semibold text-amber-600 dark:text-amber-400">
-                          Expiring in {validity.daysRemaining} days
-                        </span>
-                      );
-                    }
-                    return (
-                      <span className="font-semibold text-emerald-700 dark:text-lime-400">
-                        Active ({validity.daysRemaining} days remaining)
-                      </span>
-                    );
-                  })()}
-                </div>
-                <div className="px-4 py-3 flex items-center justify-between gap-2">
-                  <span className="text-zinc-500 dark:text-zinc-400">Start Date</span>
-                  <span className="font-mono tabular-nums">
-                    {selectedMember.startDate || '—'}
-                  </span>
-                </div>
-                <div className="px-4 py-3 flex items-center justify-between gap-2">
-                  <span className="text-zinc-500 dark:text-zinc-400">Expiry Date</span>
-                  <span className="font-mono font-semibold tabular-nums">
-                    {selectedMember.expiryDate}
-                  </span>
-                </div>
-                <div className="px-4 py-3 flex items-center justify-between gap-2">
-                  <span className="text-zinc-500 dark:text-zinc-400">Email</span>
-                  <span className="truncate">{selectedMember.email || '—'}</span>
-                </div>
-              </section>
-
-              {/* Payment History */}
-              <section className="space-y-3">
-                <h4 className="text-xs font-semibold text-zinc-500 dark:text-zinc-400">
-                  Payment History
-                </h4>
-                {memberPayments.length === 0 ? (
-                  <p className="text-xs text-zinc-500 dark:text-zinc-400 rounded-xl border border-zinc-200 dark:border-zinc-800 p-4">
-                    No payments recorded for this member yet.
-                  </p>
-                ) : (
-                  <div className="rounded-xl border border-zinc-200 dark:border-zinc-800 divide-y divide-zinc-200 dark:divide-zinc-800">
-                    {memberPayments.map((payment) => {
-                      const dt =
-                        extractTimestampDate(payment.paidAt) ??
-                        extractTimestampDate(payment.createdAt);
-                      return (
-                        <div
-                          key={payment.id}
-                          className="px-4 py-3 flex items-center justify-between gap-3 text-xs"
-                        >
-                          <div className="min-w-0">
-                            <p className="font-semibold truncate">
-                              {payment.planName || 'Membership Payment'}
-                            </p>
-                            <p className="text-zinc-500 dark:text-zinc-400 mt-0.5 font-mono tabular-nums">
-                              {payment.invoiceNo || payment.id.slice(0, 8)} ·{' '}
-                              {String(payment.method).toUpperCase()} ·{' '}
-                              {dt ? dt.toLocaleDateString() : 'Today'}
-                            </p>
-                          </div>
-                          <span className="font-mono font-bold tabular-nums text-emerald-700 dark:text-lime-400 shrink-0">
-                            {formatCurrency(payment.amount, payment.currency || currency)}
-                          </span>
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-              </section>
-            </div>
-          </div>
-        </div>
-      )}
+      <EditMemberModal
+        open={Boolean(editTarget)}
+        member={editTarget}
+        plans={plans}
+        onClose={() => setEditTarget(null)}
+        onSave={async (input) => {
+          await updateMember(input);
+          toast.success(`Updated ${input.name}.`);
+        }}
+      />
 
       <RenewMembershipModal
         open={Boolean(renewTarget)}
@@ -593,6 +729,7 @@ export function MembersPage() {
         onClose={() => setRenewTarget(null)}
         onConfirm={async (input) => {
           await renewMember(input);
+          toast.success(`Renewed ${input.member.name} on ${input.plan.name}.`);
         }}
       />
 
@@ -600,7 +737,67 @@ export function MembersPage() {
         open={csvOpen}
         plans={plans}
         onClose={() => setCsvOpen(false)}
-        onImport={importMembersCsv}
+        onImport={async (rows) => {
+          const result = await importMembersCsv(rows);
+          toast.success(`Imported ${result.importedCount} members from CSV.`);
+          return result;
+        }}
+      />
+
+      <Dialog
+        open={Boolean(freezeTarget)}
+        onClose={() => setFreezeTarget(null)}
+        title="Freeze Membership"
+        subtitle={freezeTarget ? `Shift ${freezeTarget.name}’s expiry forward` : undefined}
+        maxWidth="max-w-md"
+      >
+        <div className="space-y-4">
+          <div className="space-y-1.5">
+            <label htmlFor="mem-freeze-days" className="text-xs font-semibold block">
+              Freeze Duration (Days)
+            </label>
+            <input
+              id="mem-freeze-days"
+              type="number"
+              min={1}
+              max={90}
+              value={freezeDays}
+              onChange={(e) => setFreezeDays(Number(e.target.value) || 7)}
+              className="w-full h-10 rounded-xl bg-white dark:bg-[#151A18] border border-black/10 dark:border-white/10 px-3 text-sm font-mono"
+            />
+          </div>
+          <div className="space-y-1.5">
+            <label htmlFor="mem-freeze-reason" className="text-xs font-semibold block">
+              Reason
+            </label>
+            <input
+              id="mem-freeze-reason"
+              type="text"
+              value={freezeReason}
+              onChange={(e) => setFreezeReason(e.target.value)}
+              className="w-full h-10 rounded-xl bg-white dark:bg-[#151A18] border border-black/10 dark:border-white/10 px-3 text-sm"
+            />
+          </div>
+          <div className="flex justify-end gap-2 pt-2">
+            <ActionButton variant="secondary" size="sm" onClick={() => setFreezeTarget(null)}>
+              Cancel
+            </ActionButton>
+            <ActionButton
+              variant="primary"
+              size="sm"
+              disabled={freezing}
+              onClick={() => void handleFreezeConfirm()}
+            >
+              {freezing ? 'Freezing...' : `Freeze ${freezeDays} Days`}
+            </ActionButton>
+          </div>
+        </div>
+      </Dialog>
+
+      <PrintableInvoiceModal
+        payment={receiptPayment}
+        tenant={tenant}
+        onClose={() => setReceiptPayment(null)}
       />
     </div>
   );

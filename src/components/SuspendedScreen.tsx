@@ -2,7 +2,6 @@ import { useState } from 'react';
 import { CreditCard, Dumbbell, LogOut, Mail, ShieldAlert } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { computeSubscriptionCheckoutAmount, isTenantAccessBlocked } from '../utils/tenant';
-import { ThemeToggle } from './ThemeToggle';
 import { RolePreviewSwitcher } from './RolePreviewSwitcher';
 import { SaasCheckoutModal } from './billing/SaasCheckoutModal';
 
@@ -18,37 +17,38 @@ export function SuspendedScreen() {
   return (
     <div
       data-testid="suspended-lockout-screen"
-      className="min-h-screen flex flex-col bg-[#f8fafc] dark:bg-[#0a0c10] text-zinc-950 dark:text-zinc-50"
+      className="min-h-screen flex flex-col bg-[#EEF2EF] dark:bg-[#080B0A] fixia-ambient-canvas text-[#0A0C10] dark:text-[#F5F7F5]"
     >
-      <header className="h-16 px-4 sm:px-8 border-b border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#12151c] flex items-center justify-between gap-4">
-        <div className="flex items-center gap-2.5 min-w-0">
-          <div className="h-9 w-9 rounded-lg bg-[#0a0c10] dark:bg-[#82cb15] text-[#82cb15] dark:text-[#0a0c10] flex items-center justify-center shrink-0">
-            <Dumbbell className="h-5 w-5" aria-hidden="true" />
+      <header className="sticky top-0 z-30 pt-safe px-3 sm:px-6 pt-2.5 pb-1">
+        <div className="max-w-5xl mx-auto glass-chrome rounded-2xl h-14 px-4 flex items-center justify-between gap-4">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="h-9 w-9 rounded-xl bg-[#0A0C10] dark:bg-[#82CB15] text-[#82CB15] dark:text-[#0A0C10] flex items-center justify-center shrink-0">
+              <Dumbbell className="h-4 w-4" aria-hidden="true" />
+            </div>
+            <div className="min-w-0">
+              <p className="font-display font-bold text-sm tracking-tight truncate">Fixia GymOS</p>
+              <p className="text-[11px] text-[#525E56] dark:text-[#9AA39C] truncate">
+                {tenant?.name || 'Workspace Access Paused'}
+              </p>
+            </div>
           </div>
-          <div className="min-w-0">
-            <p className="font-display font-bold text-sm tracking-tight truncate">Fixia GMS</p>
-            <p className="text-[11px] text-zinc-500 dark:text-zinc-400 truncate">
-              {tenant?.name || 'Workspace Access Paused'}
-            </p>
-          </div>
-        </div>
 
-        <div className="flex items-center gap-2.5">
-          <RolePreviewSwitcher compact />
-          <ThemeToggle />
-          <button
-            type="button"
-            onClick={() => void logout()}
-            className="inline-flex items-center gap-1.5 h-9 px-3 rounded-lg border border-zinc-200 dark:border-zinc-800 text-xs font-semibold text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors cursor-pointer whitespace-nowrap"
-          >
-            <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
-            Sign Out
-          </button>
+          <div className="flex items-center gap-2.5">
+            <RolePreviewSwitcher compact />
+            <button
+              type="button"
+              onClick={() => void logout()}
+              className="inline-flex items-center gap-1.5 h-9 px-3 rounded-xl bg-black/5 dark:bg-white/8 text-xs font-semibold text-[#0A0C10] dark:text-[#F5F7F5] hover:bg-black/10 dark:hover:bg-white/12 transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
+              Sign Out
+            </button>
+          </div>
         </div>
       </header>
 
       <main className="flex-1 flex items-center justify-center p-4 sm:p-8">
-        <section className="w-full max-w-lg rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#12151c] p-6 sm:p-8 shadow-sm space-y-6">
+        <section className="w-full max-w-lg solid-surface rounded-3xl p-6 sm:p-8 space-y-6">
           <div
             className={[
               'h-12 w-12 rounded-xl border flex items-center justify-center',

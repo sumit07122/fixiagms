@@ -47,6 +47,22 @@
   background-size: 40px 40px;
 }
 
+.solid-surface,
+.glass-card,
+.glass-chrome,
+.glass-chrome-strong {
+  background-color: #ffffff;
+  border: 1px solid rgb(228 228 231);
+}
+
+.dark .solid-surface,
+.dark .glass-card,
+.dark .glass-chrome,
+.dark .glass-chrome-strong {
+  background-color: #12151c;
+  border: 1px solid rgb(39 39 42);
+}
+
 @media print {
   @page {
     size: auto;

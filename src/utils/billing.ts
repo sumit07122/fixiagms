@@ -17,10 +17,21 @@ export const DEFAULT_WHATSAPP_TEMPLATE =
 
 export const LEAD_STAGES: readonly LeadStage[] = [
   'New Inquiry',
-  'Trial Scheduled',
   'Follow-Up',
+  'Trial Scheduled',
+  'Visited',
   'Converted',
+  'Lost',
 ] as const;
+
+export const LEAD_STAGE_LABELS: Record<LeadStage, string> = {
+  'New Inquiry': 'New',
+  'Follow-Up': 'Contacted',
+  'Trial Scheduled': 'Trial Booked',
+  Visited: 'Visited',
+  Converted: 'Converted',
+  Lost: 'Lost',
+};
 
 export const LEAD_SOURCES: readonly LeadSource[] = [
   'Walk-in',
@@ -87,6 +98,8 @@ export function buildWhatsAppMessage(
     .replaceAll('{plan}', vars.plan || 'Membership')
     .replaceAll('{expiry}', vars.expiry || 'soon');
 }
+
+export const renderWhatsAppMessage = buildWhatsAppMessage;
 
 export function buildWhatsAppUrl(
   phone: string | null | undefined,
@@ -250,13 +263,20 @@ export function normalizeLeadStage(status?: LeadStatus | string | null): LeadSta
   switch (status) {
     case 'Trial Scheduled':
     case 'trial':
+    case 'trial_booked':
       return 'Trial Scheduled';
     case 'Follow-Up':
     case 'contacted':
       return 'Follow-Up';
+    case 'Visited':
+    case 'visited':
+      return 'Visited';
     case 'Converted':
     case 'converted':
       return 'Converted';
+    case 'Lost':
+    case 'lost':
+      return 'Lost';
     case 'New Inquiry':
     case 'new':
     default:

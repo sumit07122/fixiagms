@@ -1,5 +1,6 @@
 import type { Plan } from '../types/schema.js';
 import { addDaysToIsoDate, formatLocalDateIso, normalizeEmail } from './gymOperations.js';
+import { sanitizePlainText } from './securityHelpers.js';
 
 export interface ParsedCsvMemberRow {
   rowNumber: number;
@@ -7,9 +8,11 @@ export interface ParsedCsvMemberRow {
   phone: string;
   email: string;
   planName: string;
+  planId: string | null;
   matchedPlanId: string | null;
   startDate: string;
   expiryDate: string;
+  amountPaid: number;
   paymentMethod: 'UPI' | 'Cash' | 'Card';
   errors: string[];
 }
@@ -21,10 +24,10 @@ export interface CsvParseResult {
 }
 
 export const SAMPLE_MEMBERS_CSV = [
-  'name,phone,email,plan,startDate,expiryDate,paymentMethod',
-  'Aarav Verma,+91 98765 43210,aarav@example.com,Monthly Membership,2026-12-01,2026-12-31,UPI',
-  'Priya Nair,+91 98201 11223,priya@example.com,Quarterly Membership,2026-12-01,2027-03-01,Card',
-  'Kabir Joshi,9739099881,kabir@example.com,Monthly Membership,2026-12-02,,Cash',
+  'name,phone,email,plan,start_date,expiry_date,amount,payment_method',
+  'Aarav Verma,+91 98765 43210,aarav@example.com,Monthly Membership,2026-12-01,2026-12-31,2499,UPI',
+  'Priya Nair,+91 98201 11223,priya@example.com,Quarterly Membership,2026-12-01,2027-03-01,6499,Card',
+  'Kabir Joshi,9739099881,kabir@example.com,Monthly Membership,2026-12-02,,,Cash',
 ].join('\n');
 
 /**
@@ -96,7 +99,7 @@ function normalizePaymentMethod(raw: string | undefined): 'UPI' | 'Cash' | 'Card
 export function parseMembersCsv(
   csvText: string,
   plans: Plan[],
-  defaultPlan: Plan | null,
+  defaultPlan: Plan | null = null,
   todayIso: string = formatLocalDateIso(),
 ): CsvParseResult {
   const normalized = csvText.replace(/\r\n/g, '\n').replace(/\r/g, '\n').trim();
@@ -133,20 +136,28 @@ export function parseMembersCsv(
 
   const validRows: ParsedCsvMemberRow[] = [];
   const invalidRows: ParsedCsvMemberRow[] = [];
+  const fallbackPlan = defaultPlan ?? plans.find((p) => p.isActive) ?? plans[0] ?? null;
 
   for (let i = 1; i < lines.length; i += 1) {
     const cells = parseCsvLine(lines[i]);
-    const name = getCell(cells, ['name', 'fullname', 'membername', 'member']).slice(0, 120);
-    const phone = getCell(cells, ['phone', 'mobile', 'phonenumber', 'whatsapp', 'contact']).slice(
-      0,
+    const name = sanitizePlainText(
+      getCell(cells, ['name', 'fullname', 'membername', 'member']).replace(/^[=+\-@]+/, ''),
+      120,
+    );
+    const phone = sanitizePlainText(
+      getCell(cells, ['phone', 'mobile', 'phonenumber', 'whatsapp', 'contact']),
       30,
     );
     const email = normalizeEmail(
       getCell(cells, ['email', 'emailaddress', 'mail']),
     ).slice(0, 254);
-    const rawPlan = getCell(cells, ['plan', 'planname', 'membership', 'package']);
+    const rawPlan = sanitizePlainText(
+      getCell(cells, ['plan', 'planname', 'membership', 'package']),
+      100,
+    );
     const rawStart = getCell(cells, ['startdate', 'joined', 'joiningdate', 'start']);
     const rawExpiry = getCell(cells, ['expirydate', 'expiry', 'enddate', 'validuntil']);
+    const rawAmount = getCell(cells, ['amount', 'amountpaid', 'fee', 'price', 'paid']);
     const rawMethod = getCell(cells, ['paymentmethod', 'method', 'mode', 'paymentmode']);
 
     const errors: string[] = [];
@@ -167,7 +178,7 @@ export function parseMembersCsv(
               p.name.trim().toLowerCase() === rawPlan.toLowerCase() ||
               p.id.toLowerCase() === rawPlan.toLowerCase(),
           )
-        : null) ?? defaultPlan;
+        : null) ?? fallbackPlan;
 
     if (!matchedPlan) {
       errors.push('No matching membership plan');
@@ -179,15 +190,23 @@ export function parseMembersCsv(
       expiryDate = addDaysToIsoDate(startDate, matchedPlan?.durationDays ?? 30);
     }
 
+    const numericAmount = rawAmount ? Number(rawAmount.replace(/[^\d.]/g, '')) : NaN;
+    const amountPaid =
+      Number.isFinite(numericAmount) && numericAmount >= 0
+        ? numericAmount
+        : (matchedPlan?.price ?? 0);
+
     const parsedRow: ParsedCsvMemberRow = {
       rowNumber: i + 1,
       name,
       phone,
       email,
       planName: matchedPlan?.name ?? (rawPlan || 'Membership'),
+      planId: matchedPlan?.id ?? null,
       matchedPlanId: matchedPlan?.id ?? null,
       startDate,
       expiryDate,
+      amountPaid,
       paymentMethod: normalizePaymentMethod(rawMethod),
       errors,
     };

@@ -13,6 +13,7 @@ import {
   onAuthStateChanged,
   reload,
   sendEmailVerification,
+  sendPasswordResetEmail,
   signInWithEmailAndPassword,
   signInWithPopup,
   signOut,
@@ -27,6 +28,7 @@ import {
   limit,
   onSnapshot,
   query,
+  runTransaction,
   serverTimestamp,
   setDoc,
   Timestamp,
@@ -42,28 +44,69 @@ import {
   OperationType,
 } from '../lib/firebase';
 import {
+  INSPECT_MODE_DURATION_MINUTES,
   SAAS_FLAT_PRICING_INR,
   SCHEMA_LIMITS,
+  type AuditLogRecord,
   type CurrencyCode,
   type SaasPlan,
   type Tenant,
+  type UserGymMembership,
   type UserProfile,
   type UserRole,
 } from '../types/schema';
 import {
   buildSampleSeedPlans,
+  DEFAULT_ROLE_PERMISSION_MATRIX,
   isBootstrappedSuperAdminEmail,
   isValidFirestoreId,
   normalizeGymCodeInput,
   slugifyGymName,
   validateNewGymInput,
 } from '../utils/tenant';
+import { resetLocalErpSnapshot } from '../utils/erpLocalStore';
 import {
   buildMemberPhoneLookupKey,
   formatLocalDateIso,
-  generateQrCodeToken,
   normalizeEmail,
 } from '../utils/gymOperations';
+import {
+  buildDpdpConsentRecord,
+  normalizeSixDigitClaimCode,
+  PENDING_DPDP_CONSENT_STORAGE_KEY,
+} from '../utils/privacyAndClaim';
+import type { DpdpConsentRecord } from '../types/schema';
+
+function savePendingDpdpConsent(record: DpdpConsentRecord) {
+  if (typeof window === 'undefined') return;
+  try {
+    const serialized = JSON.stringify(record);
+    sessionStorage.setItem(PENDING_DPDP_CONSENT_STORAGE_KEY, serialized);
+    localStorage.setItem(PENDING_DPDP_CONSENT_STORAGE_KEY, serialized);
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+function readPendingDpdpConsent(): DpdpConsentRecord | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw =
+      sessionStorage.getItem(PENDING_DPDP_CONSENT_STORAGE_KEY) ||
+      localStorage.getItem(PENDING_DPDP_CONSENT_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<DpdpConsentRecord>;
+    if (!parsed?.dpdpConsentAcceptedAt) return null;
+    return {
+      dpdpConsentAcceptedAt: String(parsed.dpdpConsentAcceptedAt),
+      dpdpConsentLocation: Boolean(parsed.dpdpConsentLocation),
+      dpdpConsentHealthData: Boolean(parsed.dpdpConsentHealthData),
+      dpdpConsentVersion: String(parsed.dpdpConsentVersion || '2026-dpdp-v1'),
+    };
+  } catch {
+    return null;
+  }
+}
 
 export interface RegisterGymInput {
   name: string;
@@ -78,6 +121,17 @@ export interface JoinGymInput {
   inviteCode?: string;
 }
 
+export interface InspectSessionState {
+  sessionId: string;
+  tenantId: string;
+  tenantName: string;
+  startedAtMs: number;
+  expiresAtMs: number;
+}
+
+export const PREVIEW_INSPECT_AUDIT_STORAGE_KEY = 'fixia_preview_inspect_audit_logs';
+const INSPECT_SESSION_STORAGE_KEY = 'fixia_inspect_session';
+
 interface AuthContextValue {
   firebaseUser: User | null;
   profile: UserProfile | null;
@@ -91,14 +145,35 @@ interface AuthContextValue {
   needsOnboarding: boolean;
   needsEmailVerification: boolean;
   isDevPreviewSession: boolean;
-  signInWithGoogle: () => Promise<void>;
+  signInWithGoogle: (options?: { dpdpConsentAccepted?: boolean }) => Promise<void>;
   signInWithEmail: (email: string, password: string) => Promise<void>;
-  signUpWithEmail: (name: string, email: string, password: string) => Promise<void>;
+  signUpWithEmail: (
+    name: string,
+    email: string,
+    password: string,
+    dpdpConsentAccepted?: boolean,
+  ) => Promise<void>;
+  sendPasswordReset: (email: string) => Promise<void>;
   resendVerificationEmail: () => Promise<void>;
   refreshVerificationStatus: () => Promise<boolean>;
   registerNewGym: (input: RegisterGymInput) => Promise<Tenant>;
   joinExistingGym: (input: JoinGymInput) => Promise<Tenant>;
+  claimMemberWithCode: (input: {
+    gymCode: string;
+    claimCode: string;
+    dpdpConsentAccepted?: boolean;
+  }) => Promise<{ tenantId: string; tenantName: string; memberId: string }>;
+  switchGymWorkspace: (targetTenantId: string) => Promise<void>;
+  claimOwnerInvite: (claimCode: string) => Promise<{ tenantId: string; tenantName: string }>;
+  inspectTenantId: string | null;
+  inspectSession: InspectSessionState | null;
+  inspectRemainingSeconds: number;
+  isInspectReadOnly: boolean;
+  setInspectTenantId: (tenantId: string | null) => void;
+  startInspectSession: (target: Pick<Tenant, 'id' | 'name'> | { id: string; name?: string }) => Promise<InspectSessionState>;
+  stopInspectSession: (reason?: 'manual' | 'expired') => Promise<void>;
   patchDevPreviewTenant: (patch: Partial<Tenant>) => void;
+  resetSandboxState: () => void;
   logout: () => Promise<void>;
 }
 
@@ -121,37 +196,105 @@ const DEV_PREVIEW_TENANT: Tenant = {
   taxRate: 18,
   whatsappTemplate:
     'Hi {name}, your {plan} membership at {gym} expires on {expiry}. Reply here or visit the front desk to renew and stay consistent!',
+  formattedAddress: '100 Feet Road, Indiranagar, Bengaluru 560038',
+  lat: 12.9716,
+  lng: 77.6412,
+  locationUpdatedAt: '2026-12-01T00:00:00.000Z',
+  geofenceRadiusMeters: 100,
+  geofenceAutoPrompt: true,
+  checkOutPromptTemplate:
+    'You left {gym} ({distance}m away) after a {duration} min workout. Please confirm Check-Out or tap "Still at Gym" if GPS drifted.',
+  operatingHours: '5:30 AM – 10:30 PM (Mon–Sat) · 7:00 AM – 2:00 PM (Sun)',
+  noticeBoard: 'Sunday Mobility Workshop at 8:00 AM • Please rack dumbbells & wear clean indoor shoes.',
+  dailyCheckInLimit: 4,
+  classCancelCutoffMinutes: 120,
+  selfFreezeMaxDays: 21,
+  defaultPtSplitPct: 50,
+  stateCode: '29',
+  branchCountAllowed: 3,
+  gymUpiVpa: 'ironforge.blr@icici',
+  gymPayeeName: 'IronForge Athletic Club',
+  qrMode: 'static',
+  qrGraceDays: 3,
+  requireWaiverOnCheckIn: false,
+  blockOverdueInstallmentCheckIn: false,
+  taxSplitMode: 'cgst_sgst',
+  invoicePrefix: 'FIX',
+  invoiceNextSeq: 101,
+  receiptPrintFormat: 'a4',
+  installmentGraceDays: 5,
+  inactiveAtRiskDays: 10,
+  maxAnnualFreezes: 3,
+  waitlistAutoPromote: true,
+  referralBonusDays: 7,
+  lowStockThreshold: 5,
+  walletEnabled: true,
+  maxWalletBalanceInr: 15000,
+  whatsappLanguage: 'en',
+  rolePermissions: DEFAULT_ROLE_PERMISSION_MATRIX,
   createdAt: '2026-12-01T00:00:00.000Z',
 };
+
+const SANDBOX_TENANT_PATCH_KEY = 'fixia_sandbox_tenant_patch_v1';
+
+function readStoredSandboxTenantPatch(): Partial<Tenant> {
+  if (!import.meta.env.DEV || typeof window === 'undefined') return {};
+  try {
+    const raw = localStorage.getItem(SANDBOX_TENANT_PATCH_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Partial<Tenant>;
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
 
 interface DevPreviewConfig {
   role: UserRole | 'onboarding' | null;
   saasPlan?: SaasPlan;
   suspended?: boolean;
+  trialExpired?: boolean;
+  inspect?: boolean;
 }
 
 function readDevPreviewConfig(): DevPreviewConfig {
-  if (!import.meta.env.DEV || typeof window === 'undefined') {
-    return { role: null };
+  return { role: null };
+}
+
+function readStoredInspectSession(): InspectSessionState | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = sessionStorage.getItem(INSPECT_SESSION_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as InspectSessionState;
+    if (!parsed?.sessionId || !parsed?.tenantId || !Number.isFinite(parsed.expiresAtMs)) {
+      sessionStorage.removeItem(INSPECT_SESSION_STORAGE_KEY);
+      return null;
+    }
+    if (parsed.expiresAtMs <= Date.now()) {
+      sessionStorage.removeItem(INSPECT_SESSION_STORAGE_KEY);
+      sessionStorage.removeItem('fixia_inspect_tenant_id');
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
   }
-  const params = new URLSearchParams(window.location.search);
-  const value = params.get('preview');
-  const role =
-    value === 'super_admin' ||
-    value === 'owner' ||
-    value === 'trainer' ||
-    value === 'member' ||
-    value === 'onboarding'
-      ? value
-      : null;
+}
 
-  const planParam = params.get('plan');
-  const saasPlan: SaasPlan | undefined =
-    planParam === 'starter' || planParam === 'pro' ? planParam : undefined;
-
-  const suspended = params.get('suspended') === '1';
-
-  return { role, saasPlan, suspended };
+function appendPreviewInspectAuditLog(entry: Omit<AuditLogRecord, 'id'>) {
+  if (typeof window === 'undefined') return;
+  try {
+    const raw = sessionStorage.getItem(PREVIEW_INSPECT_AUDIT_STORAGE_KEY);
+    const existing = raw ? (JSON.parse(raw) as AuditLogRecord[]) : [];
+    const next: AuditLogRecord[] = [
+      { id: Date.now(), ...entry },
+      ...(Array.isArray(existing) ? existing : []),
+    ].slice(0, 50);
+    sessionStorage.setItem(PREVIEW_INSPECT_AUDIT_STORAGE_KEY, JSON.stringify(next));
+  } catch {
+    // ignore storage errors
+  }
 }
 
 export function AuthProvider({ children }: { children: ReactNode }) {
@@ -161,8 +304,41 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [profileLoaded, setProfileLoaded] = useState(false);
   const [bootstrappingSuperAdmin, setBootstrappingSuperAdmin] = useState(false);
   const [tenant, setTenant] = useState<Tenant | null>(null);
-  const [devPreviewTenantPatch, setDevPreviewTenantPatch] = useState<Partial<Tenant>>({});
+  const [devPreviewTenantPatch, setDevPreviewTenantPatch] = useState<Partial<Tenant>>(() =>
+    readStoredSandboxTenantPatch(),
+  );
+  const [devPreviewJoinedTenants, setDevPreviewJoinedTenants] = useState<UserGymMembership[]>([
+    {
+      tenantId: 'ironforge-bengaluru',
+      gymName: 'IronForge Athletic Club',
+      gymSlug: 'ironforge-bengaluru',
+      role: 'member',
+      memberId: 'mem_rohan',
+      joinedAt: '2026-10-01T00:00:00.000Z',
+    },
+    {
+      tenantId: 'ironforge-koramangala',
+      gymName: 'IronForge Koramangala Studio',
+      gymSlug: 'ironforge-koramangala',
+      role: 'member',
+      memberId: 'mem_rohan',
+      joinedAt: '2026-11-15T00:00:00.000Z',
+    },
+  ]);
   const [previewRole, setPreviewRoleState] = useState<UserRole | null>(null);
+  const [inspectSession, setInspectSessionState] = useState<InspectSessionState | null>(() =>
+    readStoredInspectSession(),
+  );
+  const [inspectTenantId, setInspectTenantIdState] = useState<string | null>(() => {
+    if (typeof window === 'undefined') return null;
+    const storedSession = readStoredInspectSession();
+    return storedSession?.tenantId ?? sessionStorage.getItem('fixia_inspect_tenant_id');
+  });
+  const [inspectRemainingSeconds, setInspectRemainingSeconds] = useState<number>(() => {
+    const stored = readStoredInspectSession();
+    return stored ? Math.max(0, Math.ceil((stored.expiresAtMs - Date.now()) / 1000)) : 0;
+  });
+  const [defaultSuperAdminTenantId, setDefaultSuperAdminTenantId] = useState<string | null>(null);
   const bootstrappedUidRef = useRef<string | null>(null);
 
   const devPreviewConfig = useMemo(() => readDevPreviewConfig(), []);
@@ -215,62 +391,54 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => unsubscribe();
   }, [firebaseUser]);
 
-  // Auto-bootstrap Super Admin account on verified sign-in
+  // Security invariant (Stage 3): super_admin can ONLY be provisioned manually via
+  // Firebase Admin SDK (scripts/grantSuperAdmin.ts) or Firebase Console — never from client code.
   useEffect(() => {
-    if (!firebaseUser || !firebaseUser.emailVerified || !profileLoaded) {
-      return;
-    }
-    if (!isBootstrappedSuperAdminEmail(firebaseUser.email)) {
-      return;
-    }
-    if (profile?.role === 'super_admin') {
-      return;
-    }
-    if (bootstrappedUidRef.current === firebaseUser.uid) {
-      return;
-    }
+    setBootstrappingSuperAdmin(false);
+  }, [firebaseUser, profileLoaded]);
 
-    bootstrappedUidRef.current = firebaseUser.uid;
-    setBootstrappingSuperAdmin(true);
-
-    const displayName = (
-      firebaseUser.displayName ||
-      firebaseUser.email?.split('@')[0] ||
-      'Platform Admin'
-    ).slice(0, SCHEMA_LIMITS.userNameMaxLength);
-
-    const userRef = doc(db, 'users', firebaseUser.uid);
-    const task = profile
-      ? updateDoc(userRef, { role: 'super_admin', tenantId: null })
-      : setDoc(userRef, {
-          uid: firebaseUser.uid,
-          name: displayName,
-          email: firebaseUser.email,
-          role: 'super_admin',
-          tenantId: null,
-          createdAt: serverTimestamp(),
-        });
-
-    task
-      .catch((error) => {
-        bootstrappedUidRef.current = null;
-        handleFirestoreError(error, OperationType.WRITE, `users/${firebaseUser.uid}`);
-      })
-      .finally(() => {
-        setBootstrappingSuperAdmin(false);
-      });
-  }, [firebaseUser, profileLoaded, profile]);
-
-  // Listen to active tenant document whenever profile has a tenantId
+  // When signed in as Super Admin, keep track of the default gym (ironforge-bengaluru or first available)
+  // so role-preview switching to Owner/Trainer/Member lands on a populated club automatically.
   useEffect(() => {
-    const activeTenantId = profile?.tenantId ?? null;
-    if (!firebaseUser || !activeTenantId) {
+    if (!firebaseUser || profile?.role !== 'super_admin') {
+      setDefaultSuperAdminTenantId(null);
+      return;
+    }
+
+    const q = query(collection(db, 'tenants'), limit(10));
+    const unsubscribe = onSnapshot(
+      q,
+      (snap) => {
+        if (snap.empty) {
+          setDefaultSuperAdminTenantId(null);
+          return;
+        }
+        const preferred =
+          snap.docs.find((d) => d.id === DEV_PREVIEW_TENANT.id) ??
+          snap.docs.find((d) => (d.data() as Partial<Tenant>).status === 'active') ??
+          snap.docs[0];
+        setDefaultSuperAdminTenantId(preferred?.id ?? null);
+      },
+      () => {},
+    );
+
+    return () => unsubscribe();
+  }, [firebaseUser, profile?.role]);
+
+  // Listen to active tenant document whenever profile has a tenantId or Super Admin inspects/previews a gym
+  useEffect(() => {
+    const resolvedActiveTenantId =
+      profile?.role === 'super_admin'
+        ? inspectTenantId ||
+          (previewRole && previewRole !== 'super_admin' ? defaultSuperAdminTenantId : null)
+        : profile?.tenantId ?? null;
+    if (!firebaseUser || !resolvedActiveTenantId) {
       setTenant(null);
       return;
     }
 
-    const tenantPath = `tenants/${activeTenantId}`;
-    const tenantRef = doc(db, 'tenants', activeTenantId);
+    const tenantPath = `tenants/${resolvedActiveTenantId}`;
+    const tenantRef = doc(db, 'tenants', resolvedActiveTenantId);
 
     const unsubscribe = onSnapshot(
       tenantRef,
@@ -290,9 +458,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     );
 
     return () => unsubscribe();
-  }, [firebaseUser, profile?.tenantId]);
+  }, [
+    firebaseUser,
+    profile?.tenantId,
+    profile?.role,
+    inspectTenantId,
+    previewRole,
+    defaultSuperAdminTenantId,
+  ]);
 
-  const signInWithGoogle = useCallback(async () => {
+  const signInWithGoogle = useCallback(async (options?: { dpdpConsentAccepted?: boolean }) => {
+    if (options?.dpdpConsentAccepted) {
+      savePendingDpdpConsent(buildDpdpConsentRecord());
+    }
     await signInWithPopup(auth, googleProvider);
   }, []);
 
@@ -301,7 +479,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const signUpWithEmail = useCallback(
-    async (name: string, email: string, password: string) => {
+    async (name: string, email: string, password: string, dpdpConsentAccepted = true) => {
+      if (dpdpConsentAccepted) {
+        savePendingDpdpConsent(buildDpdpConsentRecord());
+      }
       const trimmedName = name.trim().slice(0, SCHEMA_LIMITS.userNameMaxLength);
       const cred = await createUserWithEmailAndPassword(auth, email.trim(), password);
       if (trimmedName) {
@@ -312,6 +493,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     },
     [],
   );
+
+  const sendPasswordReset = useCallback(async (email: string) => {
+    await sendPasswordResetEmail(auth, email.trim());
+  }, []);
 
   const resendVerificationEmail = useCallback(async () => {
     if (!auth.currentUser) {
@@ -401,12 +586,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         ownerUid: currentUser.uid,
         createdAt: serverTimestamp(),
       });
+      const pendingConsent = readPendingDpdpConsent() ?? buildDpdpConsentRecord();
       batch.set(userRef, {
         uid: currentUser.uid,
         name: displayName,
         email: currentUser.email,
         role: 'owner',
         tenantId,
+        ...pendingConsent,
         createdAt: serverTimestamp(),
       });
 
@@ -452,50 +639,176 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [],
   );
 
-  const joinExistingGym = useCallback(async (input: JoinGymInput): Promise<Tenant> => {
-    const currentUser = auth.currentUser;
-    if (!currentUser || !currentUser.email) {
-      throw new Error('Please sign in before joining a gym.');
-    }
-    if (!currentUser.emailVerified) {
-      throw new Error('Please verify your email address before joining a gym.');
-    }
+  const joinExistingGym = useCallback(
+    async (input: JoinGymInput): Promise<Tenant> => {
+      if (isDevPreviewSession) {
+        const cleanSlug =
+          normalizeGymCodeInput(input.gymCode || input.inviteCode || 'ironforge-hsr').toLowerCase() ||
+          'ironforge-hsr';
+        const formattedName = cleanSlug
+          .split('-')
+          .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+          .join(' ');
+        const nextEntry: UserGymMembership = {
+          tenantId: cleanSlug,
+          gymName: `${formattedName} Club`,
+          gymSlug: cleanSlug,
+          role: input.role,
+          memberId: input.role === 'member' ? 'mem_rohan' : null,
+          joinedAt: new Date().toISOString(),
+        };
+        setDevPreviewJoinedTenants((prev) => [
+          nextEntry,
+          ...prev.filter((item) => item.tenantId !== cleanSlug),
+        ]);
+        setDevPreviewTenantPatch((prev) => ({
+          ...prev,
+          id: cleanSlug,
+          name: `${formattedName} Club`,
+          slug: cleanSlug,
+        }));
+        return {
+          ...DEV_PREVIEW_TENANT,
+          ...devPreviewTenantPatch,
+          id: cleanSlug,
+          name: `${formattedName} Club`,
+          slug: cleanSlug,
+        };
+      }
 
-    const displayName = (
-      currentUser.displayName ||
-      currentUser.email.split('@')[0] ||
-      'Gym User'
-    ).slice(0, SCHEMA_LIMITS.userNameMaxLength);
+      const currentUser = auth.currentUser;
+      if (!currentUser || !currentUser.email) {
+        throw new Error('Please sign in before joining a gym.');
+      }
+      if (!currentUser.emailVerified) {
+        throw new Error('Please verify your email address before joining a gym.');
+      }
+
+      const displayName = (
+        currentUser.displayName ||
+        currentUser.email.split('@')[0] ||
+        'Gym User'
+      ).slice(0, SCHEMA_LIMITS.userNameMaxLength);
 
     if (input.role === 'trainer') {
-      const inviteCode = input.inviteCode?.trim();
+      const inviteCode = input.inviteCode?.trim().toUpperCase();
       if (!inviteCode) {
         throw new Error(
           'Please enter the Trainer Invite Code generated by your gym owner.',
         );
       }
 
-      const idToken = await currentUser.getIdToken();
-      const response = await fetch('/api/onboarding/join-trainer', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${idToken}`,
-        },
-        body: JSON.stringify({
-          inviteCode,
-          name: displayName,
-        }),
-      });
-      const result = (await response.json().catch(() => ({}))) as {
-        error?: string;
-        tenantId?: string;
-      };
-      if (!response.ok || !result.tenantId) {
-        throw new Error(result.error || 'Could not validate trainer invite code.');
+      let serverResult: { tenantId?: string; error?: string } | null = null;
+      let shouldFallbackToClient = false;
+      try {
+        const idToken = await currentUser.getIdToken();
+        const response = await fetch('/api/onboarding/join-trainer', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${idToken}`,
+          },
+          body: JSON.stringify({
+            inviteCode,
+            name: displayName,
+          }),
+        });
+        const result = (await response.json().catch(() => ({}))) as {
+          error?: string;
+          tenantId?: string;
+        };
+        if (response.ok && result.tenantId) {
+          serverResult = result;
+        } else if (response.status >= 500 || response.status === 404) {
+          shouldFallbackToClient = true;
+        } else {
+          throw new Error(result.error || 'Could not validate trainer invite code.');
+        }
+      } catch (err) {
+        if (!shouldFallbackToClient && err instanceof TypeError) {
+          shouldFallbackToClient = true;
+        } else if (!shouldFallbackToClient) {
+          throw err;
+        }
       }
 
-      const joinedTenantSnap = await getDoc(doc(db, 'tenants', result.tenantId));
+      let joinedTenantId = serverResult?.tenantId;
+      if (shouldFallbackToClient || !joinedTenantId) {
+        const codeRef = doc(db, 'staffInviteCodes', inviteCode);
+        joinedTenantId = await runTransaction(db, async (tx) => {
+          const codeSnap = await tx.get(codeRef);
+          if (!codeSnap.exists()) {
+            throw new Error('Invalid or expired staff invite code.');
+          }
+          const codeData = codeSnap.data() as {
+            tenantId: string;
+            inviteId: string;
+            role: 'trainer' | 'manager' | 'receptionist';
+            allowedEmail?: string | null;
+            isActive: boolean;
+          };
+          if (!codeData.isActive) {
+            throw new Error('This staff invite code has already been used.');
+          }
+          if (
+            codeData.allowedEmail &&
+            normalizeEmail(codeData.allowedEmail) !== normalizeEmail(currentUser.email)
+          ) {
+            throw new Error('This staff invite code is restricted to a different email.');
+          }
+
+          const inviteRef = doc(db, 'tenants', codeData.tenantId, 'trainerInvites', codeData.inviteId);
+          tx.update(codeRef, { isActive: false });
+          tx.update(inviteRef, {
+            isActive: false,
+            usedByUid: currentUser.uid,
+            usedAt: new Date().toISOString(),
+          });
+          const existingJoined = Array.isArray(profile?.joinedTenants) ? profile.joinedTenants : [];
+          const currentEntry: UserGymMembership | null = profile?.tenantId
+            ? {
+                tenantId: profile.tenantId,
+                gymName: tenant?.name ?? profile.tenantId,
+                gymSlug: tenant?.slug ?? profile.tenantId,
+                role: profile.role,
+                memberId: profile.memberId ?? null,
+              }
+            : null;
+          const nextEntry: UserGymMembership = {
+            tenantId: codeData.tenantId,
+            gymName: codeData.tenantId,
+            gymSlug: codeData.tenantId,
+            role: codeData.role || 'trainer',
+            memberId: null,
+            joinedAt: new Date().toISOString(),
+          };
+          const mergedJoinedTenants: UserGymMembership[] = [
+            nextEntry,
+            ...(currentEntry && currentEntry.tenantId !== codeData.tenantId ? [currentEntry] : []),
+            ...existingJoined.filter(
+              (j) => j.tenantId !== codeData.tenantId && j.tenantId !== currentEntry?.tenantId,
+            ),
+          ];
+          tx.set(
+            doc(db, 'users', currentUser.uid),
+            {
+              uid: currentUser.uid,
+              name: displayName,
+              email: currentUser.email,
+              role: codeData.role || 'trainer',
+              tenantId: codeData.tenantId,
+              memberId: null,
+              trainerInviteCode: inviteCode,
+              joinedTenants: mergedJoinedTenants,
+              createdAt: serverTimestamp(),
+            },
+            { merge: true },
+          );
+          return codeData.tenantId;
+        });
+      }
+
+      const joinedTenantSnap = await getDoc(doc(db, 'tenants', joinedTenantId));
       if (!joinedTenantSnap.exists()) {
         throw new Error('Joined gym workspace could not be loaded.');
       }
@@ -604,37 +917,81 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
     }
 
+    const existingJoined = Array.isArray(profile?.joinedTenants) ? profile.joinedTenants : [];
+    const currentEntry: UserGymMembership | null =
+      profile?.tenantId
+        ? {
+            tenantId: profile.tenantId,
+            gymName: tenant?.name ?? profile.tenantId,
+            gymSlug: tenant?.slug ?? profile.tenantId,
+            role: profile.role,
+            memberId: profile.memberId ?? null,
+            joinedAt: new Date().toISOString(),
+          }
+        : null;
+    const newEntry: UserGymMembership = {
+      tenantId: resolvedTenantId,
+      gymName: resolvedTenantData.name,
+      gymSlug: resolvedTenantData.slug,
+      role: 'member',
+      memberId: matchedMemberId ?? currentUser.uid,
+      joinedAt: new Date().toISOString(),
+    };
+    const mergedJoinedTenants: UserGymMembership[] = [
+      newEntry,
+      ...(currentEntry && currentEntry.tenantId !== resolvedTenantId ? [currentEntry] : []),
+      ...existingJoined.filter(
+        (j) => j.tenantId !== resolvedTenantId && j.tenantId !== currentEntry?.tenantId,
+      ),
+    ];
+
+    const pendingConsent = readPendingDpdpConsent() ?? buildDpdpConsentRecord();
+
     if (matchedMemberId) {
-      batch.set(userRef, {
-        uid: currentUser.uid,
-        name: displayName,
-        email: currentUser.email,
-        role: 'member',
-        tenantId: resolvedTenantId,
-        memberId: matchedMemberId,
-        createdAt: serverTimestamp(),
-      });
+      batch.set(
+        userRef,
+        {
+          uid: currentUser.uid,
+          name: displayName,
+          email: currentUser.email,
+          role: 'member',
+          tenantId: resolvedTenantId,
+          memberId: matchedMemberId,
+          joinedTenants: mergedJoinedTenants,
+          ...pendingConsent,
+          createdAt: serverTimestamp(),
+        },
+        { merge: true },
+      );
 
       if (!matchedViaAlreadyClaimed) {
         batch.update(doc(db, 'tenants', resolvedTenantId, 'members', matchedMemberId), {
           uid: currentUser.uid,
+          dpdpConsentAcceptedAt: pendingConsent.dpdpConsentAcceptedAt,
+          dpdpConsentLocation: pendingConsent.dpdpConsentLocation,
+          dpdpConsentHealthData: pendingConsent.dpdpConsentHealthData,
         });
       }
     } else {
       // Walked in cold: auto-create a pending member profile awaiting front-desk plan activation
       const todayIso = formatLocalDateIso();
-      const qrCodeToken = generateQrCodeToken(resolvedTenantId);
       const cleanPhone = input.phone?.trim().slice(0, 30) || null;
 
-      batch.set(userRef, {
-        uid: currentUser.uid,
-        name: displayName,
-        email: currentUser.email,
-        role: 'member',
-        tenantId: resolvedTenantId,
-        memberId: currentUser.uid,
-        createdAt: serverTimestamp(),
-      });
+      batch.set(
+        userRef,
+        {
+          uid: currentUser.uid,
+          name: displayName,
+          email: currentUser.email,
+          role: 'member',
+          tenantId: resolvedTenantId,
+          memberId: currentUser.uid,
+          joinedTenants: mergedJoinedTenants,
+          ...pendingConsent,
+          createdAt: serverTimestamp(),
+        },
+        { merge: true },
+      );
 
       batch.set(doc(db, 'tenants', resolvedTenantId, 'members', currentUser.uid), {
         tenantId: resolvedTenantId,
@@ -647,8 +1004,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         status: 'pending',
         startDate: todayIso,
         expiryDate: todayIso,
-        qrCodeToken,
         lastReminderSentAt: null,
+        dpdpConsentAcceptedAt: pendingConsent.dpdpConsentAcceptedAt,
+        dpdpConsentLocation: pendingConsent.dpdpConsentLocation,
+        dpdpConsentHealthData: pendingConsent.dpdpConsentHealthData,
         createdAt: serverTimestamp(),
       });
     }
@@ -663,10 +1022,434 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       id: resolvedTenantId,
       ...resolvedTenantData,
     };
+    },
+    [isDevPreviewSession, devPreviewTenantPatch, profile, tenant?.name, tenant?.slug],
+  );
+
+  const claimMemberWithCode = useCallback(
+    async (input: {
+      gymCode: string;
+      claimCode: string;
+      dpdpConsentAccepted?: boolean;
+    }): Promise<{ tenantId: string; tenantName: string; memberId: string }> => {
+      const cleanClaimCode = normalizeSixDigitClaimCode(input.claimCode);
+      if (!/^\d{6}$/.test(cleanClaimCode)) {
+        throw new Error('Enter the 6-digit claim code shared by your gym front desk.');
+      }
+
+      const consentRecord =
+        readPendingDpdpConsent() ??
+        (input.dpdpConsentAccepted ? buildDpdpConsentRecord() : null);
+
+      if (isDevPreviewSession) {
+        const cleanSlug =
+          normalizeGymCodeInput(input.gymCode || 'ironforge-bengaluru').toLowerCase() ||
+          'ironforge-bengaluru';
+        return {
+          tenantId: cleanSlug,
+          tenantName: 'IronForge Athletic Club',
+          memberId: 'mem_rohan',
+        };
+      }
+
+      const currentUser = auth.currentUser;
+      if (!currentUser || !currentUser.email) {
+        throw new Error('Please sign in before claiming your member profile.');
+      }
+      if (!currentUser.emailVerified) {
+        throw new Error('Please verify your email address before claiming your member profile.');
+      }
+
+      const idToken = await currentUser.getIdToken();
+      const response = await fetch('/api/onboarding/claim-member', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`,
+        },
+        body: JSON.stringify({
+          gymCode: input.gymCode.trim(),
+          claimCode: cleanClaimCode,
+          name: currentUser.displayName || undefined,
+          dpdpConsentAccepted: Boolean(consentRecord || input.dpdpConsentAccepted),
+          dpdpConsentAcceptedAt: consentRecord?.dpdpConsentAcceptedAt,
+        }),
+      });
+      const result = (await response.json().catch(() => ({}))) as {
+        error?: string;
+        tenantId?: string;
+        tenantName?: string;
+        memberId?: string;
+      };
+      if (!response.ok || !result.tenantId || !result.memberId) {
+        throw new Error(result.error || 'Could not redeem 6-digit member claim code.');
+      }
+      return {
+        tenantId: result.tenantId,
+        tenantName: result.tenantName || 'Your Gym',
+        memberId: result.memberId,
+      };
+    },
+    [isDevPreviewSession],
+  );
+
+  const switchGymWorkspace = useCallback(
+    async (targetTenantId: string) => {
+      const cleanTarget = targetTenantId.trim();
+      if (!cleanTarget) return;
+
+      if (isDevPreviewSession) {
+        const entry = devPreviewJoinedTenants.find((t) => t.tenantId === cleanTarget);
+        setDevPreviewTenantPatch((prev) => ({
+          ...prev,
+          id: cleanTarget,
+          name: entry?.gymName || 'IronForge Studio',
+          slug: entry?.gymSlug || cleanTarget,
+        }));
+        return;
+      }
+
+      const currentUser = auth.currentUser;
+      if (!currentUser) {
+        throw new Error('Sign in to switch active gym.');
+      }
+
+      const existingJoined = Array.isArray(profile?.joinedTenants) ? profile.joinedTenants : [];
+      const targetEntry = existingJoined.find((j) => j.tenantId === cleanTarget);
+
+      const currentEntry: UserGymMembership | null =
+        profile?.tenantId
+          ? {
+              tenantId: profile.tenantId,
+              gymName: tenant?.name ?? profile.tenantId,
+              gymSlug: tenant?.slug ?? profile.tenantId,
+              role: profile.role,
+              memberId: profile.memberId ?? null,
+            }
+          : null;
+
+      const mergedJoinedTenants: UserGymMembership[] = [
+        ...(targetEntry ? [targetEntry] : []),
+        ...(currentEntry && currentEntry.tenantId !== cleanTarget ? [currentEntry] : []),
+        ...existingJoined.filter(
+          (j) => j.tenantId !== cleanTarget && j.tenantId !== currentEntry?.tenantId,
+        ),
+      ];
+
+      await updateDoc(doc(db, 'users', currentUser.uid), {
+        tenantId: cleanTarget,
+        role: targetEntry?.role || profile?.role || 'member',
+        memberId: targetEntry?.memberId ?? profile?.memberId ?? null,
+        joinedTenants: mergedJoinedTenants,
+      });
+    },
+    [isDevPreviewSession, devPreviewJoinedTenants, profile, tenant?.name, tenant?.slug],
+  );
+
+  const claimOwnerInvite = useCallback(async (claimCode: string) => {
+    const currentUser = auth.currentUser;
+    if (!currentUser || !currentUser.email) {
+      throw new Error('Please sign in first to claim ownership of your gym.');
+    }
+    const cleanCode = claimCode.trim().toUpperCase();
+    let shouldFallbackToClient = false;
+
+    try {
+      const idToken = await currentUser.getIdToken();
+      const res = await fetch('/api/onboarding/claim-owner', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`,
+        },
+        body: JSON.stringify({
+          claimCode: cleanCode,
+          ownerName: currentUser.displayName || undefined,
+        }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        error?: string;
+        tenantId?: string;
+        tenantName?: string;
+      };
+      if (res.ok && data.tenantId) {
+        return { tenantId: data.tenantId, tenantName: data.tenantName || 'Your Gym' };
+      }
+      if (res.status >= 500 || res.status === 404) {
+        shouldFallbackToClient = true;
+      } else {
+        throw new Error(data.error || 'Could not claim owner invite.');
+      }
+    } catch (err) {
+      if (!shouldFallbackToClient && err instanceof TypeError) {
+        shouldFallbackToClient = true;
+      } else if (!shouldFallbackToClient) {
+        throw err;
+      }
+    }
+
+    const inviteRef = doc(db, 'ownerClaimInvites', cleanCode);
+    const displayName = (
+      currentUser.displayName ||
+      currentUser.email.split('@')[0] ||
+      'Gym Owner'
+    ).slice(0, SCHEMA_LIMITS.userNameMaxLength);
+
+    return runTransaction(db, async (tx) => {
+      const invSnap = await tx.get(inviteRef);
+      if (!invSnap.exists()) {
+        throw new Error(`No pending owner claim invite found for code "${cleanCode}".`);
+      }
+      const inv = invSnap.data() as {
+        tenantId: string;
+        tenantName: string;
+        ownerEmail: string;
+        ownerName?: string;
+        status: string;
+      };
+      if (inv.status !== 'pending') {
+        throw new Error('This owner claim invite has already been used or revoked.');
+      }
+      if (normalizeEmail(inv.ownerEmail) !== normalizeEmail(currentUser.email)) {
+        throw new Error(`Please sign in as ${inv.ownerEmail} to claim this gym.`);
+      }
+
+      const tRef = doc(db, 'tenants', inv.tenantId);
+      const tSnap = await tx.get(tRef);
+      if (!tSnap.exists()) {
+        throw new Error('Target gym workspace not found.');
+      }
+      const tSlug = String((tSnap.data() as { slug?: string }).slug || '');
+
+      tx.update(inviteRef, {
+        status: 'claimed',
+        claimedByUid: currentUser.uid,
+        claimedAt: new Date().toISOString(),
+      });
+      tx.update(tRef, {
+        ownerUid: currentUser.uid,
+      });
+      if (tSlug) {
+        tx.update(doc(db, 'tenantSlugs', tSlug), {
+          ownerUid: currentUser.uid,
+        });
+      }
+      tx.set(doc(db, 'users', currentUser.uid), {
+        uid: currentUser.uid,
+        name: displayName || inv.ownerName || 'Gym Owner',
+        email: currentUser.email,
+        role: 'owner',
+        tenantId: inv.tenantId,
+        claimCode: cleanCode,
+        createdAt: serverTimestamp(),
+      });
+
+      return { tenantId: inv.tenantId, tenantName: inv.tenantName || 'Your Gym' };
+    });
   }, []);
+
+  const setInspectTenantId = useCallback((nextId: string | null) => {
+    setInspectTenantIdState(nextId);
+    if (typeof window !== 'undefined') {
+      if (nextId) {
+        sessionStorage.setItem('fixia_inspect_tenant_id', nextId);
+      } else {
+        sessionStorage.removeItem('fixia_inspect_tenant_id');
+        sessionStorage.removeItem(INSPECT_SESSION_STORAGE_KEY);
+      }
+    }
+    if (!nextId) {
+      setInspectSessionState(null);
+      setInspectRemainingSeconds(0);
+    }
+  }, []);
+
+  const persistInspectSession = useCallback((session: InspectSessionState | null) => {
+    setInspectSessionState(session);
+    if (typeof window !== 'undefined') {
+      if (session) {
+        sessionStorage.setItem(INSPECT_SESSION_STORAGE_KEY, JSON.stringify(session));
+        sessionStorage.setItem('fixia_inspect_tenant_id', session.tenantId);
+      } else {
+        sessionStorage.removeItem(INSPECT_SESSION_STORAGE_KEY);
+        sessionStorage.removeItem('fixia_inspect_tenant_id');
+      }
+    }
+    setInspectTenantIdState(session?.tenantId ?? null);
+    setInspectRemainingSeconds(
+      session ? Math.max(0, Math.ceil((session.expiresAtMs - Date.now()) / 1000)) : 0,
+    );
+  }, []);
+
+  const stopInspectSession = useCallback(
+    async (reason: 'manual' | 'expired' = 'manual') => {
+      const currentSession = inspectSession;
+      const targetId = currentSession?.tenantId ?? inspectTenantId;
+      persistInspectSession(null);
+
+      if (isDevPreviewSession) {
+        if (currentSession || targetId) {
+          appendPreviewInspectAuditLog({
+            actorUid: 'dev-preview-user',
+            actorEmail: 'krishna0202thakur@gmail.com',
+            actorRole: 'super_admin',
+            action: 'INSPECT_SESSION_STOPPED',
+            targetTenantId: targetId ?? null,
+            targetEntityId: currentSession?.sessionId ?? null,
+            detailsJson: JSON.stringify({
+              tenantName: currentSession?.tenantName ?? targetId,
+              reason,
+            }),
+            createdAt: new Date().toISOString(),
+          });
+        }
+        return;
+      }
+
+      if (auth.currentUser && (currentSession?.sessionId || targetId)) {
+        try {
+          const token = await auth.currentUser.getIdToken();
+          await fetch('/api/admin/inspect/stop', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${token}`,
+              ...(currentSession?.sessionId
+                ? { 'X-Inspect-Session-Id': currentSession.sessionId }
+                : {}),
+            },
+            body: JSON.stringify({
+              sessionId: currentSession?.sessionId,
+              tenantId: targetId,
+              reason,
+            }),
+          });
+        } catch {
+          // Session cleared locally; server timeout bounds inspection at 30 minutes
+        }
+      }
+    },
+    [inspectSession, inspectTenantId, persistInspectSession, isDevPreviewSession],
+  );
+
+  const startInspectSession = useCallback(
+    async (
+      target: Pick<Tenant, 'id' | 'name'> | { id: string; name?: string },
+    ): Promise<InspectSessionState> => {
+      const tenantName = target.name || target.id;
+      if (isDevPreviewSession) {
+        const startedAtMs = Date.now();
+        const expiresAtMs = startedAtMs + INSPECT_MODE_DURATION_MINUTES * 60 * 1000;
+        const session: InspectSessionState = {
+          sessionId: `insp_preview_${startedAtMs.toString(36)}`,
+          tenantId: target.id,
+          tenantName,
+          startedAtMs,
+          expiresAtMs,
+        };
+        persistInspectSession(session);
+        appendPreviewInspectAuditLog({
+          actorUid: 'dev-preview-user',
+          actorEmail: 'krishna0202thakur@gmail.com',
+          actorRole: 'super_admin',
+          action: 'INSPECT_SESSION_STARTED',
+          targetTenantId: target.id,
+          targetEntityId: session.sessionId,
+          detailsJson: JSON.stringify({
+            tenantName,
+            mode: 'read_assist_only',
+            durationMinutes: INSPECT_MODE_DURATION_MINUTES,
+          }),
+          createdAt: new Date(startedAtMs).toISOString(),
+        });
+        return session;
+      }
+
+      if (!auth.currentUser) {
+        throw new Error('Authentication required to inspect a gym.');
+      }
+      const token = await auth.currentUser.getIdToken();
+      const res = await fetch('/api/admin/inspect/start', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ tenantId: target.id, tenantName }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        error?: string;
+        session?: {
+          sessionId: string;
+          tenantId: string;
+          tenantName: string;
+          startedAt: string;
+          expiresAt: string;
+        };
+      };
+      if (!res.ok || !data.session) {
+        throw new Error(data.error || 'Could not start 30-minute inspect session.');
+      }
+      const startedAtMs = Date.parse(data.session.startedAt) || Date.now();
+      const expiresAtMs =
+        Date.parse(data.session.expiresAt) ||
+        startedAtMs + INSPECT_MODE_DURATION_MINUTES * 60 * 1000;
+      const session: InspectSessionState = {
+        sessionId: data.session.sessionId,
+        tenantId: data.session.tenantId,
+        tenantName: data.session.tenantName || tenantName,
+        startedAtMs,
+        expiresAtMs,
+      };
+      persistInspectSession(session);
+      return session;
+    },
+    [isDevPreviewSession, persistInspectSession],
+  );
+
+  // Auto-init preview inspect session when ?inspect=1 is passed in dev preview
+  const inspectInitRef = useRef(false);
+  useEffect(() => {
+    if (
+      !inspectInitRef.current &&
+      isDevPreviewSession &&
+      devPreviewConfig.inspect &&
+      devPreviewParam === 'super_admin' &&
+      !inspectSession
+    ) {
+      inspectInitRef.current = true;
+      void startInspectSession({
+        id: DEV_PREVIEW_TENANT.id,
+        name: DEV_PREVIEW_TENANT.name,
+      });
+    }
+  }, [isDevPreviewSession, devPreviewConfig.inspect, devPreviewParam, inspectSession, startInspectSession]);
+
+  // Live 1s countdown for 30-minute inspect session; auto-stops at 0
+  useEffect(() => {
+    if (!inspectSession) {
+      setInspectRemainingSeconds(0);
+      return;
+    }
+    const tick = () => {
+      const remaining = Math.max(0, Math.ceil((inspectSession.expiresAtMs - Date.now()) / 1000));
+      setInspectRemainingSeconds(remaining);
+      if (remaining <= 0) {
+        void stopInspectSession('expired');
+      }
+    };
+    tick();
+    const timer = window.setInterval(tick, 1000);
+    return () => window.clearInterval(timer);
+  }, [inspectSession, stopInspectSession]);
 
   const logout = useCallback(async () => {
     setPreviewRoleState(null);
+    if (inspectSession || inspectTenantId) {
+      await stopInspectSession('manual');
+    } else {
+      setInspectTenantId(null);
+    }
     if (auth.currentUser) {
       await signOut(auth);
     }
@@ -674,34 +1457,114 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       window.history.replaceState({}, '', '/');
       window.location.reload();
     }
-  }, [isDevPreviewSession]);
+  }, [inspectSession, inspectTenantId, stopInspectSession, isDevPreviewSession, setInspectTenantId]);
 
   const effectiveProfile: UserProfile | null = useMemo(() => {
-    if (profile) return profile;
+    if (profile) {
+      if (!profile.joinedTenants || profile.joinedTenants.length === 0) {
+        return {
+          ...profile,
+          joinedTenants: profile.tenantId
+            ? [
+                {
+                  tenantId: profile.tenantId,
+                  gymName: tenant?.name || profile.tenantId,
+                  gymSlug: tenant?.slug || profile.tenantId,
+                  role: profile.role,
+                  memberId: profile.memberId ?? null,
+                },
+              ]
+            : [],
+        };
+      }
+      return profile;
+    }
     if (isDevPreviewSession && devPreviewParam && devPreviewParam !== 'onboarding') {
       return {
         uid: 'dev-preview-user',
         name: 'Aarav Mehta',
         email: 'aarav@ironforge.in',
         role: devPreviewParam,
-        tenantId: DEV_PREVIEW_TENANT.id,
+        tenantId: devPreviewTenantPatch.id || DEV_PREVIEW_TENANT.id,
         memberId: devPreviewParam === 'member' ? 'mem_rohan' : null,
+        joinedTenants: devPreviewJoinedTenants.map((entry) => ({
+          ...entry,
+          role: devPreviewParam,
+        })),
+        dpdpConsentAcceptedAt: '2026-10-01T08:30:00.000Z',
+        dpdpConsentLocation: true,
+        dpdpConsentHealthData: true,
+        dpdpConsentVersion: '2026-dpdp-v1',
         createdAt: '2026-12-01T00:00:00.000Z',
       };
     }
     return null;
-  }, [profile, isDevPreviewSession, devPreviewParam]);
+  }, [
+    profile,
+    tenant?.name,
+    tenant?.slug,
+    isDevPreviewSession,
+    devPreviewParam,
+    devPreviewTenantPatch.id,
+    devPreviewJoinedTenants,
+  ]);
 
   const patchDevPreviewTenant = useCallback((patch: Partial<Tenant>) => {
-    setDevPreviewTenantPatch((prev) => ({ ...prev, ...patch }));
+    setDevPreviewTenantPatch((prev) => {
+      const next = { ...prev, ...patch };
+      if (typeof window !== 'undefined' && import.meta.env.DEV) {
+        try {
+          localStorage.setItem(SANDBOX_TENANT_PATCH_KEY, JSON.stringify(next));
+        } catch {
+          // ignore storage quota errors
+        }
+      }
+      return next;
+    });
+  }, []);
+
+  const resetSandboxState = useCallback(() => {
+    setDevPreviewTenantPatch({});
+    resetLocalErpSnapshot(DEV_PREVIEW_TENANT.id);
+    if (typeof window !== 'undefined') {
+      try {
+        localStorage.removeItem(SANDBOX_TENANT_PATCH_KEY);
+      } catch {
+        // ignore storage errors
+      }
+    }
   }, []);
 
   const effectiveTenant: Tenant | null = useMemo(() => {
     if (tenant) return tenant;
     if (isDevPreviewSession && devPreviewParam && devPreviewParam !== 'onboarding') {
+      const starterFlagDefaults =
+        devPreviewConfig.saasPlan === 'starter'
+          ? {
+              saasPlan: 'starter' as const,
+              featureFlags: {
+                geofenceAttendance: true,
+                aiCoach: true,
+                erpFinance: false,
+                posStore: false,
+                publicMicrosite: true,
+                multiBranch: false,
+              },
+            }
+          : devPreviewConfig.saasPlan
+            ? { saasPlan: devPreviewConfig.saasPlan }
+            : {};
+      const trialExpiredOverrides = devPreviewConfig.trialExpired
+        ? {
+            subscriptionStatus: 'trialing' as const,
+            onboardingFeePaid: false,
+            trialEndsAt: new Date(Date.now() - 2 * 86400 * 1000).toISOString(),
+          }
+        : {};
       return {
         ...DEV_PREVIEW_TENANT,
-        ...(devPreviewConfig.saasPlan ? { saasPlan: devPreviewConfig.saasPlan } : {}),
+        ...starterFlagDefaults,
+        ...trialExpiredOverrides,
         ...(devPreviewConfig.suspended ? { status: 'suspended' as const } : {}),
         ...devPreviewTenantPatch,
       };
@@ -713,6 +1576,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     devPreviewParam,
     devPreviewConfig.saasPlan,
     devPreviewConfig.suspended,
+    devPreviewConfig.trialExpired,
     devPreviewTenantPatch,
   ]);
 
@@ -722,14 +1586,39 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (!(import.meta.env.DEV || realRole === 'super_admin')) {
         return;
       }
+      if (isDevPreviewSession && typeof window !== 'undefined') {
+        if (nextRole) {
+          sessionStorage.setItem('fixia_dev_preview_role', nextRole);
+        } else {
+          sessionStorage.removeItem('fixia_dev_preview_role');
+        }
+      }
       setPreviewRoleState(nextRole);
     },
-    [realRole],
+    [realRole, isDevPreviewSession],
   );
 
   const activeRole: UserRole | null =
     import.meta.env.DEV || realRole === 'super_admin' ? previewRole ?? realRole : realRole;
-  const activeTenantId: string | null = effectiveProfile?.tenantId ?? null;
+  const activeTenantId: string | null =
+    realRole === 'super_admin'
+      ? inspectTenantId ||
+        (activeRole && activeRole !== 'super_admin'
+          ? defaultSuperAdminTenantId || DEV_PREVIEW_TENANT.id
+          : null)
+      : effectiveProfile?.tenantId ?? null;
+
+  const isInspectReadOnly = Boolean(
+    realRole === 'super_admin' && (inspectSession || inspectTenantId),
+  );
+
+  const resolvedEffectiveTenant: Tenant | null = useMemo(() => {
+    if (effectiveTenant) return effectiveTenant;
+    if (realRole === 'super_admin' && activeRole && activeRole !== 'super_admin') {
+      return DEV_PREVIEW_TENANT;
+    }
+    return null;
+  }, [effectiveTenant, realRole, activeRole]);
 
   const needsEmailVerification = Boolean(firebaseUser && !firebaseUser.emailVerified);
   const needsOnboarding = Boolean(
@@ -741,13 +1630,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       (isDevPreviewSession && devPreviewParam === 'onboarding'),
   );
   const loading =
-    !authReady || (Boolean(firebaseUser) && !profileLoaded) || bootstrappingSuperAdmin;
+    (!authReady && !devPreviewParam) ||
+    (Boolean(firebaseUser) && !profileLoaded) ||
+    bootstrappingSuperAdmin;
 
   const value = useMemo<AuthContextValue>(
     () => ({
       firebaseUser,
       profile: effectiveProfile,
-      tenant: effectiveTenant,
+      tenant: resolvedEffectiveTenant,
       tenantId: activeTenantId,
       realRole,
       role: activeRole,
@@ -760,17 +1651,29 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       signInWithGoogle,
       signInWithEmail,
       signUpWithEmail,
+      sendPasswordReset,
       resendVerificationEmail,
       refreshVerificationStatus,
       registerNewGym,
       joinExistingGym,
+      claimMemberWithCode,
+      switchGymWorkspace,
+      claimOwnerInvite,
+      inspectTenantId,
+      inspectSession,
+      inspectRemainingSeconds,
+      isInspectReadOnly,
+      setInspectTenantId,
+      startInspectSession,
+      stopInspectSession,
       patchDevPreviewTenant,
+      resetSandboxState,
       logout,
     }),
     [
       firebaseUser,
       effectiveProfile,
-      effectiveTenant,
+      resolvedEffectiveTenant,
       activeTenantId,
       realRole,
       activeRole,
@@ -783,11 +1686,23 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       signInWithGoogle,
       signInWithEmail,
       signUpWithEmail,
+      sendPasswordReset,
       resendVerificationEmail,
       refreshVerificationStatus,
       registerNewGym,
       joinExistingGym,
+      claimMemberWithCode,
+      switchGymWorkspace,
+      claimOwnerInvite,
+      inspectTenantId,
+      inspectSession,
+      inspectRemainingSeconds,
+      isInspectReadOnly,
+      setInspectTenantId,
+      startInspectSession,
+      stopInspectSession,
       patchDevPreviewTenant,
+      resetSandboxState,
       logout,
     ],
   );

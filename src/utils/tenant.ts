@@ -8,9 +8,11 @@ import {
   type CurrencyCode,
   type Member,
   type Payment,
+  type RolePermissionMatrix,
   type SaasPaymentType,
   type Tenant,
   type UserRole,
+  type WhatsAppTemplatesConfig,
   type WorkoutPlan,
 } from '../types/schema.js';
 import {
@@ -107,6 +109,52 @@ export function isTenantBillingExpired(
 
   // Legacy tenant docs without new billing fields stay accessible
   return false;
+}
+
+export type ProFeatureKey =
+  | 'aiCoach'
+  | 'erpFinance'
+  | 'posStore'
+  | 'multiBranch'
+  | 'biometricBridge';
+
+export const PRO_ONLY_FEATURES: readonly ProFeatureKey[] = [
+  'erpFinance',
+  'posStore',
+  'multiBranch',
+  'biometricBridge',
+] as const;
+
+export function hasProFeatureAccess(
+  tenant: Partial<Tenant> | null | undefined,
+  feature: ProFeatureKey,
+): boolean {
+  if (!tenant) return true;
+  if (tenant.featureFlags?.[feature] === false) {
+    return false;
+  }
+  if (feature !== 'aiCoach' && tenant.saasPlan === 'starter') {
+    return false;
+  }
+  return true;
+}
+
+export function getTenantWorkspaceMode(
+  tenant: Partial<Tenant> | null | undefined,
+  now: Date = new Date(),
+): 'active' | 'trial_readonly' | 'subscription_blocked' | 'suspended' {
+  const access = isTenantAccessBlocked(tenant, now);
+  if (!access.blocked) return 'active';
+  if (access.reason === 'trial_expired') return 'trial_readonly';
+  if (access.reason === 'admin_suspended') return 'suspended';
+  return 'subscription_blocked';
+}
+
+export function isTrialExpiredReadOnly(
+  tenant: Partial<Tenant> | null | undefined,
+  now: Date = new Date(),
+): boolean {
+  return getTenantWorkspaceMode(tenant, now) === 'trial_readonly';
 }
 
 export function isTenantAccessBlocked(
@@ -368,7 +416,12 @@ export function calculateOwnerKpis(params: {
 }
 
 export function isDesktopRole(role: UserRole): boolean {
-  return role === 'super_admin' || role === 'owner';
+  return (
+    role === 'super_admin' ||
+    role === 'owner' ||
+    role === 'manager' ||
+    role === 'receptionist'
+  );
 }
 
 export function isMobileRole(role: UserRole): boolean {
@@ -380,7 +433,10 @@ export function getDefaultRouteForRole(role: UserRole): string {
     case 'super_admin':
       return '/super-admin/overview';
     case 'owner':
+    case 'manager':
       return '/owner/dashboard';
+    case 'receptionist':
+      return '/owner/attendance';
     case 'trainer':
       return '/trainer/sessions';
     case 'member':
@@ -412,7 +468,7 @@ export function buildSampleSeedPlans(
       durationDays: 30,
       price: monthlyPrice,
       currency,
-      description: 'Full gym floor access, locker usage, and QR check-in for 30 days.',
+      description: 'Full gym floor access, locker usage, and QR + Smart Check-In for 30 days.',
       isActive: true,
     },
     {
@@ -444,3 +500,106 @@ export function validateNewGymInput(input: {
   }
   return null;
 }
+
+export const DEFAULT_ROLE_PERMISSION_MATRIX: RolePermissionMatrix = {
+  manager: {
+    canViewFinancePnl: true,
+    canManageExpenses: true,
+    canApprovePayments: true,
+    canManageStaff: false,
+    canEditErpSettings: false,
+    canManageStore: true,
+    canExportData: true,
+    canFreezeMembers: true,
+  },
+  receptionist: {
+    canCheckInMembers: true,
+    canEnrollMembers: true,
+    canRecordCashPayments: true,
+    canApproveMemberUpi: false,
+    canFreezeMembers: false,
+    canManageLeads: true,
+    canProcessPosSales: true,
+    canViewMemberPhones: true,
+  },
+  trainer: {
+    canViewMemberPhones: true,
+    canAssignWorkouts: true,
+    canCreateClasses: true,
+    canLogBodyMetrics: true,
+    canViewOwnPayouts: true,
+    canBookPtSessions: true,
+  },
+  member: {
+    canSelfFreeze: true,
+    canJoinWaitlist: true,
+    canBrowseStore: true,
+    canReferFriends: true,
+    canViewLeaderboard: true,
+    canSelfCheckInGeofence: true,
+  },
+};
+
+export function resolveRolePermissions(
+  tenant: Partial<Tenant> | null | undefined,
+): RolePermissionMatrix {
+  const custom = tenant?.rolePermissions;
+  const baseTrainerViewPhone = tenant?.hideTrainerPhone ? false : DEFAULT_ROLE_PERMISSION_MATRIX.trainer.canViewMemberPhones;
+  return {
+    manager: {
+      ...DEFAULT_ROLE_PERMISSION_MATRIX.manager,
+      ...(custom?.manager ?? {}),
+    },
+    receptionist: {
+      ...DEFAULT_ROLE_PERMISSION_MATRIX.receptionist,
+      ...(custom?.receptionist ?? {}),
+    },
+    trainer: {
+      ...DEFAULT_ROLE_PERMISSION_MATRIX.trainer,
+      canViewMemberPhones: custom?.trainer?.canViewMemberPhones ?? baseTrainerViewPhone,
+      ...(custom?.trainer ?? {}),
+    },
+    member: {
+      ...DEFAULT_ROLE_PERMISSION_MATRIX.member,
+      ...(custom?.member ?? {}),
+    },
+  };
+}
+
+export const DEFAULT_WHATSAPP_TEMPLATES_EN: Required<WhatsAppTemplatesConfig> = {
+  welcome:
+    'Welcome to {gym}, {name}! Your {plan} pass is active until {expiry}. Show your digital QR pass at the front desk to check in.',
+  renewal7d:
+    'Hi {name}, your {plan} membership at {gym} expires on {expiry}. Renew seamlessly via UPI inside your Fixia Member app!',
+  renewal3d:
+    'Reminder {name}: Only 3 days left on your {plan} pass at {gym} (ends {expiry}). Reply here or pay via UPI to avoid interruption.',
+  expired:
+    'Hi {name}, your {gym} pass expired on {expiry}. We miss seeing you on the floor — tap your Fixia app to renew in 30 seconds!',
+  receipt:
+    'Payment confirmed for {name}! Invoice {invoiceNo} ({amount}) at {gym}. Valid until {expiry}. Keep crushing it!',
+  installmentDue:
+    'Hi {name}, your next installment of {amount} at {gym} is due on {dueDate}. Pay at desk or via your club UPI.',
+  freeze:
+    'Hi {name}, your {gym} membership is paused until {frozenUntil}. Your expiry date has been extended automatically.',
+  inactiveNudge:
+    'Hey {name}, we missed you at {gym} this week! Reply if you want your trainer to adjust your workout split.',
+};
+
+export const DEFAULT_WHATSAPP_TEMPLATES_HINGLISH: Required<WhatsAppTemplatesConfig> = {
+  welcome:
+    'Welcome to {gym}, {name}! Aapka {plan} pass {expiry} tak active hai. Entry ke liye desk par apna QR pass scan karein.',
+  renewal7d:
+    'Hi {name}, {gym} mein aapka {plan} plan {expiry} ko expire ho raha hai. Fixia Member app se seedhe UPI par renew karein!',
+  renewal3d:
+    'Reminder {name}: Aapke {gym} pass mein sirf 3 din bache hain ({expiry} tak). Continuity banaye rakhne ke liye aaj hi renew karein.',
+  expired:
+    'Hi {name}, aapka {gym} pass {expiry} ko expire ho gaya hai. Wapas floor par aane ke liye app se 30 second mein renew karein!',
+  receipt:
+    'Shukriya {name}! {gym} par aapka payment ({amount}, Invoice {invoiceNo}) receive ho gaya hai. Valid till {expiry}.',
+  installmentDue:
+    'Hi {name}, {gym} mein aapki agali installment ({amount}) {dueDate} ko due hai. Desk par ya UPI se clear karein.',
+  freeze:
+    'Hi {name}, aapki {gym} membership {frozenUntil} tak freeze kar di gayi hai. Expiry date automatically extend ho gayi hai.',
+  inactiveNudge:
+    'Hey {name}, iss hafte aap {gym} nahi aaye! Koi help ya naya workout split chahiye toh batayein.',
+};

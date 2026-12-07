@@ -1,13 +1,17 @@
 import { useState, type FormEvent } from 'react';
+import { Link } from 'react-router-dom';
 import {
+  ArrowLeft,
   ArrowRight,
   CheckCircle2,
+  KeyRound,
   Loader2,
   Mail,
   RefreshCw,
   ShieldCheck,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
+import { validateDpdpSignupConsent } from '../../utils/privacyAndClaim';
 
 function formatAuthError(error: unknown): string {
   const raw = error instanceof Error ? error.message : String(error);
@@ -16,6 +20,9 @@ function formatAuthError(error: unknown): string {
   }
   if (raw.includes('auth/invalid-credential') || raw.includes('auth/wrong-password')) {
     return 'Invalid email or password. Please check your credentials and try again.';
+  }
+  if (raw.includes('auth/user-not-found')) {
+    return 'No account found with this email address.';
   }
   if (raw.includes('auth/email-already-in-use')) {
     return 'An account with this email already exists. Switch to Sign In instead.';
@@ -46,15 +53,17 @@ export function AuthCard({
     signInWithGoogle,
     signInWithEmail,
     signUpWithEmail,
+    sendPasswordReset,
     resendVerificationEmail,
     refreshVerificationStatus,
     logout,
   } = useAuth();
 
-  const [mode, setMode] = useState<'signin' | 'signup'>(initialMode);
+  const [mode, setMode] = useState<'signin' | 'signup' | 'reset'>(initialMode);
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [dpdpConsentAccepted, setDpdpConsentAccepted] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [googleLoading, setGoogleLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -63,9 +72,16 @@ export function AuthCard({
   const handleGoogleSignIn = async () => {
     setError(null);
     setInfoMessage(null);
+    if (mode === 'signup') {
+      const consentErr = validateDpdpSignupConsent({ accepted: dpdpConsentAccepted });
+      if (consentErr) {
+        setError(consentErr);
+        return;
+      }
+    }
     setGoogleLoading(true);
     try {
-      await signInWithGoogle();
+      await signInWithGoogle({ dpdpConsentAccepted: mode === 'signup' ? dpdpConsentAccepted : undefined });
     } catch (err) {
       setError(formatAuthError(err));
     } finally {
@@ -78,6 +94,25 @@ export function AuthCard({
     setError(null);
     setInfoMessage(null);
 
+    if (mode === 'reset') {
+      if (!email.trim()) {
+        setError('Please enter your email address to receive a password reset link.');
+        return;
+      }
+      setSubmitting(true);
+      try {
+        await sendPasswordReset(email);
+        setInfoMessage(
+          `Password reset link sent to ${email.trim()}. Check your inbox (and spam folder) to set a new password.`,
+        );
+      } catch (err) {
+        setError(formatAuthError(err));
+      } finally {
+        setSubmitting(false);
+      }
+      return;
+    }
+
     if (!email.trim() || !password) {
       setError('Please enter both your email address and password.');
       return;
@@ -86,13 +121,20 @@ export function AuthCard({
       setError('Please enter your full name.');
       return;
     }
+    if (mode === 'signup') {
+      const consentErr = validateDpdpSignupConsent({ accepted: dpdpConsentAccepted });
+      if (consentErr) {
+        setError(consentErr);
+        return;
+      }
+    }
 
     setSubmitting(true);
     try {
       if (mode === 'signin') {
         await signInWithEmail(email, password);
       } else {
-        await signUpWithEmail(name, email, password);
+        await signUpWithEmail(name, email, password, dpdpConsentAccepted);
         setInfoMessage('Verification email sent. Please verify your inbox to continue.');
       }
     } catch (err) {
@@ -122,7 +164,9 @@ export function AuthCard({
     try {
       const verified = await refreshVerificationStatus();
       if (!verified) {
-        setInfoMessage('Email is still unverified. Click the link in your inbox, then check again.');
+        setInfoMessage(
+          'Email is still unverified. Click the link in your inbox, then check again.',
+        );
       }
     } catch (err) {
       setError(formatAuthError(err));
@@ -134,19 +178,19 @@ export function AuthCard({
   if (needsEmailVerification && firebaseUser) {
     return (
       <div className="space-y-5">
-        <div className="h-11 w-11 rounded-xl bg-emerald-500/10 text-emerald-600 dark:text-lime-400 flex items-center justify-center">
+        <div className="h-10 w-10 rounded-lg bg-[#82CB15]/15 text-[#446E0B] dark:text-[#82CB15] flex items-center justify-center">
           <Mail className="h-5 w-5" aria-hidden="true" />
         </div>
         <div className="space-y-1.5">
-          <h2 id={headingId} className="text-xl font-bold tracking-tight">
+          <h2 id={headingId} className="font-display text-xl font-bold tracking-tight">
             Verify your email address
           </h2>
-          <p className="text-sm text-zinc-600 dark:text-zinc-400">
+          <p className="text-sm text-[#525B55] dark:text-[#939D96]">
             We sent a verification link to{' '}
-            <span className="font-medium text-zinc-950 dark:text-zinc-100">
+            <span className="font-medium text-[#0B0D0C] dark:text-[#F4F6F4]">
               {firebaseUser.email}
             </span>
-            . Please confirm your email address before creating or joining a gym workspace.
+            . Confirm your email address before creating or joining a gym workspace.
           </p>
         </div>
 
@@ -161,7 +205,7 @@ export function AuthCard({
         {infoMessage && (
           <div
             role="status"
-            className="rounded-lg border border-emerald-200 dark:border-emerald-900/60 bg-emerald-50 dark:bg-emerald-950/40 px-3.5 py-2.5 text-sm text-emerald-800 dark:text-emerald-300"
+            className="rounded-lg border border-[#82CB15]/35 bg-[#82CB15]/10 px-3.5 py-2.5 text-sm text-[#446E0B] dark:text-[#82CB15]"
           >
             {infoMessage}
           </div>
@@ -172,7 +216,7 @@ export function AuthCard({
             type="button"
             onClick={() => void handleCheckVerification()}
             disabled={submitting}
-            className="flex-1 inline-flex items-center justify-center gap-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 dark:bg-emerald-500 dark:hover:bg-emerald-400 text-white dark:text-zinc-950 px-4 py-2.5 text-sm font-semibold transition-colors cursor-pointer disabled:opacity-60"
+            className="flex-1 inline-flex items-center justify-center gap-2 rounded-lg bg-[#82CB15] hover:bg-[#75b812] text-[#080A09] px-4 py-2.5 text-sm font-semibold transition-colors cursor-pointer disabled:opacity-60"
           >
             <CheckCircle2 className="h-4 w-4" />
             I Verified My Email
@@ -181,7 +225,7 @@ export function AuthCard({
             type="button"
             onClick={() => void handleResendVerification()}
             disabled={submitting}
-            className="inline-flex items-center justify-center gap-2 rounded-lg border border-zinc-200 dark:border-zinc-700 px-4 py-2.5 text-sm font-medium hover:bg-zinc-50 dark:hover:bg-zinc-800 transition-colors cursor-pointer disabled:opacity-60"
+            className="inline-flex items-center justify-center gap-2 rounded-lg border border-black/12 dark:border-white/12 px-4 py-2.5 text-sm font-medium hover:bg-black/5 dark:hover:bg-white/8 transition-colors cursor-pointer disabled:opacity-60"
           >
             <RefreshCw className="h-4 w-4" />
             Resend
@@ -191,9 +235,95 @@ export function AuthCard({
         <button
           type="button"
           onClick={() => void logout()}
-          className="text-xs font-medium text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-200 cursor-pointer"
+          className="text-xs font-medium text-[#525B55] dark:text-[#939D96] hover:text-[#0B0D0C] dark:hover:text-[#F4F6F4] cursor-pointer"
         >
           Use a different account
+        </button>
+      </div>
+    );
+  }
+
+  if (mode === 'reset') {
+    return (
+      <div className="space-y-5">
+        <div className="h-10 w-10 rounded-lg bg-[#82CB15]/15 text-[#446E0B] dark:text-[#82CB15] flex items-center justify-center">
+          <KeyRound className="h-5 w-5" aria-hidden="true" />
+        </div>
+        <div className="space-y-1">
+          <h2 id={headingId} className="font-display text-2xl font-bold tracking-tight">
+            Reset your password
+          </h2>
+          <p className="text-sm text-[#525B55] dark:text-[#939D96]">
+            Enter your account email and we will send a password reset link.
+          </p>
+        </div>
+
+        {error && (
+          <div
+            role="alert"
+            className="rounded-lg border border-red-200 dark:border-red-900/60 bg-red-50 dark:bg-red-950/40 px-3.5 py-2.5 text-sm text-red-700 dark:text-red-300"
+          >
+            {error}
+          </div>
+        )}
+
+        {infoMessage && (
+          <div
+            role="status"
+            className="rounded-lg border border-[#82CB15]/35 bg-[#82CB15]/10 px-3.5 py-2.5 text-sm text-[#446E0B] dark:text-[#82CB15]"
+          >
+            {infoMessage}
+          </div>
+        )}
+
+        <form onSubmit={(e) => void handleEmailSubmit(e)} className="space-y-4">
+          <div className="space-y-1.5">
+            <label
+              htmlFor="reset-email"
+              className="block text-xs font-semibold text-[#0B0D0C] dark:text-[#F4F6F4]"
+            >
+              Email Address
+            </label>
+            <input
+              id="reset-email"
+              type="email"
+              required
+              autoComplete="email"
+              maxLength={254}
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              placeholder="owner@ironforge.in"
+              className="w-full h-11 rounded-lg border border-black/15 dark:border-white/15 bg-white dark:bg-[#0B0E0C] px-3.5 text-sm text-[#0B0D0C] dark:text-[#F4F6F4] placeholder:text-[#525B55]/60 dark:placeholder:text-[#939D96]/60 focus:outline-none focus:border-[#82CB15]"
+            />
+          </div>
+
+          <button
+            type="submit"
+            disabled={submitting}
+            className="w-full h-11 inline-flex items-center justify-center gap-2 rounded-lg bg-[#82CB15] hover:bg-[#75b812] text-[#080A09] text-sm font-semibold transition-colors cursor-pointer disabled:opacity-60"
+          >
+            {submitting ? (
+              <Loader2 className="h-4 w-4 animate-spin" />
+            ) : (
+              <>
+                <span>Send Reset Link</span>
+                <ArrowRight className="h-4 w-4" aria-hidden="true" />
+              </>
+            )}
+          </button>
+        </form>
+
+        <button
+          type="button"
+          onClick={() => {
+            setMode('signin');
+            setError(null);
+            setInfoMessage(null);
+          }}
+          className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#525B55] dark:text-[#939D96] hover:text-[#0B0D0C] dark:hover:text-[#F4F6F4] cursor-pointer"
+        >
+          <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+          Back to Sign In
         </button>
       </div>
     );
@@ -202,31 +332,32 @@ export function AuthCard({
   return (
     <div className="space-y-5">
       <div className="space-y-1 pr-6">
-        <h2 id={headingId} className="text-2xl font-bold tracking-tight">
-          {mode === 'signin' ? 'Sign in to Fixia GMS' : 'Create your account'}
+        <h2 id={headingId} className="font-display text-2xl font-bold tracking-tight">
+          {mode === 'signin' ? 'Sign in to Fixia GymOS' : 'Create your account'}
         </h2>
-        <p className="text-sm text-zinc-600 dark:text-zinc-400">
+        <p className="text-sm text-[#525B55] dark:text-[#939D96]">
           {mode === 'signin'
-            ? 'Continue with Google or your email credentials.'
+            ? 'Continue with Google or your club email credentials.'
             : selectedPlanHint
-              ? 'Start your 14-day free trial — ₹4,999 one-time setup, then ₹999/mo (No GST).'
-              : 'Sign up to launch your gym or join with a Gym Code.'}
+              ? 'Start your 14-day free trial — ₹4,999 one-time setup, then ₹999/mo (Zero GST).'
+              : 'Launch a new gym workspace or join your club with a Gym Code.'}
         </p>
       </div>
 
-      {/* Mode switcher */}
-      <div className="grid grid-cols-2 gap-1 p-1 rounded-lg bg-zinc-100 dark:bg-zinc-800/80">
+      {/* Mode Switcher */}
+      <div className="grid grid-cols-2 gap-1 p-1 rounded-lg bg-[#ECEFE9] dark:bg-[#1A201D]">
         <button
           type="button"
           onClick={() => {
             setMode('signin');
             setError(null);
+            setInfoMessage(null);
           }}
           className={[
-            'py-2 text-sm font-medium rounded-md transition-colors cursor-pointer',
+            'py-2 text-xs font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap',
             mode === 'signin'
-              ? 'bg-white dark:bg-zinc-900 text-zinc-950 dark:text-zinc-50 shadow-xs'
-              : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-zinc-100',
+              ? 'bg-white dark:bg-[#0B0E0C] text-[#0B0D0C] dark:text-[#F4F6F4] shadow-xs'
+              : 'text-[#525B55] dark:text-[#939D96] hover:text-[#0B0D0C] dark:hover:text-[#F4F6F4]',
           ].join(' ')}
         >
           Sign In
@@ -236,24 +367,25 @@ export function AuthCard({
           onClick={() => {
             setMode('signup');
             setError(null);
+            setInfoMessage(null);
           }}
           className={[
-            'py-2 text-sm font-medium rounded-md transition-colors cursor-pointer',
+            'py-2 text-xs font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap',
             mode === 'signup'
-              ? 'bg-white dark:bg-zinc-900 text-zinc-950 dark:text-zinc-50 shadow-xs'
-              : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-zinc-100',
+              ? 'bg-white dark:bg-[#0B0E0C] text-[#0B0D0C] dark:text-[#F4F6F4] shadow-xs'
+              : 'text-[#525B55] dark:text-[#939D96] hover:text-[#0B0D0C] dark:hover:text-[#F4F6F4]',
           ].join(' ')}
         >
           Create Account
         </button>
       </div>
 
-      {/* Google Sign-In button */}
+      {/* Google Sign-In */}
       <button
         type="button"
         onClick={() => void handleGoogleSignIn()}
         disabled={googleLoading || submitting}
-        className="w-full h-11 inline-flex items-center justify-center gap-3 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-950 hover:bg-zinc-50 dark:hover:bg-zinc-800 text-sm font-semibold text-zinc-900 dark:text-zinc-100 transition-colors cursor-pointer disabled:opacity-60"
+        className="w-full h-11 inline-flex items-center justify-center gap-3 rounded-lg border border-black/15 dark:border-white/15 bg-white dark:bg-[#0B0E0C] hover:bg-black/[0.03] dark:hover:bg-white/[0.04] text-sm font-semibold text-[#0B0D0C] dark:text-[#F4F6F4] transition-colors cursor-pointer disabled:opacity-60"
       >
         {googleLoading ? (
           <Loader2 className="h-4 w-4 animate-spin" />
@@ -281,11 +413,11 @@ export function AuthCard({
       </button>
 
       <div className="relative flex items-center">
-        <div className="flex-1 border-t border-zinc-200 dark:border-zinc-800" />
-        <span className="px-3 text-xs text-zinc-500 dark:text-zinc-400">
+        <div className="flex-1 border-t border-black/10 dark:border-white/10" />
+        <span className="px-3 text-xs text-[#525B55] dark:text-[#939D96]">
           or continue with email
         </span>
-        <div className="flex-1 border-t border-zinc-200 dark:border-zinc-800" />
+        <div className="flex-1 border-t border-black/10 dark:border-white/10" />
       </div>
 
       {error && (
@@ -300,7 +432,7 @@ export function AuthCard({
       {infoMessage && (
         <div
           role="status"
-          className="rounded-lg border border-emerald-200 dark:border-emerald-900/60 bg-emerald-50 dark:bg-emerald-950/40 px-3.5 py-2.5 text-sm text-emerald-800 dark:text-emerald-300"
+          className="rounded-lg border border-[#82CB15]/35 bg-[#82CB15]/10 px-3.5 py-2.5 text-sm text-[#446E0B] dark:text-[#82CB15]"
         >
           {infoMessage}
         </div>
@@ -311,7 +443,7 @@ export function AuthCard({
           <div className="space-y-1.5">
             <label
               htmlFor="auth-name"
-              className="block text-sm font-medium text-zinc-700 dark:text-zinc-300"
+              className="block text-xs font-semibold text-[#0B0D0C] dark:text-[#F4F6F4]"
             >
               Full Name
             </label>
@@ -323,7 +455,7 @@ export function AuthCard({
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder="Rohan Kulkarni"
-              className="w-full h-11 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-950 px-3.5 text-sm text-zinc-950 dark:text-zinc-50 placeholder:text-zinc-400 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+              className="w-full h-11 rounded-lg border border-black/15 dark:border-white/15 bg-white dark:bg-[#0B0E0C] px-3.5 text-sm text-[#0B0D0C] dark:text-[#F4F6F4] placeholder:text-[#525B55]/60 dark:placeholder:text-[#939D96]/60 focus:outline-none focus:border-[#82CB15]"
             />
           </div>
         )}
@@ -331,7 +463,7 @@ export function AuthCard({
         <div className="space-y-1.5">
           <label
             htmlFor="auth-email"
-            className="block text-sm font-medium text-zinc-700 dark:text-zinc-300"
+            className="block text-xs font-semibold text-[#0B0D0C] dark:text-[#F4F6F4]"
           >
             Email Address
           </label>
@@ -344,17 +476,32 @@ export function AuthCard({
             value={email}
             onChange={(e) => setEmail(e.target.value)}
             placeholder="owner@ironforge.in"
-            className="w-full h-11 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-950 px-3.5 text-sm text-zinc-950 dark:text-zinc-50 placeholder:text-zinc-400 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+            className="w-full h-11 rounded-lg border border-black/15 dark:border-white/15 bg-white dark:bg-[#0B0E0C] px-3.5 text-sm text-[#0B0D0C] dark:text-[#F4F6F4] placeholder:text-[#525B55]/60 dark:placeholder:text-[#939D96]/60 focus:outline-none focus:border-[#82CB15]"
           />
         </div>
 
         <div className="space-y-1.5">
-          <label
-            htmlFor="auth-password"
-            className="block text-sm font-medium text-zinc-700 dark:text-zinc-300"
-          >
-            Password
-          </label>
+          <div className="flex items-center justify-between gap-2">
+            <label
+              htmlFor="auth-password"
+              className="block text-xs font-semibold text-[#0B0D0C] dark:text-[#F4F6F4]"
+            >
+              Password
+            </label>
+            {mode === 'signin' && (
+              <button
+                type="button"
+                onClick={() => {
+                  setMode('reset');
+                  setError(null);
+                  setInfoMessage(null);
+                }}
+                className="text-xs font-semibold text-[#446E0B] dark:text-[#82CB15] hover:underline cursor-pointer"
+              >
+                Forgot password?
+              </button>
+            )}
+          </div>
           <input
             id="auth-password"
             type="password"
@@ -364,14 +511,60 @@ export function AuthCard({
             value={password}
             onChange={(e) => setPassword(e.target.value)}
             placeholder="Minimum 6 characters"
-            className="w-full h-11 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-950 px-3.5 text-sm text-zinc-950 dark:text-zinc-50 placeholder:text-zinc-400 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+            className="w-full h-11 rounded-lg border border-black/15 dark:border-white/15 bg-white dark:bg-[#0B0E0C] px-3.5 text-sm text-[#0B0D0C] dark:text-[#F4F6F4] placeholder:text-[#525B55]/60 dark:placeholder:text-[#939D96]/60 focus:outline-none focus:border-[#82CB15]"
           />
         </div>
+
+        {mode === 'signup' && (
+          <label
+            htmlFor="dpdp-consent-checkbox"
+            className="flex items-start gap-2.5 rounded-xl border border-black/10 dark:border-white/10 bg-[#F4F6F3] dark:bg-[#111512] p-3 cursor-pointer"
+          >
+            <input
+              id="dpdp-consent-checkbox"
+              data-testid="dpdp-consent-checkbox"
+              type="checkbox"
+              checked={dpdpConsentAccepted}
+              onChange={(e) => {
+                setDpdpConsentAccepted(e.target.checked);
+                if (e.target.checked && error?.includes('DPDP')) {
+                  setError(null);
+                }
+              }}
+              className="mt-0.5 h-4 w-4 rounded border-black/25 dark:border-white/25 accent-[#82CB15] shrink-0 cursor-pointer"
+            />
+            <span className="text-xs leading-relaxed text-[#3F4843] dark:text-[#B4BEB8]">
+              I consent under India&apos;s DPDP Act to the processing of my{' '}
+              <strong className="text-[#0B0D0C] dark:text-[#F4F6F4]">
+                optional location data
+              </strong>{' '}
+              (for foreground Digital Pass check-in when enabled by my club) and{' '}
+              <strong className="text-[#0B0D0C] dark:text-[#F4F6F4]">
+                health &amp; body data
+              </strong>{' '}
+              (body metrics, workouts, and PAR-Q), and agree to the{' '}
+              <Link
+                to="/privacy"
+                className="font-semibold text-[#446E0B] dark:text-[#82CB15] hover:underline"
+              >
+                Privacy Policy
+              </Link>{' '}
+              and{' '}
+              <Link
+                to="/terms"
+                className="font-semibold text-[#446E0B] dark:text-[#82CB15] hover:underline"
+              >
+                Terms of Service
+              </Link>
+              .
+            </span>
+          </label>
+        )}
 
         <button
           type="submit"
           disabled={submitting || googleLoading}
-          className="w-full h-11 inline-flex items-center justify-center gap-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 dark:bg-emerald-500 dark:hover:bg-emerald-400 text-white dark:text-zinc-950 text-sm font-semibold transition-colors cursor-pointer disabled:opacity-60"
+          className="w-full h-11 inline-flex items-center justify-center gap-2 rounded-lg bg-[#82CB15] hover:bg-[#75b812] text-[#080A09] text-sm font-semibold transition-colors cursor-pointer disabled:opacity-60"
         >
           {submitting ? (
             <Loader2 className="h-4 w-4 animate-spin" />
@@ -384,9 +577,9 @@ export function AuthCard({
         </button>
       </form>
 
-      <div className="flex items-center gap-2 text-xs text-zinc-500 dark:text-zinc-400 pt-1">
-        <ShieldCheck className="h-4 w-4 text-[#65a30d] dark:text-[#82cb15] shrink-0" />
-        <span>Bank-grade encryption &amp; private gym workspaces.</span>
+      <div className="flex items-center gap-2 text-xs text-[#525B55] dark:text-[#939D96] pt-1">
+        <ShieldCheck className="h-4 w-4 text-[#446E0B] dark:text-[#82CB15] shrink-0" />
+        <span>Isolated club workspaces &amp; direct bank UPI settlements.</span>
       </div>
     </div>
   );

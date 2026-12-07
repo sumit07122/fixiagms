@@ -1,6 +1,8 @@
-import { Printer, X } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { Printer, ReceiptText, X } from 'lucide-react';
 import type { Payment, Tenant } from '../../types/schema';
-import { calculateTaxBreakdown, normalizePaymentMethodLabel } from '../../utils/billing';
+import { normalizePaymentMethodLabel } from '../../utils/billing';
+import { computeGstTaxSplit } from '../../utils/gstReports';
 import { extractTimestampDate } from '../../utils/gymOperations';
 import { formatCurrency } from '../../utils/tenant';
 
@@ -15,12 +17,32 @@ export function PrintableInvoiceModal({
   tenant,
   onClose,
 }: PrintableInvoiceModalProps) {
+  const [thermalMode, setThermalMode] = useState(
+    () => tenant?.receiptPrintFormat === 'thermal_80mm',
+  );
+
+  useEffect(() => {
+    setThermalMode(tenant?.receiptPrintFormat === 'thermal_80mm');
+  }, [tenant?.receiptPrintFormat, payment?.id]);
+
   if (!payment) return null;
 
   const currency = payment.currency || tenant?.currency || 'INR';
-  const taxLabel = tenant?.taxLabel?.trim() || 'GST';
-  const taxRate = typeof tenant?.taxRate === 'number' ? tenant.taxRate : 0;
-  const breakdown = calculateTaxBreakdown(payment.amount, taxRate);
+  const taxLabel = payment.taxLabel?.trim() || tenant?.taxLabel?.trim() || 'GST';
+  const taxNumber =
+    payment.taxNumber !== undefined ? payment.taxNumber : (tenant?.taxNumber ?? null);
+  const taxRate =
+    typeof payment.taxRate === 'number'
+      ? payment.taxRate
+      : typeof tenant?.taxRate === 'number'
+        ? tenant.taxRate
+        : 0;
+
+  const gstSplit = computeGstTaxSplit({
+    amount: payment.amount,
+    taxRate,
+    clubStateCode: tenant?.stateCode,
+  });
 
   const paidDate =
     extractTimestampDate(payment.paidAt) ?? extractTimestampDate(payment.createdAt);
@@ -50,29 +72,54 @@ export function PrintableInvoiceModal({
           <h3 id="receipt-modal-title" className="text-base font-bold">
             Tax Invoice / Receipt
           </h3>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close receipt preview"
-            className="h-9 w-9 rounded-lg inline-flex items-center justify-center text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800 cursor-pointer"
-          >
-            <X className="h-4 w-4" />
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setThermalMode((prev) => !prev)}
+              className={[
+                'h-8 px-2.5 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer',
+                thermalMode
+                  ? 'border-[#82cb15] bg-[#82cb15]/15 text-[#4d7c0f] dark:text-[#82cb15]'
+                  : 'border-zinc-200 dark:border-zinc-700 text-zinc-600 dark:text-zinc-300',
+              ].join(' ')}
+            >
+              <ReceiptText className="h-3.5 w-3.5" />
+              {thermalMode ? '80mm Thermal' : 'A4 Invoice'}
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close receipt preview"
+              className="h-9 w-9 rounded-lg inline-flex items-center justify-center text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800 cursor-pointer"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
         </div>
 
-        <div className="p-6 overflow-y-auto bg-zinc-50 dark:bg-zinc-950/50">
+        <div className="p-6 overflow-y-auto bg-zinc-50 dark:bg-zinc-950/50 flex justify-center">
           <article
             id="printable-receipt"
-            className="rounded-xl border border-zinc-200 bg-white text-zinc-950 p-6 sm:p-8 space-y-6 shadow-xs"
+            className={[
+              'rounded-xl border border-zinc-200 bg-white text-zinc-950 shadow-xs transition-all',
+              thermalMode
+                ? 'w-[300px] p-4 space-y-4 font-mono text-xs'
+                : 'w-full p-6 sm:p-8 space-y-6',
+            ].join(' ')}
           >
             {/* Brand Header */}
-            <header className="flex flex-col sm:flex-row sm:items-start justify-between gap-4 border-b border-zinc-200 pb-5">
+            <header
+              className={[
+                'flex justify-between gap-4 border-b border-zinc-200 pb-4',
+                thermalMode ? 'flex-col text-center' : 'flex-col sm:flex-row sm:items-start',
+              ].join(' ')}
+            >
               <div className="space-y-1">
-                <p className="text-lg font-bold tracking-tight">
+                <p className={thermalMode ? 'text-base font-bold' : 'text-lg font-bold tracking-tight'}>
                   {tenant?.name || 'Fixia GMS'}
                 </p>
                 {(tenant?.address || tenant?.city) && (
-                  <p className="text-xs text-zinc-600 max-w-xs leading-relaxed">
+                  <p className="text-xs text-zinc-600 leading-relaxed">
                     {[
                       tenant?.address,
                       tenant?.city &&
@@ -89,16 +136,19 @@ export function PrintableInvoiceModal({
                     Ph: {tenant.phone}
                   </p>
                 )}
-                {tenant?.taxNumber && (
-                  <p className="text-xs font-mono font-semibold text-zinc-800 pt-0.5">
-                    {taxLabel}IN: {tenant.taxNumber}
+                {taxNumber && (
+                  <p
+                    data-testid="receipt-tax-number"
+                    className="text-xs font-mono font-semibold text-zinc-800 pt-0.5"
+                  >
+                    {taxLabel}IN: {taxNumber}
                   </p>
                 )}
               </div>
 
-              <div className="sm:text-right space-y-1 shrink-0">
+              <div className={thermalMode ? 'space-y-0.5' : 'sm:text-right space-y-1 shrink-0'}>
                 <p className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
-                  {breakdown.taxRate > 0 ? `${taxLabel} Invoice` : 'Payment Receipt'}
+                  {gstSplit.taxRate > 0 ? `${taxLabel} Invoice` : 'Payment Receipt'}
                 </p>
                 <p
                   data-testid="receipt-invoice-no"
@@ -129,38 +179,55 @@ export function PrintableInvoiceModal({
             </section>
 
             {/* Line Item */}
-            <section className="border-t border-b border-zinc-200 py-4 space-y-2">
+            <section className="border-t border-b border-zinc-200 py-3.5 space-y-2">
               <div className="flex items-center justify-between text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
                 <span>Description</span>
-                <span>Amount</span>
+                <span>Taxable</span>
               </div>
               <div className="flex items-baseline justify-between gap-4 text-sm pt-1">
                 <span className="font-medium text-zinc-900">
                   {payment.planName || 'Gym Membership Fee'}
                 </span>
                 <span className="font-mono font-semibold tabular-nums shrink-0">
-                  {formatCurrency(breakdown.subtotal, currency)}
+                  {formatCurrency(gstSplit.subtotal, currency)}
                 </span>
               </div>
             </section>
 
-            {/* Totals Breakdown */}
-            <section className="space-y-2 text-xs">
+            {/* Totals Breakdown with CGST / SGST */}
+            <section className="space-y-1.5 text-xs">
               <div className="flex items-center justify-between text-zinc-600">
-                <span>Subtotal</span>
+                <span>Taxable Subtotal</span>
                 <span className="font-mono tabular-nums">
-                  {formatCurrency(breakdown.subtotal, currency)}
+                  {formatCurrency(gstSplit.subtotal, currency)}
                 </span>
               </div>
 
-              <div className="flex items-center justify-between text-zinc-600">
-                <span>
-                  {taxLabel} ({breakdown.taxRate}%)
-                </span>
-                <span className="font-mono tabular-nums">
-                  {formatCurrency(breakdown.taxAmount, currency)}
-                </span>
-              </div>
+              {gstSplit.taxRate > 0 && gstSplit.supplyType === 'intra_state' ? (
+                <>
+                  <div className="flex items-center justify-between text-zinc-600">
+                    <span>CGST ({(gstSplit.taxRate / 2).toFixed(1)}%)</span>
+                    <span className="font-mono tabular-nums">
+                      {formatCurrency(gstSplit.cgst, currency)}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between text-zinc-600">
+                    <span>SGST ({(gstSplit.taxRate / 2).toFixed(1)}%)</span>
+                    <span className="font-mono tabular-nums">
+                      {formatCurrency(gstSplit.sgst, currency)}
+                    </span>
+                  </div>
+                </>
+              ) : (
+                <div className="flex items-center justify-between text-zinc-600">
+                  <span>
+                    {taxLabel} ({gstSplit.taxRate}%)
+                  </span>
+                  <span className="font-mono tabular-nums">
+                    {formatCurrency(gstSplit.taxAmount, currency)}
+                  </span>
+                </div>
+              )}
 
               <div className="pt-2.5 border-t border-zinc-200 flex items-center justify-between text-sm font-bold text-zinc-950">
                 <span>Grand Total</span>
@@ -168,7 +235,7 @@ export function PrintableInvoiceModal({
                   data-testid="receipt-grand-total"
                   className="font-mono text-base tabular-nums"
                 >
-                  {formatCurrency(breakdown.grandTotal, currency)}
+                  {formatCurrency(gstSplit.total, currency)}
                 </span>
               </div>
             </section>

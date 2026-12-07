@@ -1,15 +1,24 @@
-import { lazy, Suspense } from 'react';
+import { lazy, Suspense, useEffect } from 'react';
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { Loader2 } from 'lucide-react';
-import { ErrorBoundary } from './components/ErrorBoundary';
+import { ErrorBoundary, RouteErrorBoundary } from './components/ErrorBoundary';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { ThemeProvider } from './context/ThemeContext';
+import { ToastProvider } from './components/ui/ToastProvider';
+import { PWAStatusProvider } from './components/pwa/PWAStatusProvider';
 import { MarketingLayout } from './components/marketing/MarketingLayout';
 import { HomePage } from './pages/marketing/HomePage';
-import { getDefaultRouteForRole, isTenantAccessBlocked } from './utils/tenant';
+import { getDefaultRouteForRole, getTenantWorkspaceMode } from './utils/tenant';
+import { setObservabilityUserContext } from './lib/observability';
 
 const AuthPage = lazy(() =>
   import('./pages/auth/AuthPage').then((m) => ({ default: m.AuthPage })),
+);
+const VerifyEmailPage = lazy(() =>
+  import('./pages/auth/VerifyEmailPage').then((m) => ({ default: m.VerifyEmailPage })),
+);
+const DevKitPage = lazy(() =>
+  import('./pages/dev/DevKitPage').then((m) => ({ default: m.DevKitPage })),
 );
 const FeaturesPage = lazy(() =>
   import('./pages/marketing/FeaturesPage').then((m) => ({ default: m.FeaturesPage })),
@@ -25,6 +34,9 @@ const FaqPage = lazy(() =>
 );
 const ContactPage = lazy(() =>
   import('./pages/marketing/ContactPage').then((m) => ({ default: m.ContactPage })),
+);
+const PublicClubPage = lazy(() =>
+  import('./pages/marketing/PublicClubPage').then((m) => ({ default: m.PublicClubPage })),
 );
 const TermsPage = lazy(() =>
   import('./pages/marketing/LegalPages').then((m) => ({ default: m.TermsPage })),
@@ -51,6 +63,16 @@ const SuperAdminOverview = lazy(() =>
 const SuperAdminTenants = lazy(() =>
   import('./pages/super-admin/SuperAdminTenants').then((m) => ({ default: m.SuperAdminTenants })),
 );
+const SuperAdminTenantDetailPage = lazy(() =>
+  import('./pages/super-admin/SuperAdminTenantDetailPage').then((m) => ({
+    default: m.SuperAdminTenantDetailPage,
+  })),
+);
+const SuperAdminAuditLogPage = lazy(() =>
+  import('./pages/super-admin/SuperAdminAuditLogPage').then((m) => ({
+    default: m.SuperAdminAuditLogPage,
+  })),
+);
 const SuperAdminBilling = lazy(() =>
   import('./pages/super-admin/SuperAdminBilling').then((m) => ({ default: m.SuperAdminBilling })),
 );
@@ -70,11 +92,20 @@ const PlansPage = lazy(() =>
 const MembersPage = lazy(() =>
   import('./pages/owner/MembersPage').then((m) => ({ default: m.MembersPage })),
 );
+const MemberDetailPage = lazy(() =>
+  import('./pages/owner/MemberDetailPage').then((m) => ({ default: m.MemberDetailPage })),
+);
 const AttendancePage = lazy(() =>
   import('./pages/owner/AttendancePage').then((m) => ({ default: m.AttendancePage })),
 );
 const PaymentsPage = lazy(() =>
   import('./pages/owner/PaymentsPage').then((m) => ({ default: m.PaymentsPage })),
+);
+const OwnerFinancePage = lazy(() =>
+  import('./pages/owner/OwnerFinancePage').then((m) => ({ default: m.OwnerFinancePage })),
+);
+const OwnerOperationsPage = lazy(() =>
+  import('./pages/owner/OwnerOperationsPage').then((m) => ({ default: m.OwnerOperationsPage })),
 );
 const LeadsPage = lazy(() =>
   import('./pages/owner/LeadsPage').then((m) => ({ default: m.LeadsPage })),
@@ -87,6 +118,9 @@ const ClassesPage = lazy(() =>
 );
 const SubscriptionPage = lazy(() =>
   import('./pages/owner/SubscriptionPage').then((m) => ({ default: m.SubscriptionPage })),
+);
+const OwnerStorePage = lazy(() =>
+  import('./pages/owner/OwnerStorePage').then((m) => ({ default: m.OwnerStorePage })),
 );
 
 const TrainerLayout = lazy(() =>
@@ -123,11 +157,17 @@ const MemberPlansPage = lazy(() =>
 const MemberProfilePage = lazy(() =>
   import('./pages/member/MemberPages').then((m) => ({ default: m.MemberProfilePage })),
 );
+const MemberNutritionPage = lazy(() =>
+  import('./pages/member/MemberNutritionPage').then((m) => ({ default: m.MemberNutritionPage })),
+);
+const MemberStorePage = lazy(() =>
+  import('./pages/member/MemberStorePage').then((m) => ({ default: m.MemberStorePage })),
+);
 
 function RouteFallback() {
   return (
-    <div className="min-h-screen flex items-center justify-center bg-[#f8fafc] dark:bg-[#0a0c10] text-zinc-700 dark:text-zinc-300">
-      <div className="flex items-center gap-2.5 text-sm font-medium">
+    <div className="min-h-screen flex items-center justify-center bg-zinc-50 dark:bg-zinc-950 text-zinc-600 dark:text-zinc-400">
+      <div className="rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#12151c] px-5 py-3.5 flex items-center gap-3 text-sm font-medium">
         <Loader2 className="h-4 w-4 animate-spin text-[#82cb15]" />
         <span>Loading Fixia GMS...</span>
       </div>
@@ -146,47 +186,90 @@ const PUBLIC_MARKETING_PATHS = new Set([
   '/terms',
   '/privacy',
   '/refund-policy',
+  '/verify-email',
+  ...(import.meta.env.DEV ? ['/dev/kit'] : []),
 ]);
 
 function AppRoutes() {
-  const { pathname } = useLocation();
+  const { pathname, search } = useLocation();
   const {
     firebaseUser,
     tenant,
     role,
+    inspectTenantId,
     loading,
     needsOnboarding,
     needsEmailVerification,
     isDevPreviewSession,
   } = useAuth();
 
+  useEffect(() => {
+    const params = new URLSearchParams(search);
+    const claim = params.get('claim')?.trim();
+    if (claim && typeof window !== 'undefined') {
+      sessionStorage.setItem('fixia_pending_claim_code', claim.toUpperCase());
+    }
+  }, [search]);
+
+  useEffect(() => {
+    if (firebaseUser) {
+      setObservabilityUserContext({
+        uid: firebaseUser.uid,
+        role,
+        tenantId: tenant?.id ?? null,
+      });
+    } else {
+      setObservabilityUserContext(null);
+    }
+  }, [firebaseUser, role, tenant?.id]);
+
   const normalizedPath = pathname.length > 1 ? pathname.replace(/\/+$/, '') : pathname;
-  const isPublicMarketingRoute = PUBLIC_MARKETING_PATHS.has(normalizedPath);
+  const isPublicMarketingRoute =
+    PUBLIC_MARKETING_PATHS.has(normalizedPath) || normalizedPath.startsWith('/club/');
 
   if (loading && (!isPublicMarketingRoute || Boolean(firebaseUser) || isDevPreviewSession)) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-zinc-50 dark:bg-zinc-950 text-zinc-700 dark:text-zinc-300">
-        <div className="flex items-center gap-2.5 text-sm font-medium">
-          <Loader2 className="h-4 w-4 animate-spin text-emerald-600 dark:text-lime-400" />
+      <div className="min-h-screen flex items-center justify-center bg-[#EEF2EF] dark:bg-[#080B0A] text-[#525E56] dark:text-[#9AA39C]">
+        <div className="glass-chrome rounded-2xl px-5 py-3.5 flex items-center gap-3 text-sm font-medium">
+          <Loader2 className="h-4 w-4 animate-spin text-[#82CB15]" />
           <span>Loading workspace...</span>
         </div>
       </div>
     );
   }
 
-  // Unauthenticated or awaiting email verification
   if ((!firebaseUser && !isDevPreviewSession) || needsEmailVerification) {
     if (needsEmailVerification) {
       return (
         <Routes>
-          <Route path="*" element={<AuthPage />} />
+          <Route element={<MarketingLayout />}>
+            <Route path="/contact" element={<ContactPage />} />
+            <Route path="/terms" element={<TermsPage />} />
+            <Route path="/privacy" element={<PrivacyPage />} />
+            <Route path="/refund-policy" element={<RefundPolicyPage />} />
+          </Route>
+          <Route path="/club/:slug" element={<PublicClubPage />} />
+          {import.meta.env.DEV && <Route path="/dev/kit" element={<DevKitPage />} />}
+          <Route path="/verify-email" element={<VerifyEmailPage />} />
+          <Route path="*" element={<VerifyEmailPage />} />
         </Routes>
       );
     }
 
+    const claimParam = new URLSearchParams(search).get('claim');
+    const loginRedirectTarget = claimParam
+      ? `/login?claim=${encodeURIComponent(claimParam)}`
+      : '/login';
+
     return (
       <Routes>
-        <Route element={<MarketingLayout />}>
+        <Route
+          element={
+            <RouteErrorBoundary scope="Marketing & Legal" safeRoute="/" safeLabel="Home">
+              <MarketingLayout />
+            </RouteErrorBoundary>
+          }
+        >
           <Route path="/" element={<HomePage />} />
           <Route path="/features" element={<FeaturesPage />} />
           <Route path="/for-gyms" element={<PortalsPage />} />
@@ -198,67 +281,162 @@ function AppRoutes() {
           <Route path="/privacy" element={<PrivacyPage />} />
           <Route path="/refund-policy" element={<RefundPolicyPage />} />
         </Route>
-        <Route path="/login" element={<AuthPage initialMode="signin" />} />
-        <Route path="/signup" element={<AuthPage initialMode="signup" />} />
-        <Route path="/owner/*" element={<Navigate to="/login" replace />} />
-        <Route path="/trainer/*" element={<Navigate to="/login" replace />} />
-        <Route path="/member/*" element={<Navigate to="/login" replace />} />
-        <Route path="/super-admin/*" element={<Navigate to="/login" replace />} />
-        <Route path="/onboarding" element={<Navigate to="/login" replace />} />
+        <Route
+          path="/club/:slug"
+          element={
+            <RouteErrorBoundary scope="Club Microsite" safeRoute="/" safeLabel="Home">
+              <PublicClubPage />
+            </RouteErrorBoundary>
+          }
+        />
+        <Route
+          path="/login"
+          element={
+            <RouteErrorBoundary scope="Sign In" safeRoute="/" safeLabel="Home">
+              <AuthPage initialMode="signin" />
+            </RouteErrorBoundary>
+          }
+        />
+        <Route
+          path="/signup"
+          element={
+            <RouteErrorBoundary scope="Sign Up" safeRoute="/" safeLabel="Home">
+              <AuthPage initialMode="signup" />
+            </RouteErrorBoundary>
+          }
+        />
+        <Route path="/verify-email" element={<VerifyEmailPage />} />
+        {import.meta.env.DEV && <Route path="/dev/kit" element={<DevKitPage />} />}
+        <Route path="/owner/*" element={<Navigate to={loginRedirectTarget} replace />} />
+        <Route path="/trainer/*" element={<Navigate to={loginRedirectTarget} replace />} />
+        <Route path="/member/*" element={<Navigate to={loginRedirectTarget} replace />} />
+        <Route path="/super-admin/*" element={<Navigate to={loginRedirectTarget} replace />} />
+        <Route path="/onboarding" element={<Navigate to={loginRedirectTarget} replace />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
     );
   }
 
-  // First-time user without a Firestore users/{uid} document
   if (needsOnboarding || !role) {
     return (
       <Routes>
+        <Route element={<MarketingLayout />}>
+          <Route path="/contact" element={<ContactPage />} />
+          <Route path="/terms" element={<TermsPage />} />
+          <Route path="/privacy" element={<PrivacyPage />} />
+          <Route path="/refund-policy" element={<RefundPolicyPage />} />
+        </Route>
+        <Route path="/club/:slug" element={<PublicClubPage />} />
         <Route path="*" element={<OnboardingPage />} />
       </Routes>
     );
   }
 
-  // Enforce subscription / suspension lockout for all gym roles except Super Admin
-  if (role !== 'super_admin' && isTenantAccessBlocked(tenant).blocked) {
+  const workspaceMode = getTenantWorkspaceMode(tenant);
+  if (
+    role !== 'super_admin' &&
+    (workspaceMode === 'suspended' || workspaceMode === 'subscription_blocked')
+  ) {
     return (
       <Routes>
+        <Route element={<MarketingLayout />}>
+          <Route path="/contact" element={<ContactPage />} />
+          <Route path="/terms" element={<TermsPage />} />
+          <Route path="/privacy" element={<PrivacyPage />} />
+          <Route path="/refund-policy" element={<RefundPolicyPage />} />
+        </Route>
+        <Route path="/club/:slug" element={<PublicClubPage />} />
         <Route path="*" element={<SuspendedScreen />} />
       </Routes>
     );
   }
 
+  const canAccessOwnerPortal =
+    role === 'owner' ||
+    role === 'manager' ||
+    role === 'receptionist' ||
+    (role === 'super_admin' && Boolean(inspectTenantId));
+
   const defaultRoute = getDefaultRouteForRole(role);
 
   return (
     <Routes>
+      <Route element={<MarketingLayout />}>
+        <Route path="/contact" element={<ContactPage />} />
+        <Route path="/terms" element={<TermsPage />} />
+        <Route path="/privacy" element={<PrivacyPage />} />
+        <Route path="/refund-policy" element={<RefundPolicyPage />} />
+      </Route>
+      <Route path="/club/:slug" element={<PublicClubPage />} />
+      <Route path="/verify-email" element={<VerifyEmailPage />} />
+      {import.meta.env.DEV && <Route path="/dev/kit" element={<DevKitPage />} />}
+
       {role === 'super_admin' && (
-        <Route path="/super-admin" element={<SuperAdminLayout />}>
+        <Route
+          path="/super-admin"
+          element={
+            <RouteErrorBoundary
+              scope="Super Admin Portal"
+              safeRoute="/super-admin/overview"
+              safeLabel="Admin Overview"
+            >
+              <SuperAdminLayout />
+            </RouteErrorBoundary>
+          }
+        >
           <Route index element={<Navigate to="/super-admin/overview" replace />} />
           <Route path="overview" element={<SuperAdminOverview />} />
           <Route path="tenants" element={<SuperAdminTenants />} />
+          <Route path="tenants/:id" element={<SuperAdminTenantDetailPage />} />
           <Route path="billing" element={<SuperAdminBilling />} />
+          <Route path="audit-log" element={<SuperAdminAuditLogPage />} />
           <Route path="settings" element={<SuperAdminSettings />} />
         </Route>
       )}
 
-      {role === 'owner' && (
-        <Route path="/owner" element={<OwnerLayout />}>
+      {canAccessOwnerPortal && (
+        <Route
+          path="/owner"
+          element={
+            <RouteErrorBoundary
+              scope="Gym Owner Portal"
+              safeRoute="/owner/dashboard"
+              safeLabel="Dashboard"
+            >
+              <OwnerLayout />
+            </RouteErrorBoundary>
+          }
+        >
           <Route index element={<Navigate to="/owner/dashboard" replace />} />
           <Route path="dashboard" element={<DashboardPage />} />
           <Route path="members" element={<MembersPage />} />
+          <Route path="members/:id" element={<MemberDetailPage />} />
           <Route path="classes" element={<ClassesPage />} />
           <Route path="plans" element={<PlansPage />} />
           <Route path="attendance" element={<AttendancePage />} />
           <Route path="payments" element={<PaymentsPage />} />
+          <Route path="finance" element={<OwnerFinancePage />} />
+          <Route path="operations" element={<OwnerOperationsPage />} />
           <Route path="leads" element={<LeadsPage />} />
+          <Route path="store" element={<OwnerStorePage />} />
           <Route path="subscription" element={<SubscriptionPage />} />
           <Route path="settings" element={<SettingsPage />} />
         </Route>
       )}
 
       {role === 'trainer' && (
-        <Route path="/trainer" element={<TrainerLayout />}>
+        <Route
+          path="/trainer"
+          element={
+            <RouteErrorBoundary
+              scope="Trainer Portal"
+              safeRoute="/trainer/sessions"
+              safeLabel="Sessions"
+            >
+              <TrainerLayout />
+            </RouteErrorBoundary>
+          }
+        >
           <Route index element={<Navigate to="/trainer/sessions" replace />} />
           <Route path="clients" element={<ClientsPage />} />
           <Route path="sessions" element={<TrainerSessionsPage />} />
@@ -268,11 +446,25 @@ function AppRoutes() {
       )}
 
       {role === 'member' && (
-        <Route path="/member" element={<MemberLayout />}>
+        <Route
+          path="/member"
+          element={
+            <RouteErrorBoundary
+              scope="Member Portal"
+              safeRoute="/member/pass"
+              safeLabel="My Pass"
+            >
+              <MemberLayout />
+            </RouteErrorBoundary>
+          }
+        >
           <Route index element={<Navigate to="/member/pass" replace />} />
           <Route path="pass" element={<MemberPassPage />} />
           <Route path="classes" element={<MemberClassesPage />} />
           <Route path="workouts" element={<WorkoutsPage />} />
+          <Route path="muscles" element={<WorkoutsPage initialSection="muscles" />} />
+          <Route path="nutrition" element={<MemberNutritionPage />} />
+          <Route path="store" element={<MemberStorePage />} />
           <Route path="plans" element={<MemberPlansPage />} />
           <Route path="profile" element={<MemberProfilePage />} />
         </Route>
@@ -287,13 +479,17 @@ export default function App() {
   return (
     <ErrorBoundary>
       <ThemeProvider>
-        <BrowserRouter>
-          <AuthProvider>
-            <Suspense fallback={<RouteFallback />}>
-              <AppRoutes />
-            </Suspense>
-          </AuthProvider>
-        </BrowserRouter>
+        <ToastProvider>
+          <PWAStatusProvider>
+            <BrowserRouter>
+              <AuthProvider>
+                <Suspense fallback={<RouteFallback />}>
+                  <AppRoutes />
+                </Suspense>
+              </AuthProvider>
+            </BrowserRouter>
+          </PWAStatusProvider>
+        </ToastProvider>
       </ThemeProvider>
     </ErrorBoundary>
   );
