@@ -31,6 +31,7 @@ import {
 } from 'firebase/firestore';
 import { DesktopShell, type DesktopNavItem, type ShellQuickAction } from '../../layouts/DesktopShell';
 import { useAuth } from '../../context/AuthContext';
+import { useToast } from '../../components/ui/ToastProvider';
 import { db, handleFirestoreError, OperationType } from '../../lib/firebase';
 import {
   buildOwnerCommandEntries,
@@ -86,6 +87,11 @@ import {
   generateInvoiceNumber,
   normalizeEmail,
 } from '../../utils/gymOperations';
+import {
+  buildOwnerDemoSeedDocs,
+  buildPhoneLookupKey,
+  computePaymentTaxSnapshot,
+} from '../../utils/ownerDeskHelpers';
 import type { ModalPaymentMethod } from '../../components/owner/RenewMembershipModal';
 
 export interface SavePlanInput {
@@ -293,19 +299,23 @@ export interface OwnerOutletContext {
     maxAttempts: number;
     lockoutMinutes: number;
   }>;
+  seedOwnerDemoData: () => Promise<void>;
 }
 
-const OWNER_NAV: DesktopNavItem[] = [
-  { to: '/owner/dashboard', label: 'Dashboard', icon: LayoutDashboard },
+const OWNER_CORE_NAV: DesktopNavItem[] = [
+  { to: '/owner/dashboard', label: "Today's Desk", shortLabel: 'Home', icon: LayoutDashboard },
   { to: '/owner/members', label: 'Members', icon: Users },
   { to: '/owner/attendance', label: 'Attendance', icon: CalendarCheck2 },
+  { to: '/owner/payments', label: 'Payments', icon: CreditCard },
+  { to: '/owner/plans', label: 'Plans', icon: Layers },
+  { to: '/owner/leads', label: 'Leads & Trials', shortLabel: 'Leads', icon: UserPlus },
+];
+
+const OWNER_MORE_NAV: DesktopNavItem[] = [
   { to: '/owner/classes', label: 'Classes', icon: CalendarClock },
   { to: '/owner/store', label: 'Gym Store', icon: ShoppingBag },
-  { to: '/owner/plans', label: 'Plans', icon: Layers },
-  { to: '/owner/payments', label: 'Payments', icon: CreditCard },
   { to: '/owner/finance', label: 'Finance & POS', icon: IndianRupee },
   { to: '/owner/operations', label: 'Operations', icon: Wrench },
-  { to: '/owner/leads', label: 'Leads', icon: UserPlus },
   { to: '/owner/subscription', label: 'Subscription', icon: WalletCards },
   { to: '/owner/settings', label: 'Settings', icon: Settings },
 ];
@@ -511,6 +521,7 @@ function buildDevPreviewSeeds(tenantId: string, currency: CurrencyCode): {
 export function OwnerLayout() {
   const {
     firebaseUser,
+    profile,
     tenant,
     tenantId,
     realRole,
@@ -520,6 +531,7 @@ export function OwnerLayout() {
     isInspectReadOnly,
     patchDevPreviewTenant,
   } = useAuth();
+  const toast = useToast();
 
   const [plans, setPlans] = useState<Plan[]>([]);
   const [members, setMembers] = useState<Member[]>([]);
@@ -565,16 +577,26 @@ export function OwnerLayout() {
     realRole === 'super_admin' ||
     (Boolean(firebaseUser?.uid) && tenant?.ownerUid === firebaseUser?.uid);
 
-  const filteredNavItems = useMemo(() => {
-    if (realRole === 'receptionist') {
-      const hidden = new Set(['/owner/payments', '/owner/finance', '/owner/settings', '/owner/subscription']);
-      return OWNER_NAV.filter((item) => !hidden.has(item.to));
-    }
-    if (realRole === 'manager') {
-      return OWNER_NAV.filter((item) => item.to !== '/owner/subscription');
-    }
-    return OWNER_NAV;
-  }, [realRole]);
+  const filterByRole = useCallback(
+    (items: DesktopNavItem[]) => {
+      if (realRole === 'receptionist') {
+        const hidden = new Set(['/owner/payments', '/owner/finance', '/owner/settings', '/owner/subscription']);
+        return items.filter((item) => !hidden.has(item.to));
+      }
+      if (realRole === 'manager') {
+        return items.filter((item) => item.to !== '/owner/subscription');
+      }
+      return items;
+    },
+    [realRole],
+  );
+
+  const filteredCoreNavItems = useMemo(() => filterByRole(OWNER_CORE_NAV), [filterByRole]);
+  const filteredMoreNavItems = useMemo(() => filterByRole(OWNER_MORE_NAV), [filterByRole]);
+  const filteredNavItems = useMemo(
+    () => [...filteredCoreNavItems, ...filteredMoreNavItems],
+    [filteredCoreNavItems, filteredMoreNavItems],
+  );
 
   useEffect(() => {
     if (isDevPreviewSession && tenantId) {
@@ -1009,42 +1031,72 @@ export function OwnerLayout() {
         throw new Error('Authentication required to enroll members.');
       }
 
-      const token = await firebaseUser.getIdToken();
-      const res = await fetch('/api/owner/members/enroll', {
-        method: 'POST',
-        headers: buildAuthHeaders(token),
-        body: JSON.stringify({
-          name: cleanName,
-          email: cleanEmail || '',
-          phone: cleanPhone,
-          planId: input.plan.id,
-          paymentMethod: input.paymentMethod,
-          startDate,
-        }),
+      const memberRef = doc(collection(db, 'tenants', tenantId, 'members'));
+      const payRef = doc(collection(db, 'tenants', tenantId, 'payments'));
+      const tax = computePaymentTaxSnapshot(input.plan.price, tenant);
+      const verifierName = profile?.name || firebaseUser.displayName || 'Gym Staff';
+
+      const batch = writeBatch(db);
+      batch.set(memberRef, {
+        tenantId,
+        uid: null,
+        name: cleanName,
+        email: cleanEmail,
+        phone: cleanPhone || null,
+        planId: input.plan.id,
+        planName: input.plan.name.slice(0, 100),
+        status,
+        startDate,
+        expiryDate,
+        lastReminderSentAt: null,
+        createdAt: serverTimestamp(),
       });
-      const data = (await res.json().catch(() => ({}))) as {
-        error?: string;
-        memberId?: string;
-        expiryDate?: string;
-      };
-      if (!res.ok || !data.memberId) {
-        throw new Error(data.error || 'Could not enroll member on server.');
+
+      batch.set(payRef, {
+        tenantId,
+        memberId: memberRef.id,
+        memberName: cleanName,
+        planId: input.plan.id,
+        planName: input.plan.name.slice(0, 100),
+        amount: input.plan.price,
+        currency,
+        method: input.paymentMethod,
+        status: 'paid',
+        paidAt: nowIso,
+        invoiceNo,
+        ...tax,
+        verifiedBy: firebaseUser.uid,
+        verifiedByEmail: firebaseUser.email ?? null,
+        verifiedByName: verifierName.slice(0, 120),
+        verifiedAt: nowIso,
+        verifiedAmount: input.plan.price,
+        createdAt: serverTimestamp(),
+      });
+
+      const phoneLookupKey = buildPhoneLookupKey(cleanPhone);
+      if (phoneLookupKey) {
+        batch.set(doc(db, 'tenants', tenantId, 'memberLookups', phoneLookupKey), {
+          tenantId,
+          memberId: memberRef.id,
+          createdAt: serverTimestamp(),
+        });
       }
 
       if (input.sourceLeadId) {
-        try {
-          await updateDoc(doc(db, 'tenants', tenantId, 'leads', input.sourceLeadId), {
-            status: 'Converted',
-            convertedMemberId: data.memberId,
-          });
-        } catch {
-          // Non-fatal lead tag update
-        }
+        batch.update(doc(db, 'tenants', tenantId, 'leads', input.sourceLeadId), {
+          status: 'Converted',
+          convertedMemberId: memberRef.id,
+        });
       }
 
-      const finalExpiry = data.expiryDate || expiryDate;
+      try {
+        await batch.commit();
+      } catch (err) {
+        handleFirestoreError(err, OperationType.CREATE, `tenants/${tenantId}/members`);
+      }
+
       return {
-        id: data.memberId,
+        id: memberRef.id,
         tenantId,
         uid: null,
         name: cleanName,
@@ -1052,14 +1104,14 @@ export function OwnerLayout() {
         phone: cleanPhone || null,
         planId: input.plan.id,
         planName: input.plan.name,
-        status: computeMemberValidity(finalExpiry).category,
+        status,
         startDate,
-        expiryDate: finalExpiry,
+        expiryDate,
         lastReminderSentAt: null,
         createdAt: nowIso,
       };
     },
-    [tenantId, tenant, members, currency, isDevPreviewSession, firebaseUser],
+    [tenantId, tenant, members, currency, isDevPreviewSession, firebaseUser, profile?.name, assertWorkspaceWritable],
   );
 
   const updateMember = useCallback(
@@ -1097,19 +1149,28 @@ export function OwnerLayout() {
         return;
       }
 
+      const memberPath = `tenants/${tenantId}/members/${input.memberId}`;
       const memberRef = doc(db, 'tenants', tenantId, 'members', input.memberId);
-      await updateDoc(memberRef, {
-        name: cleanName,
-        phone: cleanPhone,
-        email: cleanEmail,
-        planId: input.planId,
-        planName: input.planName,
-        startDate: input.startDate,
-        expiryDate: input.expiryDate,
-        status: nextStatus,
-      });
+      try {
+        await updateDoc(memberRef, {
+          name: cleanName,
+          phone: cleanPhone,
+          email: cleanEmail,
+          planId: input.planId,
+          planName: input.planName.slice(0, 100),
+          startDate: input.startDate,
+          expiryDate: input.expiryDate,
+          status: nextStatus,
+          ...(input.address !== undefined ? { address: input.address?.slice(0, 240) || null } : {}),
+          ...(input.emergencyContact !== undefined
+            ? { emergencyContact: input.emergencyContact?.slice(0, 120) || null }
+            : {}),
+        });
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, memberPath);
+      }
     },
-    [tenantId, tenant, isDevPreviewSession],
+    [tenantId, isDevPreviewSession, assertWorkspaceWritable],
   );
 
   const freezeMember = useCallback(
@@ -1120,9 +1181,12 @@ export function OwnerLayout() {
       if (!target) throw new Error('Member not found.');
 
       const safeDays = Math.max(1, Math.min(90, Math.round(days)));
+      const todayIso = formatLocalDateIso();
+      const nextExpiry = shiftExpiryByFreezeDays(target.expiryDate, safeDays);
+      const freezeUntil = addDaysToIsoDate(todayIso, safeDays);
+      const cleanReason = reason.trim().slice(0, 300) || 'Member vacation freeze';
+
       if (isDevPreviewSession) {
-        const nextExpiry = shiftExpiryByFreezeDays(target.expiryDate, safeDays);
-        const freezeUntil = addDaysToIsoDate(formatLocalDateIso(), safeDays);
         setMembers((prev) =>
           prev.map((m) =>
             m.id === memberId
@@ -1140,31 +1204,7 @@ export function OwnerLayout() {
       }
 
       if (!firebaseUser) throw new Error('Sign in required.');
-      const freezePayload = {
-        memberId,
-        days: safeDays,
-        reason: reason.trim() || 'Member vacation freeze',
-      };
-      try {
-        const token = await firebaseUser.getIdToken();
-        const res = await fetch('/api/members/freeze', {
-          method: 'POST',
-          headers: buildAuthHeaders(token),
-          body: JSON.stringify(freezePayload),
-        });
-        if (res.ok) return;
-        const data = (await res.json().catch(() => ({}))) as { error?: string };
-        if (res.status < 500 && res.status !== 404) {
-          throw new Error(data.error || 'Could not freeze membership.');
-        }
-      } catch (err) {
-        if (err instanceof Error && !(err instanceof TypeError)) {
-          throw err;
-        }
-      }
 
-      const nextExpiry = shiftExpiryByFreezeDays(target.expiryDate, safeDays);
-      const freezeUntil = addDaysToIsoDate(formatLocalDateIso(), safeDays);
       const batch = writeBatch(db);
       batch.update(doc(db, 'tenants', tenantId, 'members', memberId), {
         status: 'paused',
@@ -1176,18 +1216,24 @@ export function OwnerLayout() {
       batch.set(reqRef, {
         tenantId,
         memberId,
-        memberName: target.name,
+        memberName: target.name.slice(0, 120),
         days: safeDays,
-        reason: freezePayload.reason,
+        reason: cleanReason,
+        startDate: todayIso,
+        endDate: freezeUntil,
         previousExpiryDate: target.expiryDate,
         nextExpiryDate: nextExpiry,
         status: 'approved',
         requestedByUid: firebaseUser.uid,
         createdAt: serverTimestamp(),
       });
-      await batch.commit();
+      try {
+        await batch.commit();
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, `tenants/${tenantId}/members/${memberId}`);
+      }
     },
-    [tenantId, members, firebaseUser, isDevPreviewSession],
+    [tenantId, members, firebaseUser, isDevPreviewSession, assertWorkspaceWritable],
   );
 
   const renewMember = useCallback(
@@ -1237,34 +1283,56 @@ export function OwnerLayout() {
         throw new Error('Authentication required to renew memberships.');
       }
 
-      const token = await firebaseUser.getIdToken();
-      const res = await fetch('/api/owner/members/renew', {
-        method: 'POST',
-        headers: buildAuthHeaders(token),
-        body: JSON.stringify({
-          memberId: input.member.id,
-          planId: input.plan.id,
-          paymentMethod: input.paymentMethod,
-        }),
+      const tax = computePaymentTaxSnapshot(input.plan.price, tenant);
+      const verifierName = profile?.name || firebaseUser.displayName || 'Gym Staff';
+      const batch = writeBatch(db);
+      batch.update(doc(db, 'tenants', tenantId, 'members', input.member.id), {
+        planId: input.plan.id,
+        planName: input.plan.name.slice(0, 100),
+        expiryDate: nextExpiryDate,
+        status: nextStatus,
       });
-      const data = (await res.json().catch(() => ({}))) as {
-        error?: string;
-        expiryDate?: string;
-      };
-      if (!res.ok) {
-        throw new Error(data.error || 'Could not renew membership on server.');
+      const payRef = doc(collection(db, 'tenants', tenantId, 'payments'));
+      batch.set(payRef, {
+        tenantId,
+        memberId: input.member.id,
+        memberName: input.member.name.slice(0, 120),
+        planId: input.plan.id,
+        planName: input.plan.name.slice(0, 100),
+        amount: input.plan.price,
+        currency,
+        method: input.paymentMethod,
+        status: 'paid',
+        paidAt: nowIso,
+        invoiceNo,
+        ...tax,
+        verifiedBy: firebaseUser.uid,
+        verifiedByEmail: firebaseUser.email ?? null,
+        verifiedByName: verifierName.slice(0, 120),
+        verifiedAt: nowIso,
+        verifiedAmount: input.plan.price,
+        createdAt: serverTimestamp(),
+      });
+
+      try {
+        await batch.commit();
+      } catch (err) {
+        handleFirestoreError(
+          err,
+          OperationType.UPDATE,
+          `tenants/${tenantId}/members/${input.member.id}`,
+        );
       }
 
-      const finalExpiry = data.expiryDate || nextExpiryDate;
       return {
         ...input.member,
         planId: input.plan.id,
         planName: input.plan.name,
-        expiryDate: finalExpiry,
-        status: computeMemberValidity(finalExpiry).category,
+        expiryDate: nextExpiryDate,
+        status: nextStatus,
       };
     },
-    [tenantId, tenant, currency, isDevPreviewSession, firebaseUser],
+    [tenantId, tenant, currency, isDevPreviewSession, firebaseUser, profile?.name, assertWorkspaceWritable],
   );
 
   const recordCheckIn = useCallback(
@@ -1298,25 +1366,38 @@ export function OwnerLayout() {
       if (!firebaseUser) {
         throw new Error('Staff session required to record check-in.');
       }
-      const token = await firebaseUser.getIdToken();
-      const res = await fetch('/api/attendance/checkin', {
-        method: 'POST',
-        headers: buildAuthHeaders(token),
-        body: JSON.stringify({
+
+      const attRef = doc(collection(db, 'tenants', tenantId, 'attendance'));
+      try {
+        await setDoc(attRef, {
+          tenantId,
           memberId: member.id,
+          memberName: member.name.slice(0, 120),
           method: safeMethod,
-        }),
-      });
-      const body = (await res.json().catch(() => ({}))) as {
-        error?: string;
-        attendance?: Attendance;
-      };
-      if (!res.ok || !body.attendance) {
-        throw new Error(body.error || 'Unable to record check-in.');
+          status: 'checked_in',
+          dateIso: todayIso,
+          checkInTime: nowIso,
+          checkedInAt: serverTimestamp(),
+          createdAt: serverTimestamp(),
+        });
+      } catch (err) {
+        handleFirestoreError(err, OperationType.CREATE, `tenants/${tenantId}/attendance`);
       }
-      return body.attendance;
+
+      return {
+        id: attRef.id,
+        tenantId,
+        memberId: member.id,
+        memberName: member.name,
+        method: safeMethod,
+        status: 'checked_in',
+        dateIso: todayIso,
+        checkInTime: nowIso,
+        checkedInAt: nowIso,
+        createdAt: nowIso,
+      };
     },
-    [tenantId, tenant, isDevPreviewSession, firebaseUser],
+    [tenantId, isDevPreviewSession, firebaseUser, assertWorkspaceWritable],
   );
 
   const checkOutAttendance = useCallback(
@@ -1352,18 +1433,21 @@ export function OwnerLayout() {
       if (!firebaseUser) {
         throw new Error('Staff session required to record check-out.');
       }
-      const token = await firebaseUser.getIdToken();
-      const res = await fetch('/api/attendance/checkout', {
-        method: 'POST',
-        headers: buildAuthHeaders(token),
-        body: JSON.stringify({ attendanceId }),
-      });
-      const body = (await res.json().catch(() => ({}))) as { error?: string };
-      if (!res.ok) {
-        throw new Error(body.error || 'Unable to record check-out.');
+
+      const attPath = `tenants/${tenantId}/attendance/${attendanceId}`;
+      try {
+        await updateDoc(doc(db, 'tenants', tenantId, 'attendance', attendanceId), {
+          status: 'checked_out',
+          checkOutTime: nowIso,
+          checkedOutAt: serverTimestamp(),
+          durationMinutes,
+          checkOutConfirmationStatus: 'confirmed',
+        });
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, attPath);
       }
     },
-    [tenantId, attendance, isDevPreviewSession, firebaseUser],
+    [tenantId, attendance, isDevPreviewSession, firebaseUser, assertWorkspaceWritable],
   );
 
   const updateTenantSettings = useCallback(
@@ -1483,29 +1567,8 @@ export function OwnerLayout() {
       } catch (err) {
         handleFirestoreError(err, OperationType.UPDATE, tenantPath);
       }
-
-      if (input.geofenceAttendance !== undefined && firebaseUser) {
-        const token = await firebaseUser.getIdToken();
-        const res = await fetch('/api/owner/settings/attendance', {
-          method: 'POST',
-          headers: buildAuthHeaders(token),
-          body: JSON.stringify({
-            geofenceAttendance: Boolean(input.geofenceAttendance),
-            ...(input.geofenceRadiusMeters !== undefined
-              ? { geofenceRadiusMeters: clampGeofenceRadius(input.geofenceRadiusMeters) }
-              : {}),
-            ...(input.geofenceAutoPrompt !== undefined
-              ? { geofenceAutoPrompt: Boolean(input.geofenceAutoPrompt) }
-              : {}),
-          }),
-        });
-        if (!res.ok) {
-          const errBody = (await res.json().catch(() => ({}))) as { error?: string };
-          throw new Error(errBody.error || 'Unable to update GPS attendance setting.');
-        }
-      }
     },
-    [tenantId, tenant, isDevPreviewSession, patchDevPreviewTenant, firebaseUser],
+    [tenantId, tenant, isDevPreviewSession, patchDevPreviewTenant, assertWorkspaceWritable],
   );
 
   const recordManualPayment = useCallback(
@@ -1580,31 +1643,54 @@ export function OwnerLayout() {
         throw new Error('Authentication required to record manual payments.');
       }
 
-      const token = await firebaseUser.getIdToken();
-      const res = await fetch('/api/owner/member-payments/record', {
-        method: 'POST',
-        headers: buildAuthHeaders(token),
-        body: JSON.stringify({
-          memberId: safeMemberId,
-          memberName: cleanMemberName,
-          planId: input.planId || null,
-          planName: cleanPlanName,
-          amount: cleanAmount,
-          method: input.method,
-          utrReference: cleanUtr,
-          paidAt: input.paidAt ? nowIso : undefined,
-        }),
-      });
-      const data = (await res.json().catch(() => ({}))) as {
-        error?: string;
-        payment?: Payment;
-      };
-      if (!res.ok || !data.payment) {
-        throw new Error(data.error || 'Could not record payment on server.');
+      if (cleanUtr) {
+        const duplicate = payments.some(
+          (p) => p.gatewayPaymentId === cleanUtr && p.status !== 'rejected',
+        );
+        if (duplicate) {
+          throw new Error(`UTR ${cleanUtr} is already logged for another transaction.`);
+        }
       }
-      return data.payment;
+
+      const tax = computePaymentTaxSnapshot(cleanAmount, tenant);
+      const verifierName = profile?.name || firebaseUser.displayName || 'Gym Staff';
+      const payRef = doc(collection(db, 'tenants', tenantId, 'payments'));
+      const payDoc = {
+        tenantId,
+        memberId: safeMemberId,
+        memberName: cleanMemberName,
+        planId: input.planId || null,
+        planName: cleanPlanName,
+        amount: cleanAmount,
+        currency,
+        method: input.method,
+        status: 'paid' as const,
+        gateway: cleanUtr ? 'direct_upi' : null,
+        gatewayPaymentId: cleanUtr,
+        paidAt: nowIso,
+        invoiceNo,
+        ...tax,
+        verifiedBy: firebaseUser.uid,
+        verifiedByEmail: firebaseUser.email ?? null,
+        verifiedByName: verifierName.slice(0, 120),
+        verifiedAt: nowIso,
+        verifiedAmount: cleanAmount,
+        createdAt: serverTimestamp(),
+      };
+
+      try {
+        await setDoc(payRef, payDoc);
+      } catch (err) {
+        handleFirestoreError(err, OperationType.CREATE, `tenants/${tenantId}/payments`);
+      }
+
+      return {
+        id: payRef.id,
+        ...payDoc,
+        createdAt: nowIso,
+      };
     },
-    [tenantId, tenant, currency, isDevPreviewSession, firebaseUser, payments],
+    [tenantId, tenant, currency, isDevPreviewSession, firebaseUser, profile?.name, payments, assertWorkspaceWritable],
   );
 
   const markReminderSent = useCallback(
@@ -1929,27 +2015,32 @@ export function OwnerLayout() {
       if (!firebaseUser) {
         throw new Error('Authentication required to add branches.');
       }
-      const token = await firebaseUser.getIdToken();
-      const res = await fetch('/api/owner/branches', {
-        method: 'POST',
-        headers: buildAuthHeaders(token),
-        body: JSON.stringify({
-          name: cleanName,
-          city: cleanCity,
-          address: input.address?.trim().slice(0, 240) || null,
-          phone: input.phone?.trim().slice(0, 30) || null,
-          lat: input.lat ?? null,
-          lng: input.lng ?? null,
-          geofenceRadiusMeters: clampGeofenceRadius(input.geofenceRadiusMeters),
-        }),
-      });
-      const data = (await res.json().catch(() => ({}))) as { error?: string; branch?: Branch };
-      if (!res.ok || !data.branch) {
-        throw new Error(data.error || 'Could not create branch on server.');
+      const branchRef = doc(collection(db, 'tenants', tenantId, 'branches'));
+      const branchPayload = {
+        tenantId,
+        name: cleanName,
+        city: cleanCity,
+        address: input.address?.trim().slice(0, 240) || null,
+        phone: input.phone?.trim().slice(0, 30) || null,
+        lat: input.lat ?? null,
+        lng: input.lng ?? null,
+        geofenceRadiusMeters: clampGeofenceRadius(input.geofenceRadiusMeters),
+        isDefault: branches.length === 0,
+        isActive: true,
+        createdAt: serverTimestamp(),
+      };
+      try {
+        await setDoc(branchRef, branchPayload);
+      } catch (err) {
+        handleFirestoreError(err, OperationType.CREATE, `tenants/${tenantId}/branches`);
       }
-      return data.branch;
+      return {
+        id: branchRef.id,
+        ...branchPayload,
+        createdAt: nowIso,
+      };
     },
-    [tenantId, tenant, branches.length, assertWorkspaceWritable, isDevPreviewSession, firebaseUser, buildAuthHeaders],
+    [tenantId, tenant, branches.length, assertWorkspaceWritable, isDevPreviewSession, firebaseUser],
   );
 
   const deleteBranch = useCallback(
@@ -1966,18 +2057,13 @@ export function OwnerLayout() {
       if (!firebaseUser) {
         throw new Error('Authentication required to remove branches.');
       }
-      const token = await firebaseUser.getIdToken();
-      const res = await fetch('/api/owner/branches/delete', {
-        method: 'POST',
-        headers: buildAuthHeaders(token),
-        body: JSON.stringify({ branchId }),
-      });
-      const data = (await res.json().catch(() => ({}))) as { error?: string };
-      if (!res.ok) {
-        throw new Error(data.error || 'Could not remove branch on server.');
+      try {
+        await deleteDoc(doc(db, 'tenants', tenantId, 'branches', branchId));
+      } catch (err) {
+        handleFirestoreError(err, OperationType.DELETE, `tenants/${tenantId}/branches/${branchId}`);
       }
     },
-    [tenantId, tenant, assertWorkspaceWritable, isDevPreviewSession, firebaseUser, buildAuthHeaders],
+    [tenantId, tenant, assertWorkspaceWritable, isDevPreviewSession, firebaseUser],
   );
 
   const importMembersCsv = useCallback(
@@ -2021,53 +2107,62 @@ export function OwnerLayout() {
       if (!firebaseUser) {
         throw new Error('Authentication required to import members.');
       }
-      const token = await firebaseUser.getIdToken();
       let totalImported = 0;
-      const CHUNK_SIZE = 200;
+      const CHUNK_SIZE = 150;
       for (let i = 0; i < validRows.length; i += CHUNK_SIZE) {
         const chunk = validRows.slice(i, i + CHUNK_SIZE);
-        const res = await fetch('/api/owner/members/import-csv', {
-          method: 'POST',
-          headers: buildAuthHeaders(token),
-          body: JSON.stringify({
-            rows: chunk.map((row) => ({
-              name: row.name.slice(0, 120),
-              email: normalizeEmail(row.email).slice(0, 254),
-              phone: row.phone ? row.phone.slice(0, 30) : null,
-              matchedPlanId: row.matchedPlanId || null,
-              planName: row.planName.slice(0, 100),
-              startDate: row.startDate,
-              expiryDate: row.expiryDate,
-            })),
-          }),
-        });
-        const data = (await res.json().catch(() => ({}))) as {
-          error?: string;
-          importedCount?: number;
-        };
-        if (!res.ok) {
-          throw new Error(data.error || 'Could not import CSV rows on server.');
+        const batch = writeBatch(db);
+        for (const row of chunk) {
+          const memberRef = doc(collection(db, 'tenants', tenantId, 'members'));
+          const cleanPhone = row.phone ? row.phone.slice(0, 30) : null;
+          batch.set(memberRef, {
+            tenantId,
+            uid: null,
+            name: row.name.slice(0, 120),
+            email: normalizeEmail(row.email).slice(0, 254),
+            phone: cleanPhone,
+            planId: row.matchedPlanId || null,
+            planName: row.planName.slice(0, 100),
+            status: computeMemberValidity(row.expiryDate).category,
+            startDate: row.startDate,
+            expiryDate: row.expiryDate,
+            lastReminderSentAt: null,
+            createdAt: serverTimestamp(),
+          });
+          const phoneKey = buildPhoneLookupKey(cleanPhone);
+          if (phoneKey) {
+            batch.set(doc(db, 'tenants', tenantId, 'memberLookups', phoneKey), {
+              tenantId,
+              memberId: memberRef.id,
+              createdAt: serverTimestamp(),
+            });
+          }
         }
-        totalImported += data.importedCount ?? chunk.length;
+        try {
+          await batch.commit();
+        } catch (err) {
+          handleFirestoreError(err, OperationType.CREATE, `tenants/${tenantId}/members`);
+        }
+        totalImported += chunk.length;
       }
       return { importedCount: totalImported };
     },
-    [tenantId, tenant, members, assertWorkspaceWritable, isDevPreviewSession, firebaseUser, buildAuthHeaders],
+    [tenantId, tenant, members, assertWorkspaceWritable, isDevPreviewSession, firebaseUser],
   );
 
   const reviewMemberUpiPayment = useCallback(
     async (paymentId: string, decision: 'approve' | 'reject', rejectionReason?: string) => {
       assertWorkspaceWritable();
-      const cleanReason = rejectionReason?.trim() || null;
-      if (isDevPreviewSession) {
-        const nowIso = new Date().toISOString();
-        const target = payments.find((p) => p.id === paymentId);
-        if (!target) {
-          throw new Error('Payment record not found.');
-        }
-        if (decision === 'approve' && target.status === 'paid') return;
-        if (decision === 'reject' && target.status === 'rejected') return;
+      const cleanReason = rejectionReason?.trim().slice(0, 300) || null;
+      const nowIso = new Date().toISOString();
+      const target = payments.find((p) => p.id === paymentId);
+      if (!target) {
+        throw new Error('Payment record not found.');
+      }
+      if (decision === 'approve' && target.status === 'paid') return;
+      if (decision === 'reject' && target.status === 'rejected') return;
 
+      if (isDevPreviewSession) {
         setPayments((prev) =>
           prev.map((p) =>
             p.id === paymentId
@@ -2113,22 +2208,47 @@ export function OwnerLayout() {
         throw new Error('Authentication required to review member UPI payments.');
       }
 
-      const token = await firebaseUser.getIdToken();
-      const res = await fetch('/api/owner/member-payments/review', {
-        method: 'POST',
-        headers: buildAuthHeaders(token),
-        body: JSON.stringify({
-          paymentId,
-          decision,
-          rejectionReason: decision === 'reject' ? cleanReason || undefined : undefined,
-        }),
+      const verifierName = profile?.name || firebaseUser.displayName || 'Gym Owner';
+      const batch = writeBatch(db);
+      batch.update(doc(db, 'tenants', tenantId, 'payments', paymentId), {
+        status: decision === 'approve' ? 'paid' : 'rejected',
+        paidAt: decision === 'approve' ? nowIso : target.paidAt ?? null,
+        verifiedBy: firebaseUser.uid,
+        verifiedByEmail: firebaseUser.email ?? null,
+        verifiedByName: verifierName.slice(0, 120),
+        verifiedAt: nowIso,
+        verifiedAmount: Number(target.amount) || 0,
+        rejectionReason:
+          decision === 'reject'
+            ? cleanReason || 'Rejected by gym owner after bank verification.'
+            : null,
       });
-      const data = (await res.json().catch(() => ({}))) as { error?: string };
-      if (!res.ok) {
-        throw new Error(data.error || 'Could not update payment status.');
+
+      if (decision === 'approve' && target.memberId) {
+        const matchedMember = members.find(
+          (m) => m.id === target.memberId || m.uid === target.memberId,
+        );
+        if (matchedMember) {
+          const matchedPlan = target.planId ? plans.find((pl) => pl.id === target.planId) : null;
+          const durationDays = matchedPlan?.durationDays ?? 30;
+          const nextExpiry = calculateRenewalExpiryDate(matchedMember.expiryDate, durationDays);
+          const nextStatus = computeMemberValidity(nextExpiry).category;
+          batch.update(doc(db, 'tenants', tenantId, 'members', matchedMember.id), {
+            planId: matchedPlan?.id ?? target.planId ?? matchedMember.planId ?? null,
+            planName: (matchedPlan?.name ?? target.planName ?? matchedMember.planName ?? 'Membership').slice(0, 100),
+            expiryDate: nextExpiry,
+            status: nextStatus,
+          });
+        }
+      }
+
+      try {
+        await batch.commit();
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, `tenants/${tenantId}/payments/${paymentId}`);
       }
     },
-    [firebaseUser, tenantId, payments, plans, assertWorkspaceWritable, isDevPreviewSession, buildAuthHeaders],
+    [firebaseUser, profile?.name, tenantId, payments, members, plans, assertWorkspaceWritable, isDevPreviewSession],
   );
 
   const saveStoreCategory = useCallback(
@@ -2498,42 +2618,51 @@ export function OwnerLayout() {
         throw new Error('Authentication required to update store orders.');
       }
 
-      const apiAction =
-        patch.paymentStatus === 'paid' && patch.fulfillmentStatus === 'ready_for_pickup'
-          ? 'approve_upi'
-          : patch.paymentStatus === 'rejected'
-            ? 'reject_upi'
-            : patch.fulfillmentStatus === 'completed'
-              ? 'complete_pickup'
-              : patch.fulfillmentStatus === 'ready_for_pickup'
-                ? 'mark_ready'
-                : patch.fulfillmentStatus === 'cancelled'
-                  ? 'cancel'
-                  : null;
+      const isVerificationAction =
+        patch.paymentStatus === 'paid' || patch.paymentStatus === 'rejected';
+      const verifierName = profile?.name || firebaseUser.displayName || 'Gym Owner';
 
-      if (!apiAction) {
-        throw new Error('Unsupported store order update action.');
+      const batch = writeBatch(db);
+      batch.update(doc(db, 'tenants', tenantId, 'storeOrders', orderId), {
+        paymentStatus: patch.paymentStatus ?? currentOrder.paymentStatus,
+        fulfillmentStatus: patch.fulfillmentStatus ?? currentOrder.fulfillmentStatus,
+        ...(patch.notes !== undefined ? { notes: patch.notes?.slice(0, 300) || null } : {}),
+        ...(isVerificationAction
+          ? {
+              verifiedBy: firebaseUser.uid,
+              verifiedByEmail: firebaseUser.email ?? null,
+              verifiedByName: verifierName.slice(0, 120),
+              verifiedAt: nowIso,
+              verifiedAmount: Number(currentOrder.subtotalInr) || 0,
+              rejectionReason:
+                patch.paymentStatus === 'rejected'
+                  ? patch.rejectionReason?.trim().slice(0, 300) ||
+                    'Rejected by gym owner after bank verification.'
+                  : null,
+            }
+          : {}),
+        updatedAt: serverTimestamp(),
+      });
+
+      if (shouldDeduct) {
+        for (const line of currentOrder.items) {
+          const item = storeItems.find((it) => it.id === line.itemId);
+          if (item) {
+            batch.update(doc(db, 'tenants', tenantId, 'storeItems', item.id), {
+              stockQty: Math.max(0, item.stockQty - line.qty),
+              updatedAt: serverTimestamp(),
+            });
+          }
+        }
       }
 
-      const token = await firebaseUser.getIdToken();
-      const res = await fetch('/api/owner/store/review-order', {
-        method: 'POST',
-        headers: buildAuthHeaders(token),
-        body: JSON.stringify({
-          orderId,
-          action: apiAction,
-          rejectionReason:
-            apiAction === 'reject_upi' || apiAction === 'cancel'
-              ? patch.rejectionReason?.trim() || undefined
-              : undefined,
-        }),
-      });
-      const errBody = (await res.json().catch(() => ({}))) as { error?: string };
-      if (!res.ok) {
-        throw new Error(errBody.error || 'Could not update store order.');
+      try {
+        await batch.commit();
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, `tenants/${tenantId}/storeOrders/${orderId}`);
       }
     },
-    [tenantId, tenant, storeOrders, assertWorkspaceWritable, isDevPreviewSession, firebaseUser, buildAuthHeaders],
+    [tenantId, tenant, storeOrders, storeItems, assertWorkspaceWritable, isDevPreviewSession, firebaseUser, profile?.name],
   );
 
   const issueMemberClaimCode = useCallback(
@@ -2580,6 +2709,117 @@ export function OwnerLayout() {
     [assertWorkspaceWritable, isDevPreviewSession, firebaseUser, tenantId, buildAuthHeaders],
   );
 
+  const seedOwnerDemoData = useCallback(async () => {
+    const activeTenantId = tenantId || 'demo';
+    const seedPack = buildOwnerDemoSeedDocs(activeTenantId, currency);
+    const nowIso = new Date().toISOString();
+
+    if (isDevPreviewSession) {
+      const seeds = buildDevPreviewSeeds(activeTenantId, currency);
+      setPlans(seeds.plans);
+      setMembers(seeds.members);
+      setPayments(seeds.payments);
+      setAttendance(seeds.attendance);
+      setLeads(seeds.leads);
+      toast.success(
+        `Loaded demo data: ${seeds.members.length} members, ${seeds.plans.length} plans, ${seeds.payments.length} payments & live check-ins.`,
+      );
+      return;
+    }
+
+    if (!firebaseUser || !tenantId) {
+      throw new Error('Sign in to your gym workspace to load demo data.');
+    }
+    assertWorkspaceWritable();
+
+    const existingPlanIds = new Set(plans.map((p) => p.id));
+    const existingMemberIds = new Set(members.map((m) => m.id));
+    const existingPaymentIds = new Set(payments.map((p) => p.id));
+    const existingAttendanceIds = new Set(attendance.map((a) => a.id));
+    const existingLeadIds = new Set(leads.map((l) => l.id));
+
+    const batch = writeBatch(db);
+    let written = 0;
+
+    for (const plan of seedPack.plans) {
+      if (existingPlanIds.has(plan.id)) continue;
+      const { id, ...rest } = plan;
+      batch.set(doc(db, 'tenants', tenantId, 'plans', id), {
+        ...rest,
+        createdAt: serverTimestamp(),
+      });
+      written += 1;
+    }
+
+    for (const member of seedPack.members) {
+      if (existingMemberIds.has(member.id)) continue;
+      const { id, ...rest } = member;
+      batch.set(doc(db, 'tenants', tenantId, 'members', id), {
+        ...rest,
+        createdAt: serverTimestamp(),
+      });
+      written += 1;
+    }
+
+    for (const payment of seedPack.payments) {
+      if (existingPaymentIds.has(payment.id)) continue;
+      const { id, ...rest } = payment;
+      batch.set(doc(db, 'tenants', tenantId, 'payments', id), {
+        ...rest,
+        createdAt: serverTimestamp(),
+      });
+      written += 1;
+    }
+
+    for (const att of seedPack.attendance) {
+      if (existingAttendanceIds.has(att.id)) continue;
+      const { id, ...rest } = att;
+      batch.set(doc(db, 'tenants', tenantId, 'attendance', id), {
+        ...rest,
+        checkInTime: rest.checkInTime || nowIso,
+        checkedInAt: serverTimestamp(),
+        createdAt: serverTimestamp(),
+      });
+      written += 1;
+    }
+
+    for (const lead of seedPack.leads) {
+      if (existingLeadIds.has(lead.id)) continue;
+      const { id, ...rest } = lead;
+      batch.set(doc(db, 'tenants', tenantId, 'leads', id), {
+        ...rest,
+        createdAt: serverTimestamp(),
+      });
+      written += 1;
+    }
+
+    if (written === 0) {
+      toast.info('Demo starter pack is already loaded in your gym workspace.');
+      return;
+    }
+
+    try {
+      await batch.commit();
+      toast.success(
+        `Saved ${written} demo records to your gym database (plans, members, payments, check-in & lead).`,
+      );
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, `tenants/${tenantId}`);
+    }
+  }, [
+    tenantId,
+    currency,
+    isDevPreviewSession,
+    firebaseUser,
+    assertWorkspaceWritable,
+    plans,
+    members,
+    payments,
+    attendance,
+    leads,
+    toast,
+  ]);
+
   const contextValue = useMemo<OwnerOutletContext>(
     () => ({
       plans,
@@ -2624,6 +2864,7 @@ export function OwnerLayout() {
       loadStarterStoreCatalog,
       updateStoreOrderStatus,
       issueMemberClaimCode,
+      seedOwnerDemoData,
     }),
     [
       plans,
@@ -2668,6 +2909,7 @@ export function OwnerLayout() {
       loadStarterStoreCatalog,
       updateStoreOrderStatus,
       issueMemberClaimCode,
+      seedOwnerDemoData,
     ],
   );
 
@@ -2844,12 +3086,14 @@ export function OwnerLayout() {
       mobileNavMode="bottom_bar"
       sectionLabel={
         realRole === 'manager'
-          ? 'Club Manager'
+          ? 'Daily Desk · Manager'
           : realRole === 'receptionist'
             ? 'Front Desk'
-            : 'Gym Owner'
+            : 'Daily Desk'
       }
-      navItems={filteredNavItems}
+      navItems={filteredCoreNavItems}
+      secondaryNavItems={filteredMoreNavItems}
+      secondarySectionLabel="More Tools"
       mobilePrimaryItems={mobilePrimaryItems}
       headerTitle={gymName}
       headerBadge={planBadge}

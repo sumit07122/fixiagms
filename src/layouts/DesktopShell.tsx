@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { NavLink, useLocation, useNavigate } from 'react-router-dom';
 import { AnimatePresence, motion } from 'motion/react';
 import {
+  ChevronDown,
   Command,
   Dumbbell,
   LayoutGrid,
@@ -50,6 +51,8 @@ interface DesktopShellProps {
   portalTheme?: DesktopPortalTheme;
   mobileNavMode?: 'bottom_bar' | 'drawer';
   navItems: DesktopNavItem[];
+  secondaryNavItems?: DesktopNavItem[];
+  secondarySectionLabel?: string;
   mobilePrimaryItems?: DesktopNavItem[];
   headerTitle: string;
   headerBadge?: string;
@@ -68,6 +71,8 @@ export function DesktopShell({
   portalTheme = 'owner',
   mobileNavMode = 'bottom_bar',
   navItems,
+  secondaryNavItems = [],
+  secondarySectionLabel = 'More Tools',
   mobilePrimaryItems,
   headerTitle,
   headerBadge,
@@ -121,11 +126,52 @@ export function DesktopShell({
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
+  const isSecondaryRouteActive = secondaryNavItems.some(
+    (item) => pathname === item.to || pathname.startsWith(`${item.to}/`),
+  );
+  const [secondaryExpanded, setSecondaryExpanded] = useState(isSecondaryRouteActive);
+
+  useEffect(() => {
+    if (isSecondaryRouteActive) {
+      setSecondaryExpanded(true);
+    }
+  }, [isSecondaryRouteActive]);
+
+  const allNavItems = [...navItems, ...secondaryNavItems];
   const primaryDockItems = (mobilePrimaryItems ?? navItems).slice(0, 4);
-  const overflowMobileItems = navItems.filter(
+  const overflowMobileItems = allNavItems.filter(
     (item) => !primaryDockItems.some((p) => p.to === item.to),
   );
   const showBottomBar = mobileNavMode === 'bottom_bar';
+
+  const renderNavItem = (item: DesktopNavItem, isCollapsed: boolean, onNavigate?: () => void) => {
+    const Icon = item.icon;
+    return (
+      <NavLink
+        key={item.to}
+        to={item.to}
+        onClick={onNavigate}
+        title={isCollapsed ? item.label : undefined}
+        className={({ isActive }) =>
+          [
+            'group relative flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition-all duration-150 whitespace-nowrap',
+            isCollapsed ? 'justify-center px-0' : '',
+            isActive
+              ? activeNavClass
+              : 'text-[#526071] dark:text-[#8B97A6] hover:bg-black/[0.05] dark:hover:bg-white/[0.06] hover:text-[#0B0F14] dark:hover:text-[#F5F7FA]',
+          ].join(' ')
+        }
+      >
+        <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
+        {!isCollapsed && <span className="truncate flex-1">{item.label}</span>}
+        {!isCollapsed && typeof item.badge === 'number' && item.badge > 0 && (
+          <span className="px-1.5 py-0.5 rounded-md text-[10px] font-mono font-bold tabular-nums bg-black/10 dark:bg-white/15">
+            {item.badge}
+          </span>
+        )}
+      </NavLink>
+    );
+  };
 
   const renderNavLinks = (isCollapsed: boolean, onNavigate?: () => void) => (
     <nav aria-label={sectionLabel} className="flex-1 px-2.5 py-3 space-y-1 overflow-y-auto">
@@ -134,34 +180,36 @@ export function DesktopShell({
           {sectionLabel}
         </p>
       )}
-      {navItems.map((item) => {
-        const Icon = item.icon;
-        return (
-          <NavLink
-            key={item.to}
-            to={item.to}
-            onClick={onNavigate}
-            title={isCollapsed ? item.label : undefined}
-            className={({ isActive }) =>
-              [
-                'group relative flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition-all duration-150 whitespace-nowrap',
-                isCollapsed ? 'justify-center px-0' : '',
-                isActive
-                  ? activeNavClass
-                  : 'text-[#526071] dark:text-[#8B97A6] hover:bg-black/[0.05] dark:hover:bg-white/[0.06] hover:text-[#0B0F14] dark:hover:text-[#F5F7FA]',
-              ].join(' ')
-            }
-          >
-            <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
-            {!isCollapsed && <span className="truncate flex-1">{item.label}</span>}
-            {!isCollapsed && typeof item.badge === 'number' && item.badge > 0 && (
-              <span className="px-1.5 py-0.5 rounded-md text-[10px] font-mono font-bold tabular-nums bg-black/10 dark:bg-white/15">
-                {item.badge}
-              </span>
-            )}
-          </NavLink>
-        );
-      })}
+      {navItems.map((item) => renderNavItem(item, isCollapsed, onNavigate))}
+
+      {secondaryNavItems.length > 0 && (
+        <div className="pt-3 mt-2 border-t border-black/8 dark:border-white/8 space-y-1">
+          {!isCollapsed ? (
+            <button
+              type="button"
+              onClick={() => setSecondaryExpanded((prev) => !prev)}
+              aria-expanded={secondaryExpanded}
+              data-testid="sidebar-more-tools-toggle"
+              className="w-full px-3 py-1.5 rounded-lg flex items-center justify-between text-[10px] font-bold uppercase tracking-[0.14em] text-[#526071] dark:text-[#8B97A6] hover:text-[#0B0F14] dark:hover:text-[#F5F7FA] hover:bg-black/[0.03] dark:hover:bg-white/[0.04] transition-colors cursor-pointer"
+            >
+              <span>{secondarySectionLabel}</span>
+              <ChevronDown
+                className={[
+                  'h-3.5 w-3.5 transition-transform duration-150',
+                  secondaryExpanded ? 'rotate-180' : '',
+                ].join(' ')}
+                aria-hidden="true"
+              />
+            </button>
+          ) : null}
+
+          {(isCollapsed || secondaryExpanded) && (
+            <div className="space-y-1">
+              {secondaryNavItems.map((item) => renderNavItem(item, isCollapsed, onNavigate))}
+            </div>
+          )}
+        </div>
+      )}
     </nav>
   );
 
@@ -522,7 +570,7 @@ export function DesktopShell({
       >
         <div className="space-y-4">
           <div className="grid grid-cols-2 gap-2.5">
-            {navItems.map((item) => {
+            {allNavItems.map((item) => {
               const Icon = item.icon;
               return (
                 <button

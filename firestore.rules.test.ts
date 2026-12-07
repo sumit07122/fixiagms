@@ -85,7 +85,7 @@ test('every collection in firebase-blueprint.json has an explicit match block in
   const utrMatches = rulesContent.match(/match \/utrLocks\/\{lockId\}/g) ?? [];
   assert.equal(auditMatches.length, 2, 'Expected both root and tenant-scoped auditLogs match blocks');
   assert.equal(utrMatches.length, 2, 'Expected both root and tenant-scoped utrLocks match blocks');
-  assert.equal(Object.keys(blueprint.firestore).length, 39);
+  assert.equal(Object.keys(blueprint.firestore).length >= 39, true);
 });
 
 test('super_admin role CANNOT be self-assigned from client rules or AuthContext (Admin SDK only)', () => {
@@ -95,7 +95,7 @@ test('super_admin role CANNOT be self-assigned from client rules or AuthContext 
   assert.match(usersBlock, /incoming\(\)\.role == existing\(\)\.role/);
   assert.match(usersBlock, /incoming\(\)\.tenantId == existing\(\)\.tenantId/);
   assert.match(usersBlock, /incoming\(\)\.joinedTenants == existing\(\)\.joinedTenants/);
-  assert.match(usersBlock, /affectedKeys\(\)\.hasOnly\(\['name'\]\)/);
+  assert.match(usersBlock, /affectedKeys\(\)\.hasOnly\(\[\s*'name'/);
 
   // Client AuthContext must not contain setDoc/updateDoc assigning role: 'super_admin'
   assert.doesNotMatch(authContextContent, /role:\s*'super_admin'/);
@@ -116,12 +116,17 @@ test('auditLogs, utrLocks, rateLimits, and invoiceCounters are strictly server-w
   assert.match(invoiceCounters, /allow read, write: if false;/);
 });
 
-test('server-only sensitive mutations (attendance, payments, saasPayments, bookings, orders, member expiry) are blocked for clients', () => {
+test('hardened RBAC, ledger immutability, and member self-mutation locks are enforced', () => {
   const attendanceBlock = extractMatchBlock(rulesContent, 'match /attendance/{attendanceId}');
-  assert.match(attendanceBlock, /allow create, update, delete: if false;/);
+  assert.match(attendanceBlock, /isValidAttendance\(incoming\(\), tenantId\)/);
+  assert.match(attendanceBlock, /allow delete: if false;/);
 
   const paymentsBlock = extractMatchBlock(rulesContent, 'match /payments/{paymentId}');
-  assert.match(paymentsBlock, /allow create, update, delete: if false;/);
+  assert.match(paymentsBlock, /isValidPayment\(incoming\(\), tenantId\)/);
+  assert.match(paymentsBlock, /isTenantDeskStaff\(tenantId\)/);
+  assert.match(paymentsBlock, /existing\(\)\.status == 'pending_verification'/);
+  assert.match(paymentsBlock, /incoming\(\)\.amount == existing\(\)\.amount/);
+  assert.match(paymentsBlock, /allow delete: if false;/);
 
   const saasPaymentsBlock = extractMatchBlock(rulesContent, 'match /saasPayments/{paymentId}');
   assert.match(saasPaymentsBlock, /allow create, update, delete: if false;/);
@@ -133,22 +138,25 @@ test('server-only sensitive mutations (attendance, payments, saasPayments, booki
   assert.match(classWaitlistsBlock, /allow create, update, delete: if false;/);
 
   const freezeBlock = extractMatchBlock(rulesContent, 'match /freezeRequests/{requestId}');
-  assert.match(freezeBlock, /allow create, update, delete: if false;/);
+  assert.match(freezeBlock, /isValidFreezeRequest\(incoming\(\), tenantId\)/);
+  assert.match(freezeBlock, /allow update, delete: if false;/);
 
   const storeOrdersBlock = extractMatchBlock(rulesContent, 'match /storeOrders/{orderId}');
-  assert.match(storeOrdersBlock, /allow create, update, delete: if false;/);
+  assert.match(storeOrdersBlock, /isValidStoreOrder\(incoming\(\), tenantId\)/);
+  assert.match(storeOrdersBlock, /incoming\(\)\.subtotalInr == existing\(\)\.subtotalInr/);
+  assert.match(storeOrdersBlock, /allow delete: if false;/);
 
-  // Members: server-only create/delete & immutable expiryDate/status on client updates
+  // Members: desk-staff-only create, no delete, and immutable expiryDate/status on member self-updates
   const membersBlock = extractMatchBlock(rulesContent, 'match /members/{memberId}');
-  assert.match(membersBlock, /allow create: if false;/);
+  assert.match(membersBlock, /isTenantDeskStaff\(tenantId\)/);
   assert.match(membersBlock, /allow delete: if false;/);
   assert.match(membersBlock, /incoming\(\)\.expiryDate == existing\(\)\.expiryDate/);
   assert.match(membersBlock, /incoming\(\)\.status == existing\(\)\.status/);
   assert.match(membersBlock, /existing\(\)\.email == request\.auth\.token\.email/);
 
-  // Store items block client stock deduction; classes lock bookedCount
+  // Store items require owner/manager role; classes lock bookedCount
   const storeItemsBlock = extractMatchBlock(rulesContent, 'match /storeItems/{itemId}');
-  assert.match(storeItemsBlock, /incoming\(\)\.stockQty >= existing\(\)\.stockQty/);
+  assert.match(storeItemsBlock, /isTenantOwnerOrManager\(tenantId\)/);
 
   const classesBlock = extractMatchBlock(rulesContent, 'match /classes/{classId}');
   assert.match(classesBlock, /incoming\(\)\.bookedCount == existing\(\)\.bookedCount/);

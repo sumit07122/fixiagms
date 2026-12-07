@@ -5,17 +5,21 @@ import {
   AlertTriangle,
   ArrowRight,
   CalendarCheck2,
+  CheckCircle2,
   Clock,
   CreditCard,
   IndianRupee,
   Layers,
   MessageCircle,
   RefreshCw,
+  Search,
   ShoppingBag,
   SlidersHorizontal,
+  Sparkles,
   UserPlus,
   Users,
   UserX,
+  Wallet,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import type { Member, Payment } from '../../types/schema';
@@ -66,6 +70,10 @@ import {
   buildWinBackOfferMessage,
   type WinBackOfferType,
 } from '../../utils/storeNutrition';
+import {
+  computeTodayDayBook,
+  filterQuickDeskMembers,
+} from '../../utils/ownerDeskHelpers';
 
 type WidgetKey =
   | 'gym_pulse'
@@ -113,6 +121,7 @@ export function DashboardPage() {
     renewMember,
     recordCheckIn,
     markReminderSent,
+    seedOwnerDemoData,
   } = useOutletContext<OwnerOutletContext>();
 
   const currency = tenant?.currency ?? 'INR';
@@ -147,6 +156,9 @@ export function DashboardPage() {
   const [batchTemplateMode, setBatchTemplateMode] = useState<'reminder_7d' | 'due_today' | 'overdue'>(
     'reminder_7d',
   );
+  const [deskQuery, setDeskQuery] = useState('');
+  const [checkingInId, setCheckingInId] = useState<string | null>(null);
+  const [seedingDemo, setSeedingDemo] = useState(false);
 
   const toggleWidget = (key: WidgetKey) => {
     setWidgets((prev) => {
@@ -180,6 +192,29 @@ export function DashboardPage() {
   );
   const paymentMix = useMemo(() => buildPaymentMethodMix(payments), [payments]);
   const memberMix = useMemo(() => buildMemberStatusMix(members), [members]);
+  const todayDayBook = useMemo(
+    () => computeTodayDayBook(payments, attendance),
+    [payments, attendance],
+  );
+  const quickDeskMatches = useMemo(
+    () => filterQuickDeskMembers(members, deskQuery, new Date(), 4),
+    [members, deskQuery],
+  );
+  const checkedInMemberIdsToday = useMemo(() => {
+    const set = new Set<string>();
+    for (const a of attendance) {
+      const dt = getAttendanceDate(a);
+      const entryIso =
+        a.dateIso ||
+        (dt
+          ? `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`
+          : null);
+      if (entryIso === todayDayBook.dateIso && a.status !== 'checked_out') {
+        set.add(a.memberId);
+      }
+    }
+    return set;
+  }, [attendance, todayDayBook.dateIso]);
 
   const kpis = useMemo(() => {
     const now = new Date();
@@ -395,11 +430,30 @@ export function DashboardPage() {
   return (
     <div className="space-y-6">
       <PageHeader
-        eyebrow="FIXIA GymOS Command Center"
+        eyebrow="Today's Front Desk"
         title={tenant?.name || 'Gym Operations Dashboard'}
-        subtitle="Live membership pulse, renewal radar, revenue velocity, and front-desk controls."
+        subtitle="Fast member check-in, today's Cash/UPI/Card day-book, and expiring renewal follow-ups."
         actions={
           <>
+            <ActionButton
+              variant="glass"
+              size="sm"
+              icon={Sparkles}
+              disabled={seedingDemo}
+              data-testid="owner-load-demo-btn"
+              onClick={async () => {
+                setSeedingDemo(true);
+                try {
+                  await seedOwnerDemoData();
+                } catch (err) {
+                  toast.error(err instanceof Error ? err.message : 'Could not seed demo data.');
+                } finally {
+                  setSeedingDemo(false);
+                }
+              }}
+            >
+              {seedingDemo ? 'Loading...' : 'Load Demo Data'}
+            </ActionButton>
             <ActionButton
               variant="glass"
               size="sm"
@@ -482,6 +536,331 @@ export function DashboardPage() {
           onClick={() => navigate('/owner/members?filter=expiring')}
         />
       </div>
+
+      {/* Front-Desk Quick Check-In & Today's Day-Book */}
+      <section
+        aria-label="Front-Desk Quick Check-In and Today's Day-Book"
+        className="grid grid-cols-1 xl:grid-cols-12 gap-4"
+      >
+        <SolidPanel className="xl:col-span-7 p-4 sm:p-5 flex flex-col gap-3.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="font-display text-sm sm:text-base font-bold text-[#0A0C10] dark:text-[#F5F7F5]">
+                Front-Desk Quick Check-In
+              </h2>
+              <p className="text-xs text-[#525E56] dark:text-[#9AA39C]">
+                Search any member by name or phone to mark attendance or renew in one tap
+              </p>
+            </div>
+            <Link
+              to="/owner/attendance"
+              className="text-xs font-semibold text-[#4D7C0F] dark:text-[#82CB15] inline-flex items-center gap-1 hover:underline"
+            >
+              Full Attendance <ArrowRight className="h-3.5 w-3.5" />
+            </Link>
+          </div>
+
+          <div className="relative">
+            <Search
+              className="h-4 w-4 text-[#525E56] dark:text-[#9AA39C] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
+              aria-hidden="true"
+            />
+            <input
+              type="search"
+              value={deskQuery}
+              onChange={(e) => setDeskQuery(e.target.value)}
+              data-testid="quick-desk-search"
+              placeholder="Search member name or phone to Check In / Renew..."
+              className="w-full h-10 pl-10 pr-3.5 rounded-xl bg-black/[0.04] dark:bg-white/[0.06] border border-black/10 dark:border-white/10 text-sm text-[#0A0C10] dark:text-[#F5F7F5] placeholder:text-[#525E56]/80 dark:placeholder:text-[#9AA39C]/80 focus:outline-none focus:border-[#82CB15]"
+            />
+          </div>
+
+          {members.length === 0 ? (
+            <div className="rounded-xl border border-dashed border-black/15 dark:border-white/15 p-5 text-center space-y-2.5">
+              <p className="text-sm font-bold text-[#0A0C10] dark:text-[#F5F7F5]">
+                No members enrolled yet
+              </p>
+              <p className="text-xs text-[#525E56] dark:text-[#9AA39C]">
+                Enroll your first walk-in member or load a 10-record starter demo pack to explore the desk.
+              </p>
+              <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+                <ActionButton
+                  variant="primary"
+                  size="sm"
+                  icon={UserPlus}
+                  onClick={() => navigate('/owner/members?action=add')}
+                >
+                  Add First Member
+                </ActionButton>
+                <ActionButton
+                  variant="glass"
+                  size="sm"
+                  icon={Sparkles}
+                  disabled={seedingDemo}
+                  onClick={async () => {
+                    setSeedingDemo(true);
+                    try {
+                      await seedOwnerDemoData();
+                    } catch (err) {
+                      toast.error(err instanceof Error ? err.message : 'Could not seed demo data.');
+                    } finally {
+                      setSeedingDemo(false);
+                    }
+                  }}
+                >
+                  {seedingDemo ? 'Loading...' : 'Load Demo Data'}
+                </ActionButton>
+              </div>
+            </div>
+          ) : quickDeskMatches.length === 0 ? (
+            <div className="rounded-xl border border-black/8 dark:border-white/8 p-4 text-center text-xs text-[#525E56] dark:text-[#9AA39C]">
+              No member matched &ldquo;{deskQuery}&rdquo;.{' '}
+              <button
+                type="button"
+                onClick={() => navigate('/owner/members?action=add')}
+                className="font-semibold text-[#4D7C0F] dark:text-[#82CB15] hover:underline cursor-pointer"
+              >
+                Enroll new member?
+              </button>
+            </div>
+          ) : (
+            <div className="divide-y divide-black/6 dark:divide-white/6 rounded-xl border border-black/8 dark:border-white/8 overflow-hidden">
+              {quickDeskMatches.map(({ member, validity }) => {
+                const isOnFloor = checkedInMemberIdsToday.has(member.id);
+                const needsRenewal =
+                  validity.category === 'expired' || validity.category === 'expiring';
+                const badgeTone =
+                  validity.category === 'expired'
+                    ? 'rose'
+                    : validity.category === 'expiring'
+                      ? 'amber'
+                      : validity.category === 'paused'
+                        ? 'neutral'
+                        : 'green';
+                const badgeLabel =
+                  validity.category === 'expired'
+                    ? 'Expired'
+                    : validity.category === 'expiring'
+                      ? `${validity.daysRemaining}d left`
+                      : validity.category === 'paused'
+                        ? 'Paused'
+                        : 'Active';
+                const waUrl = member.phone
+                  ? buildWhatsAppUrl(
+                      member.phone,
+                      renderWhatsAppMessage(
+                        tenant?.whatsappTemplate ||
+                          'Hi {name}, your {plan} at {gym} expires on {expiry}. Renew now to stay active.',
+                        {
+                          name: member.name,
+                          plan: member.planName || 'Membership',
+                          gym: tenant?.name || 'our gym',
+                          expiry: member.expiryDate,
+                        },
+                      ),
+                    )
+                  : null;
+
+                return (
+                  <div
+                    key={member.id}
+                    className="p-3 flex flex-wrap sm:flex-nowrap items-center justify-between gap-2.5 bg-black/[0.015] dark:bg-white/[0.015] hover:bg-black/[0.03] dark:hover:bg-white/[0.03] transition-colors"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => setSelectedMemberId(member.id)}
+                      className="min-w-0 text-left flex-1 cursor-pointer"
+                    >
+                      <div className="flex items-center gap-2">
+                        <span className="text-sm font-bold text-[#0A0C10] dark:text-[#F5F7F5] truncate">
+                          {member.name}
+                        </span>
+                        <StatusBadge label={badgeLabel} tone={badgeTone} />
+                      </div>
+                      <p className="text-[11px] font-mono text-[#525E56] dark:text-[#9AA39C] truncate mt-0.5">
+                        {member.phone || member.email || 'No contact'} · {member.planName || 'Plan'}
+                      </p>
+                    </button>
+
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {waUrl && (
+                        <a
+                          href={waUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          onClick={() => void markReminderSent(member.id)}
+                          aria-label={`Message ${member.name} on WhatsApp`}
+                          className="h-8 w-8 rounded-lg bg-[#20D477]/15 text-[#15803D] dark:text-[#20D477] hover:bg-[#20D477]/25 inline-flex items-center justify-center"
+                        >
+                          <MessageCircle className="h-3.5 w-3.5" />
+                        </a>
+                      )}
+                      {needsRenewal && (
+                        <ActionButton
+                          variant="glass"
+                          size="sm"
+                          icon={RefreshCw}
+                          onClick={() => setRenewTarget(member)}
+                        >
+                          Renew
+                        </ActionButton>
+                      )}
+                      {isOnFloor ? (
+                        <span className="h-8 px-2.5 rounded-lg bg-[#82CB15]/15 text-[#4D7C0F] dark:text-[#C6FF3D] text-xs font-bold inline-flex items-center gap-1">
+                          <CheckCircle2 className="h-3.5 w-3.5" />
+                          On Floor
+                        </span>
+                      ) : (
+                        <ActionButton
+                          variant="primary"
+                          size="sm"
+                          icon={CalendarCheck2}
+                          disabled={checkingInId === member.id}
+                          data-testid={`quick-checkin-${member.id}`}
+                          onClick={async () => {
+                            setCheckingInId(member.id);
+                            try {
+                              await recordCheckIn(member, 'Manual');
+                              toast.success(`Checked in ${member.name} at front desk.`);
+                            } catch (err) {
+                              toast.error(
+                                err instanceof Error ? err.message : 'Unable to record check-in.',
+                              );
+                            } finally {
+                              setCheckingInId(null);
+                            }
+                          }}
+                        >
+                          {checkingInId === member.id ? 'Checking In...' : 'Check In'}
+                        </ActionButton>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </SolidPanel>
+
+        <GlassCard className="xl:col-span-5 p-4 sm:p-5 flex flex-col justify-between gap-4">
+          <div className="flex items-start justify-between gap-2">
+            <div className="flex items-center gap-2.5">
+              <div className="h-9 w-9 rounded-xl bg-[#C6FF3D]/20 text-[#4D7C0F] dark:text-[#C6FF3D] flex items-center justify-center shrink-0">
+                <Wallet className="h-4 w-4" />
+              </div>
+              <div>
+                <h2 className="font-display text-sm sm:text-base font-bold text-[#0A0C10] dark:text-[#F5F7F5]">
+                  Today&apos;s Day-Book
+                </h2>
+                <p className="text-[11px] font-mono text-[#525E56] dark:text-[#9AA39C]">
+                  {todayDayBook.dateIso} · Live counter closing
+                </p>
+              </div>
+            </div>
+            {!isReceptionist && (
+              <ActionButton
+                variant="primary"
+                size="sm"
+                icon={CreditCard}
+                onClick={() => navigate('/owner/payments?action=add')}
+              >
+                Collect Fee
+              </ActionButton>
+            )}
+          </div>
+
+          {!isReceptionist ? (
+            <>
+              <div className="rounded-xl bg-black/[0.03] dark:bg-white/[0.04] border border-black/8 dark:border-white/8 p-3.5 flex items-baseline justify-between gap-2">
+                <div>
+                  <p className="text-[11px] uppercase tracking-wider font-semibold text-[#525E56] dark:text-[#9AA39C]">
+                    Collected Today
+                  </p>
+                  <p
+                    data-testid="daybook-total"
+                    className="font-mono text-2xl font-bold tabular-nums text-[#0A0C10] dark:text-[#F5F7F5] mt-0.5"
+                  >
+                    {formatCurrency(todayDayBook.totalCollected, currency)}
+                  </p>
+                </div>
+                <span className="text-xs font-mono text-[#525E56] dark:text-[#9AA39C]">
+                  {todayDayBook.paidCount} receipt{todayDayBook.paidCount === 1 ? '' : 's'}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-3 gap-2">
+                <div className="solid-surface rounded-xl p-2.5">
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-[#525E56] dark:text-[#9AA39C]">
+                    UPI
+                  </p>
+                  <p className="font-mono text-sm font-bold tabular-nums mt-0.5 text-[#4D7C0F] dark:text-[#C6FF3D]">
+                    {formatCurrency(todayDayBook.upiTotal, currency)}
+                  </p>
+                </div>
+                <div className="solid-surface rounded-xl p-2.5">
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-[#525E56] dark:text-[#9AA39C]">
+                    Cash
+                  </p>
+                  <p className="font-mono text-sm font-bold tabular-nums mt-0.5">
+                    {formatCurrency(todayDayBook.cashTotal, currency)}
+                  </p>
+                </div>
+                <div className="solid-surface rounded-xl p-2.5">
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-[#525E56] dark:text-[#9AA39C]">
+                    Card
+                  </p>
+                  <p className="font-mono text-sm font-bold tabular-nums mt-0.5">
+                    {formatCurrency(todayDayBook.cardTotal, currency)}
+                  </p>
+                </div>
+              </div>
+            </>
+          ) : (
+            <div className="grid grid-cols-2 gap-2.5">
+              <div className="solid-surface rounded-xl p-3">
+                <p className="text-[11px] text-[#525E56] dark:text-[#9AA39C]">Visits Today</p>
+                <p className="font-display text-2xl font-bold tabular-nums mt-0.5">
+                  {todayDayBook.todayCheckIns}
+                </p>
+              </div>
+              <div className="solid-surface rounded-xl p-3">
+                <p className="text-[11px] text-[#525E56] dark:text-[#9AA39C]">On Floor Now</p>
+                <p className="font-display text-2xl font-bold tabular-nums mt-0.5 text-[#4D7C0F] dark:text-[#C6FF3D]">
+                  {todayDayBook.onFloorNow}
+                </p>
+              </div>
+            </div>
+          )}
+
+          <div className="flex items-center justify-between text-xs pt-2 border-t border-black/8 dark:border-white/8 text-[#525E56] dark:text-[#9AA39C]">
+            <span>
+              <strong className="text-[#0A0C10] dark:text-[#F5F7F5] tabular-nums">
+                {todayDayBook.todayCheckIns}
+              </strong>{' '}
+              check-ins ·{' '}
+              <strong className="text-[#4D7C0F] dark:text-[#C6FF3D] tabular-nums">
+                {todayDayBook.onFloorNow}
+              </strong>{' '}
+              on floor
+            </span>
+            {!isReceptionist && todayDayBook.pendingUpiCount > 0 ? (
+              <Link
+                to="/owner/payments"
+                className="font-bold text-amber-600 dark:text-amber-400 hover:underline"
+              >
+                {todayDayBook.pendingUpiCount} UPI pending →
+              </Link>
+            ) : (
+              <Link
+                to="/owner/payments"
+                className="font-semibold text-[#4D7C0F] dark:text-[#82CB15] hover:underline"
+              >
+                Ledger →
+              </Link>
+            )}
+          </div>
+        </GlassCard>
+      </section>
 
       {/* Unified Pending Actions Inbox */}
       {pendingInboxItems.length > 0 && (
