@@ -86,6 +86,37 @@ export function AttendancePage() {
   const clubHasGpsPin = typeof tenant?.lat === 'number' && typeof tenant?.lng === 'number';
   const geofenceRadiusM = clampGeofenceRadius(tenant?.geofenceRadiusMeters);
   const dailyLimit = tenant?.dailyCheckInLimit ?? 4;
+  const autoCheckInEnabled = Boolean(tenant?.autoCheckInEnabled);
+  const autoCheckOutEnabled = tenant?.autoCheckOutEnabled !== false;
+  const autoCheckOutAfterMinutes = tenant?.autoCheckOutAfterMinutes ?? 120;
+
+  const staleActiveSessions = useMemo(() => {
+    const cutoffMs = autoCheckOutAfterMinutes * 60_000;
+    const nowMs = Date.now();
+    return attendance.filter((entry) => {
+      if (entry.status !== 'checked_in' || entry.checkOutTime) return false;
+      const dt = getAttendanceDate(entry);
+      return dt ? nowMs - dt.getTime() >= cutoffMs : false;
+    });
+  }, [attendance, autoCheckOutAfterMinutes]);
+
+  const handleAutoCloseStale = async () => {
+    if (staleActiveSessions.length === 0) {
+      toast.info('No stale active sessions found.');
+      return;
+    }
+    setBusyId('auto-close');
+    try {
+      for (const s of staleActiveSessions) {
+        await checkOutAttendance(s.id);
+      }
+      toast.success(`Auto-checked out ${staleActiveSessions.length} stale floor session(s).`);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Unable to auto-close sessions.');
+    } finally {
+      setBusyId(null);
+    }
+  };
 
   const activeSessionByMemberId = useMemo(() => {
     const map = new Map<string, Attendance>();
@@ -315,13 +346,30 @@ export function AttendancePage() {
             : 'GPS location verification is turned off — members check in via Digital Pass or reception desk with zero location tracking.'
         }
         actions={
-          <Link
-            to="/owner/settings"
-            className="h-9 px-3.5 rounded-lg border border-black/10 dark:border-white/12 text-xs font-semibold inline-flex items-center gap-1.5 hover:border-[#82CB15]/50 transition-colors"
-          >
-            <Settings className="h-3.5 w-3.5 text-[#4D7C0F] dark:text-[#82CB15]" />
-            <span>{gpsEnabled ? `GPS Zone (${geofenceRadiusM}m)` : 'GPS Optional (Off)'}</span>
-          </Link>
+          <div className="flex flex-wrap items-center gap-2">
+            {autoCheckOutEnabled && staleActiveSessions.length > 0 && (
+              <ActionButton
+                variant="secondary"
+                size="sm"
+                icon={LogOut}
+                disabled={busyId === 'auto-close'}
+                onClick={() => void handleAutoCloseStale()}
+              >
+                Auto-Close Stale ({staleActiveSessions.length})
+              </ActionButton>
+            )}
+            <Link
+              to="/owner/settings"
+              className="h-9 px-3.5 rounded-lg border border-black/10 dark:border-white/12 text-xs font-semibold inline-flex items-center gap-1.5 hover:border-[#82CB15]/50 transition-colors"
+            >
+              <Settings className="h-3.5 w-3.5 text-[#4D7C0F] dark:text-[#82CB15]" />
+              <span>
+                {gpsEnabled ? `GPS (${geofenceRadiusM}m)` : 'GPS Off'}
+                {autoCheckInEnabled ? ' · Auto In' : ''}
+                {autoCheckOutEnabled ? ` · Auto Out ${autoCheckOutAfterMinutes}m` : ''}
+              </span>
+            </Link>
+          </div>
         }
       />
 

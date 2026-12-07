@@ -169,6 +169,8 @@ service cloud.firestore {
           'installmentGraceDays', 'inactiveAtRiskDays', 'maxAnnualFreezes', 'waitlistAutoPromote',
           'referralBonusDays', 'lowStockThreshold', 'walletEnabled', 'maxWalletBalanceInr',
           'whatsappLanguage', 'whatsappTemplates', 'biometricSecretToken', 'rolePermissions',
+          'autoCheckInEnabled', 'autoCheckOutEnabled', 'autoCheckOutAfterMinutes',
+          'autoReminderEnabled', 'autoReminderDaysBefore', 'autoSendWelcomeOnEnroll',
           'createdAt'
         ])
         && data.name is string && data.name.size() >= 2 && data.name.size() <= 120
@@ -233,6 +235,12 @@ service cloud.firestore {
         && (!('whatsappLanguage' in data) || data.whatsappLanguage == null || data.whatsappLanguage in ['en', 'hinglish'])
         && (!('whatsappTemplates' in data) || data.whatsappTemplates == null || data.whatsappTemplates is map)
         && (!('biometricSecretToken' in data) || data.biometricSecretToken == null || (data.biometricSecretToken is string && data.biometricSecretToken.size() <= 120))
+        && (!('autoCheckInEnabled' in data) || data.autoCheckInEnabled == null || data.autoCheckInEnabled is bool)
+        && (!('autoCheckOutEnabled' in data) || data.autoCheckOutEnabled == null || data.autoCheckOutEnabled is bool)
+        && (!('autoCheckOutAfterMinutes' in data) || data.autoCheckOutAfterMinutes == null || (data.autoCheckOutAfterMinutes is number && data.autoCheckOutAfterMinutes >= 15 && data.autoCheckOutAfterMinutes <= 720))
+        && (!('autoReminderEnabled' in data) || data.autoReminderEnabled == null || data.autoReminderEnabled is bool)
+        && (!('autoReminderDaysBefore' in data) || data.autoReminderDaysBefore == null || data.autoReminderDaysBefore is list)
+        && (!('autoSendWelcomeOnEnroll' in data) || data.autoSendWelcomeOnEnroll == null || data.autoSendWelcomeOnEnroll is bool)
         && (!('rolePermissions' in data) || data.rolePermissions == null || data.rolePermissions is map)
         && data.createdAt is timestamp;
     }
@@ -967,7 +975,9 @@ service cloud.firestore {
               'taxSplitMode', 'invoicePrefix', 'invoiceNextSeq', 'receiptPrintFormat',
               'installmentGraceDays', 'inactiveAtRiskDays', 'maxAnnualFreezes', 'waitlistAutoPromote',
               'referralBonusDays', 'lowStockThreshold', 'walletEnabled', 'maxWalletBalanceInr',
-              'whatsappLanguage', 'whatsappTemplates', 'biometricSecretToken', 'rolePermissions'
+              'whatsappLanguage', 'whatsappTemplates', 'biometricSecretToken', 'rolePermissions',
+              'autoCheckInEnabled', 'autoCheckOutEnabled', 'autoCheckOutAfterMinutes',
+              'autoReminderEnabled', 'autoReminderDaysBefore', 'autoSendWelcomeOnEnroll'
             ])
           ) ||
           (
@@ -990,7 +1000,9 @@ service cloud.firestore {
               'taxSplitMode', 'invoicePrefix', 'invoiceNextSeq', 'receiptPrintFormat',
               'installmentGraceDays', 'inactiveAtRiskDays', 'maxAnnualFreezes', 'waitlistAutoPromote',
               'referralBonusDays', 'lowStockThreshold', 'walletEnabled', 'maxWalletBalanceInr',
-              'whatsappLanguage', 'whatsappTemplates', 'biometricSecretToken', 'rolePermissions'
+              'whatsappLanguage', 'whatsappTemplates', 'biometricSecretToken', 'rolePermissions',
+              'autoCheckInEnabled', 'autoCheckOutEnabled', 'autoCheckOutAfterMinutes',
+              'autoReminderEnabled', 'autoReminderDaysBefore', 'autoSendWelcomeOnEnroll'
             ])
           ) ||
           (
@@ -1013,7 +1025,9 @@ service cloud.firestore {
               'taxSplitMode', 'invoicePrefix', 'invoiceNextSeq', 'receiptPrintFormat',
               'installmentGraceDays', 'inactiveAtRiskDays', 'maxAnnualFreezes', 'waitlistAutoPromote',
               'referralBonusDays', 'lowStockThreshold', 'walletEnabled', 'maxWalletBalanceInr',
-              'whatsappLanguage', 'whatsappTemplates', 'biometricSecretToken'
+              'whatsappLanguage', 'whatsappTemplates', 'biometricSecretToken',
+              'autoCheckInEnabled', 'autoCheckOutEnabled', 'autoCheckOutAfterMinutes',
+              'autoReminderEnabled', 'autoReminderDaysBefore', 'autoSendWelcomeOnEnroll'
             ])
           ) ||
           (

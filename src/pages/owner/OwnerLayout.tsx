@@ -159,6 +159,9 @@ export interface UpdateTenantSettingsInput {
   geofenceRadiusMeters?: number;
   geofenceAutoPrompt?: boolean;
   geofenceAttendance?: boolean;
+  autoCheckInEnabled?: boolean;
+  autoCheckOutEnabled?: boolean;
+  autoCheckOutAfterMinutes?: number;
   checkOutPromptTemplate?: string | null;
   operatingHours?: string | null;
   noticeBoard?: string | null;
@@ -187,6 +190,9 @@ export interface UpdateTenantSettingsInput {
   maxWalletBalanceInr?: number;
   whatsappLanguage?: 'en' | 'hinglish';
   whatsappTemplates?: WhatsAppTemplatesConfig;
+  autoReminderEnabled?: boolean;
+  autoReminderDaysBefore?: number[];
+  autoSendWelcomeOnEnroll?: boolean;
   biometricSecretToken?: string | null;
   rolePermissions?: RolePermissionMatrix;
 }
@@ -1553,6 +1559,29 @@ export function OwnerLayout() {
           : {}),
         ...(input.geofenceAutoPrompt !== undefined
           ? { geofenceAutoPrompt: Boolean(input.geofenceAutoPrompt) }
+          : {}),
+        ...(input.autoCheckInEnabled !== undefined
+          ? { autoCheckInEnabled: Boolean(input.autoCheckInEnabled) }
+          : {}),
+        ...(input.autoCheckOutEnabled !== undefined
+          ? { autoCheckOutEnabled: Boolean(input.autoCheckOutEnabled) }
+          : {}),
+        ...(input.autoCheckOutAfterMinutes !== undefined
+          ? {
+              autoCheckOutAfterMinutes: Math.max(
+                15,
+                Math.min(720, Math.round(input.autoCheckOutAfterMinutes)),
+              ),
+            }
+          : {}),
+        ...(input.autoReminderEnabled !== undefined
+          ? { autoReminderEnabled: Boolean(input.autoReminderEnabled) }
+          : {}),
+        ...(input.autoReminderDaysBefore !== undefined
+          ? { autoReminderDaysBefore: input.autoReminderDaysBefore }
+          : {}),
+        ...(input.autoSendWelcomeOnEnroll !== undefined
+          ? { autoSendWelcomeOnEnroll: Boolean(input.autoSendWelcomeOnEnroll) }
           : {}),
         ...(input.checkOutPromptTemplate !== undefined
           ? {

@@ -7,12 +7,14 @@ import {
   CalendarCheck2,
   CheckCircle2,
   Clock,
+  Copy,
   CreditCard,
   IndianRupee,
   Layers,
   MessageCircle,
   RefreshCw,
   Search,
+  Send,
   ShoppingBag,
   SlidersHorizontal,
   Sparkles,
@@ -63,7 +65,11 @@ import {
   extractTimestampDate,
   getAttendanceDate,
 } from '../../utils/gymOperations';
-import { formatCurrency } from '../../utils/tenant';
+import {
+  DEFAULT_WHATSAPP_TEMPLATES_EN,
+  DEFAULT_WHATSAPP_TEMPLATES_HINGLISH,
+  formatCurrency,
+} from '../../utils/tenant';
 import { buildWhatsAppUrl, renderWhatsAppMessage } from '../../utils/billing';
 import {
   buildChurnRiskWinBackList,
@@ -178,6 +184,7 @@ export function DashboardPage() {
   );
 
   const [winBackOffer, setWinBackOffer] = useState<WinBackOfferType>('free_freeze');
+  const [reminderKind, setReminderKind] = useState<'renewal7d' | 'renewal3d' | 'expired' | 'inactiveNudge'>('renewal7d');
 
   const gymPulse = useMemo(() => buildGymPulse(attendance), [attendance]);
   const renewalRadar = useMemo(() => buildRenewalRadar(members), [members]);
@@ -265,6 +272,51 @@ export function DashboardPage() {
       totalPaidVolume,
     };
   }, [members, payments, storeOrders, storeItems]);
+
+  const reminderQueue = useMemo(() => {
+    const basePack =
+      tenant?.whatsappLanguage === 'hinglish'
+        ? DEFAULT_WHATSAPP_TEMPLATES_HINGLISH
+        : DEFAULT_WHATSAPP_TEMPLATES_EN;
+    const mergedTemplates = { ...basePack, ...(tenant?.whatsappTemplates ?? {}) };
+    const templateText =
+      mergedTemplates[reminderKind] ||
+      tenant?.whatsappTemplate ||
+      DEFAULT_WHATSAPP_TEMPLATES_EN.renewal7d;
+
+    const candidates: Member[] =
+      reminderKind === 'expired'
+        ? renewalRadar.overdue.map((x) => x.member)
+        : reminderKind === 'inactiveNudge'
+          ? churnRisks.map((c) => c.member)
+          : reminderKind === 'renewal3d'
+            ? [...renewalRadar.expiringToday, ...renewalRadar.within3Days].map((x) => x.member)
+            : [
+                ...renewalRadar.expiringToday,
+                ...renewalRadar.within3Days,
+                ...renewalRadar.within7Days,
+              ].map((x) => x.member);
+
+    return candidates
+      .filter((m) => Boolean(m.phone && m.phone.trim()))
+      .map((m) => {
+        const message = renderWhatsAppMessage(templateText, {
+          name: m.name,
+          plan: m.planName || 'Membership',
+          gym: tenant?.name || 'our gym',
+          expiry: m.expiryDate || 'soon',
+        });
+        return {
+          member: m,
+          message,
+          waUrl: buildWhatsAppUrl(m.phone, message),
+          sentToday: Boolean(m.lastReminderSentAt?.startsWith(todayDayBook.dateIso)),
+        };
+      })
+      .filter((item) => Boolean(item.waUrl));
+  }, [tenant, reminderKind, renewalRadar, churnRisks, todayDayBook.dateIso]);
+
+  const nextUnsentReminder = reminderQueue.find((r) => !r.sentToday) ?? reminderQueue[0] ?? null;
 
   const pendingInboxItems = useMemo(() => {
     const items: Array<{
@@ -473,6 +525,68 @@ export function DashboardPage() {
           </>
         }
       />
+
+      {/* Quick Data Entry Strip */}
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+        <button
+          type="button"
+          onClick={() => navigate('/owner/members?action=add')}
+          className="glass-card rounded-2xl px-3.5 py-2.5 flex items-center gap-2.5 text-left hover:border-[#82CB15]/50 cursor-pointer"
+        >
+          <span className="h-8 w-8 rounded-xl bg-[#82CB15] text-[#0A0C10] inline-flex items-center justify-center shrink-0">
+            <UserPlus className="h-4 w-4" />
+          </span>
+          <div className="min-w-0">
+            <p className="text-xs font-bold truncate">Enroll Member</p>
+            <p className="text-[11px] text-[#525E56] dark:text-[#9AA39C] truncate">New walk-in signup</p>
+          </div>
+        </button>
+        <button
+          type="button"
+          onClick={() => navigate('/owner/attendance')}
+          className="glass-card rounded-2xl px-3.5 py-2.5 flex items-center gap-2.5 text-left hover:border-[#82CB15]/50 cursor-pointer"
+        >
+          <span className="h-8 w-8 rounded-xl bg-[#82CB15]/15 text-[#4D7C0F] dark:text-[#82CB15] inline-flex items-center justify-center shrink-0">
+            <CalendarCheck2 className="h-4 w-4" />
+          </span>
+          <div className="min-w-0">
+            <p className="text-xs font-bold truncate">QR / Desk Check-In</p>
+            <p className="text-[11px] text-[#525E56] dark:text-[#9AA39C] truncate">Scan pass or mark floor</p>
+          </div>
+        </button>
+        {!isReceptionist && (
+          <button
+            type="button"
+            onClick={() => navigate('/owner/payments?action=add')}
+            className="glass-card rounded-2xl px-3.5 py-2.5 flex items-center gap-2.5 text-left hover:border-[#82CB15]/50 cursor-pointer"
+          >
+            <span className="h-8 w-8 rounded-xl bg-[#82CB15]/15 text-[#4D7C0F] dark:text-[#82CB15] inline-flex items-center justify-center shrink-0">
+              <CreditCard className="h-4 w-4" />
+            </span>
+            <div className="min-w-0">
+              <p className="text-xs font-bold truncate">Collect Fee / UPI</p>
+              <p className="text-[11px] text-[#525E56] dark:text-[#9AA39C] truncate">Log cash, card or UTR</p>
+            </div>
+          </button>
+        )}
+        <button
+          type="button"
+          onClick={() => navigate(isReceptionist ? '/owner/leads?action=add' : '/owner/finance')}
+          className="glass-card rounded-2xl px-3.5 py-2.5 flex items-center gap-2.5 text-left hover:border-[#82CB15]/50 cursor-pointer"
+        >
+          <span className="h-8 w-8 rounded-xl bg-[#82CB15]/15 text-[#4D7C0F] dark:text-[#82CB15] inline-flex items-center justify-center shrink-0">
+            <Wallet className="h-4 w-4" />
+          </span>
+          <div className="min-w-0">
+            <p className="text-xs font-bold truncate">
+              {isReceptionist ? 'Add Walk-In Lead' : 'Log Expense / P&L'}
+            </p>
+            <p className="text-[11px] text-[#525E56] dark:text-[#9AA39C] truncate">
+              {isReceptionist ? 'Capture trial inquiry' : 'Track rent & club bills'}
+            </p>
+          </div>
+        </button>
+      </div>
 
       {/* KPI Metric Strip */}
       <div className="grid grid-cols-2 xl:grid-cols-4 gap-3 sm:gap-4">
@@ -861,6 +975,77 @@ export function DashboardPage() {
           </div>
         </GlassCard>
       </section>
+
+      {/* Smart Automated Due Reminder Dispatcher */}
+      {tenant?.autoReminderEnabled !== false && (
+        <SolidPanel className="p-4 sm:p-5 space-y-3.5">
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+            <div className="flex items-start gap-3">
+              <span className="h-9 w-9 rounded-xl bg-[#25d366]/15 text-[#15803D] dark:text-[#25d366] inline-flex items-center justify-center shrink-0">
+                <MessageCircle className="h-4 w-4" />
+              </span>
+              <div>
+                <h2 className="font-display text-sm sm:text-base font-bold">
+                  Automated Due Reminder &amp; WhatsApp Queue
+                </h2>
+                <p className="text-xs text-[#525E56] dark:text-[#9AA39C]">
+                  {reminderQueue.length} member(s) in queue ·{' '}
+                  {reminderQueue.filter((r) => r.sentToday).length} dispatched today (
+                  {tenant?.whatsappLanguage === 'hinglish' ? 'Hinglish' : 'English'} templates)
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                aria-label="Reminder message template type"
+                value={reminderKind}
+                onChange={(e) =>
+                  setReminderKind(
+                    e.target.value as 'renewal7d' | 'renewal3d' | 'expired' | 'inactiveNudge',
+                  )
+                }
+                className="h-9 rounded-xl bg-black/[0.04] dark:bg-white/[0.06] border border-black/10 dark:border-white/10 px-3 text-xs font-semibold"
+              >
+                <option value="renewal7d">Renewal Due (≤ 7d)</option>
+                <option value="renewal3d">Urgent Expiry (≤ 3d)</option>
+                <option value="expired">Overdue / Expired</option>
+                <option value="inactiveNudge">Inactive 10+ Days</option>
+              </select>
+
+              {nextUnsentReminder?.waUrl && (
+                <a
+                  href={nextUnsentReminder.waUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={() => void markReminderSent(nextUnsentReminder.member.id)}
+                  className="h-9 px-3.5 rounded-xl bg-[#25d366] hover:bg-[#1ebe5d] text-[#0A0C10] text-xs font-bold inline-flex items-center gap-1.5"
+                >
+                  <Send className="h-3.5 w-3.5" />
+                  Send Next ({nextUnsentReminder.member.name.split(' ')[0]})
+                </a>
+              )}
+
+              {reminderQueue.length > 0 && (
+                <ActionButton
+                  variant="secondary"
+                  size="sm"
+                  icon={Copy}
+                  onClick={() => {
+                    const summary = reminderQueue
+                      .map((r) => `${r.member.name} (${r.member.phone}): ${r.message}`)
+                      .join('\n');
+                    void navigator.clipboard?.writeText(summary);
+                    toast.success(`Copied ${reminderQueue.length} due reminder message(s).`);
+                  }}
+                >
+                  Copy Queue
+                </ActionButton>
+              )}
+            </div>
+          </div>
+        </SolidPanel>
+      )}
 
       {/* Unified Pending Actions Inbox */}
       {pendingInboxItems.length > 0 && (

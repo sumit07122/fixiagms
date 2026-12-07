@@ -2074,6 +2074,13 @@ const ErpSettingsSchema = z.object({
   hideTrainerPhone: z.boolean().optional(),
   geofenceAttendance: z.boolean().optional(),
   geofenceRadiusMeters: z.number().finite().min(50).max(500).optional(),
+  geofenceAutoPrompt: z.boolean().optional(),
+  autoCheckInEnabled: z.boolean().optional(),
+  autoCheckOutEnabled: z.boolean().optional(),
+  autoCheckOutAfterMinutes: z.number().int().min(15).max(720).optional(),
+  autoReminderEnabled: z.boolean().optional(),
+  autoReminderDaysBefore: z.array(z.number().int().min(0).max(30)).max(6).optional(),
+  autoSendWelcomeOnEnroll: z.boolean().optional(),
   rolePermissions: RoleCapabilitiesSchema.optional(),
 });
 
@@ -2148,6 +2155,13 @@ export async function handleUpdateErpSettings(
     'selfFreezeMaxDays',
     'defaultPtSplitPct',
     'hideTrainerPhone',
+    'geofenceAutoPrompt',
+    'autoCheckInEnabled',
+    'autoCheckOutEnabled',
+    'autoCheckOutAfterMinutes',
+    'autoReminderEnabled',
+    'autoReminderDaysBefore',
+    'autoSendWelcomeOnEnroll',
   ];
 
   for (const key of scalarFields) {

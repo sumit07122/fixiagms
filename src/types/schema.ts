@@ -212,6 +212,9 @@ export interface Tenant {
   locationUpdatedAt?: string | null;
   geofenceRadiusMeters?: number;
   geofenceAutoPrompt?: boolean;
+  autoCheckInEnabled?: boolean;
+  autoCheckOutEnabled?: boolean;
+  autoCheckOutAfterMinutes?: number;
   checkOutPromptTemplate?: string | null;
   // V2 Club Operations & Policies
   operatingHours?: string | null;
@@ -241,6 +244,9 @@ export interface Tenant {
   maxWalletBalanceInr?: number;
   whatsappLanguage?: 'en' | 'hinglish';
   whatsappTemplates?: WhatsAppTemplatesConfig;
+  autoReminderEnabled?: boolean;
+  autoReminderDaysBefore?: number[];
+  autoSendWelcomeOnEnroll?: boolean;
   biometricSecretToken?: string | null;
   rolePermissions?: RolePermissionMatrix;
   featureFlags?: TenantFeatureFlags;

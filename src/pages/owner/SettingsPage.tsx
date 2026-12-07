@@ -156,6 +156,9 @@ export function SettingsPage() {
   const [geofenceRadiusMeters, setGeofenceRadiusMeters] = useState<number>(100);
   const [geofenceAutoPrompt, setGeofenceAutoPrompt] = useState<boolean>(true);
   const [geofenceAttendance, setGeofenceAttendance] = useState<boolean>(true);
+  const [autoCheckInEnabled, setAutoCheckInEnabled] = useState<boolean>(false);
+  const [autoCheckOutEnabled, setAutoCheckOutEnabled] = useState<boolean>(true);
+  const [autoCheckOutAfterMinutes, setAutoCheckOutAfterMinutes] = useState<number>(120);
 
   // Access & Security ERP
   const [qrMode, setQrMode] = useState<'static' | 'dynamic_60s'>('static');
@@ -195,6 +198,8 @@ export function SettingsPage() {
   const [whatsappTemplates, setWhatsappTemplates] = useState<WhatsAppTemplatesConfig>(
     DEFAULT_WHATSAPP_TEMPLATES_EN,
   );
+  const [autoReminderEnabled, setAutoReminderEnabled] = useState<boolean>(true);
+  const [autoSendWelcomeOnEnroll, setAutoSendWelcomeOnEnroll] = useState<boolean>(true);
 
   // Store & Wallet Ops
   const [lowStockThreshold, setLowStockThreshold] = useState<number>(5);
@@ -239,6 +244,9 @@ export function SettingsPage() {
     );
     setGeofenceAutoPrompt(tenant.geofenceAutoPrompt !== false);
     setGeofenceAttendance(tenant.featureFlags?.geofenceAttendance !== false);
+    setAutoCheckInEnabled(Boolean(tenant.autoCheckInEnabled));
+    setAutoCheckOutEnabled(tenant.autoCheckOutEnabled !== false);
+    setAutoCheckOutAfterMinutes(tenant.autoCheckOutAfterMinutes ?? 120);
 
     setQrMode(tenant.qrMode ?? 'static');
     setQrGraceDays(tenant.qrGraceDays ?? 3);
@@ -280,6 +288,8 @@ export function SettingsPage() {
         : DEFAULT_WHATSAPP_TEMPLATES_EN),
       ...(tenant.whatsappTemplates ?? {}),
     });
+    setAutoReminderEnabled(tenant.autoReminderEnabled !== false);
+    setAutoSendWelcomeOnEnroll(tenant.autoSendWelcomeOnEnroll !== false);
 
     setLowStockThreshold(tenant.lowStockThreshold ?? 5);
     setWalletEnabled(tenant.walletEnabled !== false);
@@ -342,6 +352,11 @@ export function SettingsPage() {
         geofenceRadiusMeters,
         geofenceAutoPrompt,
         geofenceAttendance,
+        autoCheckInEnabled,
+        autoCheckOutEnabled,
+        autoCheckOutAfterMinutes,
+        autoReminderEnabled,
+        autoSendWelcomeOnEnroll,
         taxLabel,
         taxNumber,
         taxRate,
@@ -405,6 +420,12 @@ export function SettingsPage() {
         hideTrainerPhone,
         geofenceAttendance,
         geofenceRadiusMeters,
+        geofenceAutoPrompt,
+        autoCheckInEnabled,
+        autoCheckOutEnabled,
+        autoCheckOutAfterMinutes,
+        autoReminderEnabled,
+        autoSendWelcomeOnEnroll,
         ...(canEditRoleMatrix ? { rolePermissions: roleMatrix } : {}),
       });
 
@@ -1050,6 +1071,38 @@ export function SettingsPage() {
                   <span>Auto-prompt member check-out when leaving club radius</span>
                 </label>
               </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-3 border-t border-zinc-200/80 dark:border-zinc-800/80 items-center">
+                <label className="flex items-center gap-2.5 text-xs font-medium cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={autoCheckInEnabled}
+                    onChange={(e) => setAutoCheckInEnabled(e.target.checked)}
+                    className="h-4 w-4 accent-[#82cb15] rounded"
+                  />
+                  <span>Auto check-in inside GPS radius</span>
+                </label>
+                <label className="flex items-center gap-2.5 text-xs font-medium cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={autoCheckOutEnabled}
+                    onChange={(e) => setAutoCheckOutEnabled(e.target.checked)}
+                    className="h-4 w-4 accent-[#82cb15] rounded"
+                  />
+                  <span>Auto check-out stale sessions</span>
+                </label>
+                <FormField label="Auto Check-Out After (Minutes)" htmlFor="set-auto-checkout-min">
+                  <input
+                    id="set-auto-checkout-min"
+                    type="number"
+                    min={15}
+                    max={720}
+                    value={autoCheckOutAfterMinutes}
+                    onChange={(e) => setAutoCheckOutAfterMinutes(Number(e.target.value) || 120)}
+                    className={`${INPUT_CLASS} font-mono`}
+                  />
+                </FormField>
+              </div>
             </SolidPanel>
           </div>
         )}
@@ -1344,6 +1397,27 @@ export function SettingsPage() {
                 className="w-full rounded-xl bg-white dark:bg-[#0a0c10] border border-zinc-200 dark:border-zinc-800 px-3.5 py-2.5 text-sm focus:outline-none focus:border-[#82cb15]"
               />
             </FormField>
+
+            <div className="flex flex-wrap gap-4 py-1">
+              <label className="inline-flex items-center gap-2 text-xs font-medium cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={autoReminderEnabled}
+                  onChange={(e) => setAutoReminderEnabled(e.target.checked)}
+                  className="h-4 w-4 accent-[#82cb15] rounded"
+                />
+                <span>Enable Automated Due Reminder Queue on Dashboard</span>
+              </label>
+              <label className="inline-flex items-center gap-2 text-xs font-medium cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={autoSendWelcomeOnEnroll}
+                  onChange={(e) => setAutoSendWelcomeOnEnroll(e.target.checked)}
+                  className="h-4 w-4 accent-[#82cb15] rounded"
+                />
+                <span>Prepare WhatsApp Welcome on New Member Enrollment</span>
+              </label>
+            </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               {(
