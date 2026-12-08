@@ -115,34 +115,52 @@ const PLAN_TIERS = [
     price: '₹999',
     period: '/month',
     setup: '14-day free trial · Zero GST',
-    cta: 'Start Free Trial',
+    cta: 'Start ₹999 Trial',
     planKey: 'starter' as const,
     highlighted: false,
     features: [
-      'Up to 75 active members',
-      'Front-desk + optional GPS attendance',
+      'Up to 75 active members (full core CRM)',
+      'Front-desk QR + optional GPS attendance',
       'Direct UPI billing & GST receipts (0% cut)',
       'Renewal Radar + WhatsApp reminders',
       'Member Digital Pass & Muscle Explorer',
-      '2 AI workout plans per month',
+      '2 AI workout & diet plans / month',
     ],
   },
   {
-    name: 'All-Inclusive Pro',
-    tag: 'Growing Clubs & Chains',
-    price: '₹999',
+    name: 'Growth',
+    tag: 'Most Popular · Single Clubs',
+    price: '₹1,499',
     period: '/month',
-    setup: '₹4,999 one-time setup (incl. Month 1 + CSV migration)',
-    cta: 'Launch Pro Trial',
-    planKey: 'all_in_one' as const,
+    setup: '₹4,999 one-time setup (incl. Month 1 + CSV)',
+    cta: 'Launch Growth Trial',
+    planKey: 'growth' as const,
     highlighted: true,
     features: [
       'Unlimited active & archived members',
-      'Owner, Receptionist, Trainer & Member portals',
-      '6-stage Leads Kanban & Member 360 CRM',
-      'In-Club Supplement Store & POS billing',
-      'Unlimited AI workout & Indian diet plans',
-      'Multi-branch switching & GSTR-1 exports',
+      'Owner, Manager, Receptionist & Trainer roles',
+      'Automated Due Reminder & Broadcast Queue',
+      'In-Club Supplement Store POS & Club Wallet',
+      'Expense & P&L Finance + GSTR-1 exports',
+      '6-stage Leads Kanban & Member 360',
+    ],
+  },
+  {
+    name: 'Pro Chain',
+    tag: 'Multi-Branch & High-Volume',
+    price: '₹2,500',
+    period: '/month',
+    setup: 'Priority migration · Dedicated setup',
+    cta: 'Start Pro Chain',
+    planKey: 'pro' as const,
+    highlighted: false,
+    features: [
+      'Everything in Growth included',
+      'Multi-Branch chain switching & consolidated KPIs',
+      'Unlimited AI Workout & Indian Diet Builder',
+      'Biometric / Turnstile webhook bridge',
+      'Custom English & Hinglish WhatsApp packs',
+      '80mm Thermal POS & priority support',
     ],
   },
 ] as const;
@@ -492,7 +510,7 @@ export function HomePage() {
               </h2>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
               {PLAN_TIERS.map((tier) => (
                 <div
                   key={tier.name}

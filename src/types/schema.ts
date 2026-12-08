@@ -7,7 +7,7 @@ export type UserRole =
   | 'receptionist'
   | 'trainer'
   | 'member';
-export type SaasPlan = 'all_in_one' | 'starter' | 'pro';
+export type SaasPlan = 'starter' | 'growth' | 'pro' | 'all_in_one';
 export type SubscriptionStatus = 'trialing' | 'active' | 'expired';
 export type TenantStatus = 'active' | 'suspended';
 export type CurrencyCode = 'INR' | 'USD' | 'AED' | 'GBP' | 'EUR';
@@ -1056,9 +1056,10 @@ export const SAAS_FLAT_PRICING_INR = {
 } as const;
 
 export const SAAS_PLAN_PRICING_INR: Record<SaasPlan, number> = {
-  all_in_one: 999,
   starter: 999,
-  pro: 2499,
+  growth: 1499,
+  all_in_one: 1499,
+  pro: 2500,
 };
 
 export const STARTER_PLAN_LIMITS = {

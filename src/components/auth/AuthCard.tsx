@@ -38,7 +38,7 @@ function formatAuthError(error: unknown): string {
 
 interface AuthCardProps {
   initialMode?: 'signin' | 'signup';
-  selectedPlanHint?: 'all_in_one' | 'starter' | 'pro' | null;
+  selectedPlanHint?: 'all_in_one' | 'starter' | 'growth' | 'pro' | null;
   headingId?: string;
 }
 

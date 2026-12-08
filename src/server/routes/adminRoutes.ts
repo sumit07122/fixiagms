@@ -5,6 +5,7 @@ import { isCloudSqlConfigured, sanitizeSqlError } from '../../db/index.js';
 import { insertAuditLog, listAuditLogs } from '../../db/erpRepositories.js';
 import {
   INSPECT_MODE_DURATION_MINUTES,
+  SAAS_PLAN_PRICING_INR,
   type CurrencyCode,
   type InspectSession,
   type SaasPlan,
@@ -76,7 +77,7 @@ const ProvisionGymSchema = z.object({
   ownerEmail: z.string().trim().email().max(254),
   phone: z.string().trim().max(30).optional(),
   currency: z.enum(['INR', 'USD', 'AED', 'GBP', 'EUR']).default('INR'),
-  saasPlan: z.enum(['all_in_one', 'starter', 'pro']).default('all_in_one'),
+  saasPlan: z.enum(['all_in_one', 'starter', 'growth', 'pro']).default('growth'),
   trialDays: z.number().int().min(0).max(90).default(14),
   markOnboardingPaid: z.boolean().default(false),
   customMonthlyRateInr: z.number().min(0).max(500000).nullable().optional(),
@@ -274,6 +275,10 @@ const ExtendTenantSchema = z.object({
   tenantId: z.string().trim().min(2).max(128),
   action: z.enum(['extend_trial', 'extend_active', 'mark_offline_paid', 'update_overrides']),
   days: z.number().int().min(1).max(365).optional(),
+  saasPlan: z.enum(['all_in_one', 'starter', 'growth', 'pro']).optional(),
+  subscriptionStatus: z.enum(['trialing', 'active', 'expired']).optional(),
+  onboardingFeePaid: z.boolean().optional(),
+  monthlyRateInr: z.number().min(0).max(500000).optional(),
   customMonthlyRateInr: z.number().min(0).max(500000).nullable().optional(),
   branchCountAllowed: z.number().int().min(1).max(100).optional(),
   featureFlags: z.record(z.string(), z.boolean()).optional(),
@@ -294,8 +299,18 @@ export async function handleExtendTenantSubscription(
     return { status: 400, body: { error: 'Invalid tenant override payload.' } };
   }
 
-  const { tenantId, action, days, customMonthlyRateInr, branchCountAllowed, featureFlags } =
-    parsed.data;
+  const {
+    tenantId,
+    action,
+    days,
+    saasPlan,
+    subscriptionStatus,
+    onboardingFeePaid,
+    monthlyRateInr,
+    customMonthlyRateInr,
+    branchCountAllowed,
+    featureFlags,
+  } = parsed.data;
   const db = deps?.db ?? getAdminDb();
   const now = (deps?.now ?? (() => new Date()))();
   const tenantRef = db.collection('tenants').doc(tenantId);
@@ -320,6 +335,24 @@ export async function handleExtendTenantSubscription(
     updates.currentPeriodEnd = Timestamp.fromDate(nextEnd);
     updates.lastPaymentAt = Timestamp.fromDate(now);
   } else if (action === 'update_overrides') {
+    if (saasPlan !== undefined) {
+      updates.saasPlan = saasPlan;
+      if (monthlyRateInr === undefined && customMonthlyRateInr === undefined) {
+        updates.monthlyRateInr = SAAS_PLAN_PRICING_INR[saasPlan];
+      }
+    }
+    if (subscriptionStatus !== undefined) {
+      updates.subscriptionStatus = subscriptionStatus;
+      if (subscriptionStatus === 'active') {
+        updates.status = 'active';
+      }
+    }
+    if (onboardingFeePaid !== undefined) {
+      updates.onboardingFeePaid = onboardingFeePaid;
+    }
+    if (monthlyRateInr !== undefined) {
+      updates.monthlyRateInr = monthlyRateInr;
+    }
     if (customMonthlyRateInr !== undefined) {
       updates.customMonthlyRateInr = customMonthlyRateInr;
       if (customMonthlyRateInr !== null) {
@@ -540,4 +573,96 @@ export async function handleStopInspectSession(
     },
   };
 }
+
+const DeleteTenantSchema = z.object({
+  tenantId: z.string().trim().min(2).max(128),
+});
+
+export async function handleDeleteTenant(
+  ctx: RouteContext,
+  deps?: AdminRouteDeps,
+): Promise<RouteResult> {
+  const inspectErr = assertNotInspectReadOnly(ctx);
+  if (inspectErr) return inspectErr;
+
+  const { actor, error } = await requireSuperAdmin(ctx.authHeader, deps);
+  if (error || !actor) return error!;
+
+  const parsed = DeleteTenantSchema.safeParse(ctx.body);
+  if (!parsed.success) {
+    return { status: 400, body: { error: 'Valid tenantId is required.' } };
+  }
+
+  const db = deps?.db ?? getAdminDb();
+  const now = (deps?.now ?? (() => new Date()))();
+  const tenantId = parsed.data.tenantId;
+  const tenantRef = db.collection('tenants').doc(tenantId);
+  const tenantSnap = await tenantRef.get();
+  if (!tenantSnap.exists) {
+    return { status: 404, body: { error: 'Gym tenant not found.' } };
+  }
+
+  const tenantData = tenantSnap.data() as Partial<Tenant>;
+  if (typeof db.recursiveDelete === 'function') {
+    await db.recursiveDelete(tenantRef);
+  } else {
+    await tenantRef.delete();
+  }
+
+  if (tenantData.slug) {
+    await db.collection('tenantSlugs').doc(tenantData.slug).delete().catch(() => {});
+  }
+
+  const invitesSnap = await db
+    .collection('ownerClaimInvites')
+    .where('tenantId', '==', tenantId)
+    .get()
+    .catch(() => null);
+  if (invitesSnap && !invitesSnap.empty) {
+    for (const d of invitesSnap.docs) {
+      await db.collection('ownerClaimInvites').doc(d.id).delete().catch(() => {});
+    }
+  }
+
+  const usersSnap = await db
+    .collection('users')
+    .where('tenantId', '==', tenantId)
+    .get()
+    .catch(() => null);
+  if (usersSnap && !usersSnap.empty) {
+    for (const u of usersSnap.docs) {
+      const uData = u.data() as { role?: string };
+      if (uData.role !== 'super_admin') {
+        await db
+          .collection('users')
+          .doc(u.id)
+          .update({ tenantId: null, role: 'member' })
+          .catch(() => {});
+      }
+    }
+  }
+
+  await safeAuditLog(
+    {
+      actorUid: actor.uid,
+      actorEmail: actor.email,
+      actorRole: actor.role,
+      action: 'TENANT_DELETED',
+      targetTenantId: tenantId,
+      targetEntityId: tenantId,
+      details: { gymName: tenantData.name || tenantId, slug: tenantData.slug || null },
+    },
+    { db, now, ip: ctx.ip ?? null },
+  );
+
+  return {
+    status: 200,
+    body: {
+      ok: true,
+      deletedTenantId: tenantId,
+      deletedGymName: tenantData.name || tenantId,
+    },
+  };
+}
+
 

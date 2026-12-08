@@ -1,7 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { handleProvisionGym, handleExtendTenantSubscription } from './adminRoutes';
-import { handleClaimOwnerInvite, handleGetPublicClub, handleSubmitClubTrialLead } from './onboardingRoutes';
+import { handleDeleteTenant, handleProvisionGym, handleExtendTenantSubscription } from './adminRoutes';
+import { handleClaimOwnerInvite, handleGetPublicClub, handleRegisterGym, handleSubmitClubTrialLead } from './onboardingRoutes';
 
 function createAdminMockDb() {
   const store: Record<string, Record<string, unknown>> = {};
@@ -53,6 +53,9 @@ function createAdminMockDb() {
     },
     update: async (updates: Record<string, unknown>) => {
       store[docPath] = { ...store[docPath], ...updates };
+    },
+    delete: async () => {
+      delete store[docPath];
     },
   });
 
@@ -194,5 +197,87 @@ describe('adminRoutes + onboardingRoutes', () => {
       { db, now: () => fixedNow },
     );
     assert.equal(leadRes.status, 201);
+  });
+
+  it('registers a new gym cleanly, assigns 999/1499/2500 packages manually, and deletes a gym', async () => {
+    const { db, store } = createAdminMockDb();
+    const fixedNow = new Date('2026-12-08T10:00:00.000Z');
+    const adminDeps = {
+      db,
+      now: () => fixedNow,
+      authenticate: async () => ({
+        uid: 'sa_1',
+        email: 'krishna0202thakur@gmail.com',
+        emailVerified: true,
+        role: 'super_admin' as const,
+        tenantId: null,
+      }),
+    };
+
+    // 1. Self-serve new gym registration works cleanly on starter (999)
+    const regRes = await handleRegisterGym(
+      {
+        authHeader: 'Bearer u1',
+        body: { name: 'Apex Fitness', city: 'Pune', currency: 'INR', saasPlan: 'starter' },
+      },
+      {
+        db,
+        now: () => fixedNow,
+        verifyTokenOnly: async () => ({
+          uid: 'new_owner_1',
+          email: 'owner@apex.in',
+          emailVerified: true,
+        }),
+      },
+    );
+    assert.equal(regRes.status, 201);
+    const createdTenantId = (regRes.body as any).tenant.id as string;
+    assert.equal(store[`tenants/${createdTenantId}`].saasPlan, 'starter');
+    assert.equal(store[`tenants/${createdTenantId}`].monthlyRateInr, 999);
+    assert.equal(store['users/new_owner_1'].role, 'owner');
+    assert.equal(store['users/new_owner_1'].tenantId, createdTenantId);
+
+    // 2. Super Admin manually assigns Growth (1499) -> Pro Chain (2500)
+    const assignGrowth = await handleExtendTenantSubscription(
+      {
+        authHeader: 'Bearer sa',
+        body: {
+          tenantId: createdTenantId,
+          action: 'update_overrides',
+          saasPlan: 'growth',
+          subscriptionStatus: 'active',
+          onboardingFeePaid: true,
+        },
+      },
+      adminDeps,
+    );
+    assert.equal(assignGrowth.status, 200);
+    assert.equal(store[`tenants/${createdTenantId}`].saasPlan, 'growth');
+    assert.equal(store[`tenants/${createdTenantId}`].monthlyRateInr, 1499);
+    assert.equal(store[`tenants/${createdTenantId}`].subscriptionStatus, 'active');
+
+    const assignPro = await handleExtendTenantSubscription(
+      {
+        authHeader: 'Bearer sa',
+        body: {
+          tenantId: createdTenantId,
+          action: 'update_overrides',
+          saasPlan: 'pro',
+        },
+      },
+      adminDeps,
+    );
+    assert.equal(assignPro.status, 200);
+    assert.equal(store[`tenants/${createdTenantId}`].saasPlan, 'pro');
+    assert.equal(store[`tenants/${createdTenantId}`].monthlyRateInr, 2500);
+
+    // 3. Super Admin deletes the gym and unlinks user cleanly
+    const delRes = await handleDeleteTenant(
+      { authHeader: 'Bearer sa', body: { tenantId: createdTenantId } },
+      adminDeps,
+    );
+    assert.equal(delRes.status, 200);
+    assert.equal(store[`tenants/${createdTenantId}`], undefined);
+    assert.equal(store['users/new_owner_1'].tenantId, null);
   });
 });

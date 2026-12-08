@@ -1,5 +1,6 @@
 import { handleGenerateAiPlan } from './aiHandler.js';
 import {
+  handleDeleteTenant,
   handleExtendTenantSubscription,
   handleGetAuditLogs,
   handleProvisionGym,
@@ -26,6 +27,7 @@ import {
 import {
   handleClaimOwnerInvite,
   handleGetPublicClub,
+  handleRegisterGym,
   handleSubmitClubTrialLead,
 } from './routes/onboardingRoutes.js';
 import {
@@ -360,6 +362,26 @@ const ROUTES: Record<string, RouteDefinition> = {
     method: 'POST',
     handler: async (req) =>
       handleExtendTenantSubscription({
+        authHeader: getAuthHeader(req.headers),
+        inspectSessionId: getInspectHeader(req.headers),
+        body: req.body,
+        ip: getClientIp(req),
+      }),
+  },
+  '/api/admin/tenants/delete': {
+    method: 'POST',
+    handler: async (req) =>
+      handleDeleteTenant({
+        authHeader: getAuthHeader(req.headers),
+        inspectSessionId: getInspectHeader(req.headers),
+        body: req.body,
+        ip: getClientIp(req),
+      }),
+  },
+  '/api/onboarding/register-gym': {
+    method: 'POST',
+    handler: async (req) =>
+      handleRegisterGym({
         authHeader: getAuthHeader(req.headers),
         inspectSessionId: getInspectHeader(req.headers),
         body: req.body,

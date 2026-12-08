@@ -4,6 +4,7 @@ import path from 'node:path';
 import express from 'express';
 import { handleGenerateAiPlan } from './src/server/aiHandler';
 import {
+  handleDeleteTenant,
   handleExtendTenantSubscription,
   handleGetAuditLogs,
   handleProvisionGym,
@@ -32,6 +33,7 @@ import {
 import {
   handleClaimOwnerInvite,
   handleGetPublicClub,
+  handleRegisterGym,
   handleSubmitClubTrialLead,
 } from './src/server/routes/onboardingRoutes';
 import {
@@ -496,6 +498,28 @@ async function startServer() {
   app.post('/api/admin/tenants/extend', (req, res) =>
     void sendSafe(res, () =>
       handleExtendTenantSubscription({
+        authHeader: req.headers.authorization,
+        inspectSessionId: req.headers['x-inspect-session-id'],
+        body: req.body,
+        ip: resolveClientIp(req),
+      }),
+    ),
+  );
+
+  app.post('/api/admin/tenants/delete', (req, res) =>
+    void sendSafe(res, () =>
+      handleDeleteTenant({
+        authHeader: req.headers.authorization,
+        inspectSessionId: req.headers['x-inspect-session-id'],
+        body: req.body,
+        ip: resolveClientIp(req),
+      }),
+    ),
+  );
+
+  app.post('/api/onboarding/register-gym', (req, res) =>
+    void sendSafe(res, () =>
+      handleRegisterGym({
         authHeader: req.headers.authorization,
         inspectSessionId: req.headers['x-inspect-session-id'],
         body: req.body,

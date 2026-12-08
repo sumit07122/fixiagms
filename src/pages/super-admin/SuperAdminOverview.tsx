@@ -11,6 +11,7 @@ import {
   Loader2,
   Plus,
   Sparkles,
+  Trash2,
 } from 'lucide-react';
 import type { SuperAdminOutletContext } from './SuperAdminLayout';
 import { calculatePlatformMetrics, formatCurrency } from '../../utils/tenant';
@@ -37,7 +38,9 @@ export function SuperAdminOverview() {
     loading,
     seedingDemo,
     notice,
+    updatingId,
     inspectTenantAsOwner,
+    deleteTenant,
     seedDemoData,
   } = useOutletContext<SuperAdminOutletContext>();
   const { toast } = useToast();
@@ -102,7 +105,7 @@ export function SuperAdminOverview() {
     <div className="space-y-6">
       <PageHeader
         eyebrow="Platform Control"
-        title="Fixia GymOS Platform Health"
+        title="Fixia GMS Platform Health"
         subtitle="Live club subscriptions, 14-day trials, verified SaaS revenue, and pending onboarding leads."
         actions={
           <div className="flex flex-wrap gap-2">
@@ -358,6 +361,24 @@ export function SuperAdminOverview() {
                   >
                     <Eye className="h-3.5 w-3.5" />
                     Inspect
+                  </button>
+                  <button
+                    type="button"
+                    disabled={updatingId === item.id}
+                    onClick={() => {
+                      if (!window.confirm(`Permanently delete "${item.name}" and its workspace data?`)) {
+                        return;
+                      }
+                      void deleteTenant(item)
+                        .then(() => toast(`Deleted ${item.name}.`, 'success'))
+                        .catch((err) =>
+                          toast(err instanceof Error ? err.message : 'Unable to delete gym.', 'error'),
+                        );
+                    }}
+                    className="h-8 px-2.5 rounded-lg border border-red-500/30 text-xs font-semibold text-red-600 dark:text-red-400 hover:bg-red-500/10 inline-flex items-center gap-1 cursor-pointer transition-colors disabled:opacity-50"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    Delete
                   </button>
                 </div>
               </div>

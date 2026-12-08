@@ -52,7 +52,7 @@ test('calculatePlatformMetrics sums only active gyms into Platform MRR', () => {
   assert.equal(metrics.activeSubscriptions, 2);
   assert.equal(metrics.suspendedGyms, 1);
   assert.equal(metrics.proGyms, 2);
-  assert.equal(metrics.platformMrrInr, 999 + 2499);
+  assert.equal(metrics.platformMrrInr, 999 + 2500);
 });
 
 test('calculateOwnerKpis computes active members, paid revenue, today check-ins, and expiring soon', () => {

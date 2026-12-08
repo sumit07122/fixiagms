@@ -23,15 +23,118 @@ export function PricingPage() {
         <div className="text-center max-w-3xl mx-auto space-y-4">
           <span className="inline-flex items-center gap-2 rounded-full border border-[#82cb15]/40 bg-[#82cb15]/10 px-3.5 py-1 text-xs font-semibold text-[#4d7c0f] dark:text-[#82cb15]">
             <Sparkles className="h-3.5 w-3.5" />
-            Single All-Inclusive Plan · No GST
+            3 Transparent Packages · ₹999 / ₹1,499 / ₹2,500
           </span>
           <h1 className="text-3xl sm:text-5xl font-bold tracking-tight text-zinc-950 dark:text-white">
             Simple, honest pricing for every gym size
           </h1>
           <p className="text-base sm:text-lg text-zinc-600 dark:text-zinc-400">
-            Start with a 14-day free trial. Only pay when your gym is live and happy — no per-member
-            upsells, no add-on packs, and zero GST.
+            Start with a 14-day free trial. Upgrade seamlessly as your club grows — zero per-member fees and 0% commission on UPI collections.
           </p>
+        </div>
+
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-stretch">
+          {[
+            {
+              key: 'starter' as const,
+              name: 'Starter',
+              price: '₹999',
+              badge: 'Independent Studios',
+              highlighted: false,
+              desc: 'Everything a studio needs from day one.',
+              features: [
+                'Up to 75 active members',
+                'QR + optional GPS attendance',
+                'Direct 0% UPI billing & GST receipts',
+                'WhatsApp renewal reminders',
+                'Member Pass & Muscle Explorer',
+              ],
+            },
+            {
+              key: 'growth' as const,
+              name: 'Growth',
+              price: '₹1,499',
+              badge: 'Most Popular',
+              highlighted: true,
+              desc: 'Full club ERP, POS Store & Role Permissions.',
+              features: [
+                'Unlimited active & archived members',
+                'Manager, Receptionist & Trainer portals',
+                'Automated Due Reminder Queue',
+                'In-Club Store POS & Member Wallet',
+                'Expense P&L & GSTR-1 CA CSV',
+              ],
+            },
+            {
+              key: 'pro' as const,
+              name: 'Pro Chain',
+              price: '₹2,500',
+              badge: 'Multi-Branch Chains',
+              highlighted: false,
+              desc: 'Unlimited AI coaching, branches & hardware bridges.',
+              features: [
+                'Everything in Growth included',
+                'Multi-Branch chain management',
+                'Unlimited AI Workout & Indian Diet Builder',
+                'Biometric / Turnstile webhook bridge',
+                'Custom EN/Hinglish WhatsApp & 80mm POS',
+              ],
+            },
+          ].map((pkg) => (
+            <div
+              key={pkg.key}
+              className={[
+                'rounded-3xl p-7 flex flex-col justify-between space-y-6 border',
+                pkg.highlighted
+                  ? 'border-2 border-[#82cb15] bg-[#0a0c10] text-white shadow-2xl'
+                  : 'border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#12151c] text-zinc-950 dark:text-white',
+              ].join(' ')}
+            >
+              <div className="space-y-4">
+                <div className="flex items-center justify-between gap-2">
+                  <h2 className="text-2xl font-bold">{pkg.name}</h2>
+                  <span
+                    className={[
+                      'px-3 py-1 rounded-full text-xs font-bold',
+                      pkg.highlighted
+                        ? 'bg-[#82cb15] text-[#0a0c10]'
+                        : 'bg-[#82cb15]/15 text-[#4d7c0f] dark:text-[#82cb15]',
+                    ].join(' ')}
+                  >
+                    {pkg.badge}
+                  </span>
+                </div>
+                <div>
+                  <p className="text-4xl font-bold font-mono tabular-nums">
+                    {pkg.price}
+                    <span className="text-sm font-normal opacity-70">/month</span>
+                  </p>
+                  <p className="text-xs opacity-75 mt-1">{pkg.desc}</p>
+                </div>
+                <ul className="space-y-2.5 text-sm pt-2">
+                  {pkg.features.map((feat) => (
+                    <li key={feat} className="flex items-start gap-2">
+                      <CheckCircle2 className="h-4 w-4 text-[#82cb15] shrink-0 mt-0.5" />
+                      <span>{feat}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+              <button
+                type="button"
+                onClick={() => openAuthModal('signup', pkg.key)}
+                className={[
+                  'w-full h-11 rounded-xl font-semibold text-sm inline-flex items-center justify-center gap-2 cursor-pointer transition-colors',
+                  pkg.highlighted
+                    ? 'bg-[#82cb15] hover:bg-[#75b812] text-[#0a0c10]'
+                    : 'bg-zinc-950 dark:bg-white/10 text-white hover:opacity-90',
+                ].join(' ')}
+              >
+                Start 14-Day Free Trial
+                <ArrowRight className="h-4 w-4" />
+              </button>
+            </div>
+          ))}
         </div>
 
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-stretch">

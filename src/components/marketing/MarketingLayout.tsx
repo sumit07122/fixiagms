@@ -7,7 +7,7 @@ import { AuthCard } from '../auth/AuthCard';
 import { WhatsAppIcon } from '../WhatsAppIcon';
 
 export interface MarketingOutletContext {
-  openAuthModal: (mode: 'signin' | 'signup', plan?: 'all_in_one' | 'starter' | 'pro') => void;
+  openAuthModal: (mode: 'signin' | 'signup', plan?: 'all_in_one' | 'starter' | 'growth' | 'pro') => void;
 }
 
 const NAV_LINKS = [
@@ -69,7 +69,9 @@ export function MarketingLayout() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [modalMode, setModalMode] = useState<'signin' | 'signup'>('signin');
-  const [selectedPlanHint, setSelectedPlanHint] = useState<'all_in_one' | 'starter' | 'pro' | null>(null);
+  const [selectedPlanHint, setSelectedPlanHint] = useState<
+    'all_in_one' | 'starter' | 'growth' | 'pro' | null
+  >(null);
 
   const isVerificationActive = Boolean(needsEmailVerification && firebaseUser);
   const isModalVisible = authModalOpen || isVerificationActive;
@@ -103,7 +105,7 @@ export function MarketingLayout() {
 
   const openAuthModal = (
     mode: 'signin' | 'signup',
-    plan?: 'all_in_one' | 'starter' | 'pro',
+    plan?: 'all_in_one' | 'starter' | 'growth' | 'pro',
   ) => {
     setModalMode(mode);
     setSelectedPlanHint(plan ?? null);

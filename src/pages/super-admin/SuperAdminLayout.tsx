@@ -3,6 +3,7 @@ import { Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { Building2, LayoutDashboard, Plus, Settings, ShieldCheck, WalletCards } from 'lucide-react';
 import {
   collection,
+  deleteDoc,
   doc,
   getDoc,
   onSnapshot,
@@ -27,6 +28,7 @@ import {
   type PlatformBillingConfig,
   type SaasPayment,
   type SaasPlan,
+  type SubscriptionStatus,
   type Tenant,
   type TenantFeatureFlags,
   type TenantStatus,
@@ -83,6 +85,10 @@ export interface ExtendTenantInput {
   tenantId: string;
   action: 'extend_trial' | 'extend_active' | 'mark_offline_paid' | 'update_overrides';
   days?: number;
+  saasPlan?: SaasPlan;
+  subscriptionStatus?: SubscriptionStatus;
+  onboardingFeePaid?: boolean;
+  monthlyRateInr?: number;
   customMonthlyRateInr?: number | null;
   branchCountAllowed?: number;
   featureFlags?: TenantFeatureFlags;
@@ -109,6 +115,7 @@ export interface SuperAdminOutletContext {
   savePlatformConfig: (patch: Partial<PlatformBillingConfig>) => Promise<void>;
   provisionGym: (input: ProvisionGymInput) => Promise<ProvisionGymResult>;
   extendTenantSubscription: (input: ExtendTenantInput) => Promise<void>;
+  deleteTenant: (tenant: Tenant) => Promise<void>;
   fetchAuditLogs: (tenantId?: string) => Promise<AuditLogRecord[]>;
   inspectTenantAsOwner: (tenant: Tenant) => Promise<void>;
   seedDemoData: () => Promise<{ createdDocs: number }>;
@@ -948,6 +955,21 @@ export function SuperAdminLayout() {
             updates.currentPeriodEnd = Timestamp.fromDate(nextEnd);
             updates.lastPaymentAt = Timestamp.fromDate(now);
           } else if (input.action === 'update_overrides') {
+            if (input.saasPlan !== undefined) {
+              updates.saasPlan = input.saasPlan;
+            }
+            if (input.subscriptionStatus !== undefined) {
+              updates.subscriptionStatus = input.subscriptionStatus;
+              if (input.subscriptionStatus === 'active') {
+                updates.status = 'active';
+              }
+            }
+            if (input.onboardingFeePaid !== undefined) {
+              updates.onboardingFeePaid = input.onboardingFeePaid;
+            }
+            if (input.monthlyRateInr !== undefined) {
+              updates.monthlyRateInr = input.monthlyRateInr;
+            }
             if (input.customMonthlyRateInr !== undefined) {
               updates.customMonthlyRateInr = input.customMonthlyRateInr;
               if (input.customMonthlyRateInr !== null) {
@@ -970,6 +992,52 @@ export function SuperAdminLayout() {
       }
     },
     [firebaseUser, isDevPreviewSession, tenants],
+  );
+
+  const deleteTenant = useCallback(
+    async (target: Tenant) => {
+      setNotice(null);
+      if (!firebaseUser) throw new Error('Authentication required.');
+      setUpdatingId(target.id);
+      try {
+        let deletedByServer = false;
+        try {
+          const token = await firebaseUser.getIdToken();
+          const res = await fetch('/api/admin/tenants/delete', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${token}`,
+            },
+            body: JSON.stringify({ tenantId: target.id }),
+          });
+          if (res.ok) {
+            deletedByServer = true;
+          } else if (res.status < 500 && res.status !== 404) {
+            const errData = (await res.json().catch(() => ({}))) as { error?: string };
+            throw new Error(errData.error || 'Could not delete gym workspace.');
+          }
+        } catch (err) {
+          if (err instanceof Error && err.message === 'Could not delete gym workspace.') {
+            throw err;
+          }
+        }
+
+        if (!deletedByServer) {
+          await deleteDoc(doc(db, 'tenants', target.id));
+          if (target.slug) {
+            await deleteDoc(doc(db, 'tenantSlugs', target.slug)).catch(() => {});
+          }
+        }
+        setTenants((prev) => prev.filter((item) => item.id !== target.id));
+        setNotice(`Deleted gym workspace "${target.name}".`);
+      } catch (error) {
+        handleFirestoreError(error, OperationType.DELETE, `tenants/${target.id}`);
+      } finally {
+        setUpdatingId(null);
+      }
+    },
+    [firebaseUser],
   );
 
   const fetchAuditLogs = useCallback(
@@ -1066,6 +1134,7 @@ export function SuperAdminLayout() {
     savePlatformConfig,
     provisionGym,
     extendTenantSubscription,
+    deleteTenant,
     fetchAuditLogs,
     inspectTenantAsOwner,
     seedDemoData,

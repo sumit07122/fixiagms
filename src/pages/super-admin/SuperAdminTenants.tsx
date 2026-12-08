@@ -14,14 +14,17 @@ import {
   Settings2,
   ShieldCheck,
   Table2,
+  Trash2,
 } from 'lucide-react';
 import { ClubLocationPicker, type ClubLocationValue } from '../../components/maps/ClubLocationPicker';
 import { PartnerGymsMap } from '../../components/maps/PartnerGymsMap';
-import type {
-  AuditLogRecord,
-  SaasPlan,
-  Tenant,
-  TenantFeatureFlags,
+import {
+  SAAS_PLAN_PRICING_INR,
+  type AuditLogRecord,
+  type SaasPlan,
+  type SubscriptionStatus,
+  type Tenant,
+  type TenantFeatureFlags,
 } from '../../types/schema';
 import { parseMembersCsv } from '../../utils/csvImport';
 import { extractTimestampDate } from '../../utils/gymOperations';
@@ -66,6 +69,7 @@ export function SuperAdminTenants() {
     changeSaasPlan,
     provisionGym,
     extendTenantSubscription,
+    deleteTenant,
     fetchAuditLogs,
     inspectTenantAsOwner,
     seedDemoData,
@@ -103,6 +107,8 @@ export function SuperAdminTenants() {
 
   // Tenant Override Drawer State
   const [manageTarget, setManageTarget] = useState<Tenant | null>(null);
+  const [overridePlan, setOverridePlan] = useState<SaasPlan>('growth');
+  const [overrideSubStatus, setOverrideSubStatus] = useState<SubscriptionStatus>('trialing');
   const [overrideRate, setOverrideRate] = useState('999');
   const [overrideBranches, setOverrideBranches] = useState(1);
   const [overrideFlags, setOverrideFlags] = useState<TenantFeatureFlags>({});
@@ -173,6 +179,8 @@ export function SuperAdminTenants() {
 
   const openManageDrawer = async (tenant: Tenant) => {
     setManageTarget(tenant);
+    setOverridePlan(tenant.saasPlan ?? 'starter');
+    setOverrideSubStatus(tenant.subscriptionStatus ?? 'trialing');
     setOverrideRate(String(tenant.customMonthlyRateInr ?? tenant.monthlyRateInr ?? 999));
     setOverrideBranches(tenant.branchCountAllowed ?? 1);
     setOverrideFlags(
@@ -280,6 +288,10 @@ export function SuperAdminTenants() {
         days,
         ...(action === 'update_overrides'
           ? {
+              saasPlan: overridePlan,
+              subscriptionStatus: overrideSubStatus,
+              onboardingFeePaid: overrideSubStatus === 'active',
+              monthlyRateInr: Number(overrideRate) || 0,
               customMonthlyRateInr: Number(overrideRate) || 0,
               branchCountAllowed: Math.max(1, Number(overrideBranches) || 1),
               featureFlags: overrideFlags,
@@ -434,6 +446,25 @@ export function SuperAdminTenants() {
               ].join(' ')}
             >
               {busy ? 'Saving...' : isActive ? 'Suspend' : 'Activate'}
+            </button>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => {
+                if (!window.confirm(`Permanently delete "${t.name}" and its workspace data?`)) {
+                  return;
+                }
+                void deleteTenant(t)
+                  .then(() => toast(`Deleted ${t.name}.`, 'success'))
+                  .catch((err) =>
+                    toast(err instanceof Error ? err.message : 'Unable to delete gym.', 'error'),
+                  );
+              }}
+              aria-label={`Delete ${t.name}`}
+              title={`Delete ${t.name}`}
+              className="h-8 w-8 rounded-lg border border-red-500/30 text-red-600 dark:text-red-400 hover:bg-red-500/10 inline-flex items-center justify-center cursor-pointer disabled:opacity-50"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
             </button>
           </div>
         );
@@ -629,6 +660,23 @@ export function SuperAdminTenants() {
                       >
                         <Eye className="h-3.5 w-3.5" />
                         Inspect
+                      </button>
+                      <button
+                        type="button"
+                        disabled={updatingId === t.id}
+                        onClick={() => {
+                          if (!window.confirm(`Permanently delete "${t.name}" and its workspace data?`)) {
+                            return;
+                          }
+                          void deleteTenant(t)
+                            .then(() => toast(`Deleted ${t.name}.`, 'success'))
+                            .catch((err) =>
+                              toast(err instanceof Error ? err.message : 'Unable to delete gym.', 'error'),
+                            );
+                        }}
+                        className="h-9 px-3 rounded-lg border border-red-500/30 text-red-600 dark:text-red-400 hover:bg-red-500/10 text-xs font-semibold inline-flex items-center justify-center gap-1 cursor-pointer disabled:opacity-50"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
                       </button>
                     </div>
                   </div>
@@ -967,7 +1015,38 @@ export function SuperAdminTenants() {
               <div className="space-y-4">
                 <div className="grid grid-cols-2 gap-3">
                   <div className="space-y-1">
-                    <label className="text-xs font-medium">Custom Monthly Rate (₹)</label>
+                    <label className="text-xs font-medium">SaaS Package</label>
+                    <select
+                      value={overridePlan}
+                      onChange={(e) => {
+                        const nextPlan = e.target.value as SaasPlan;
+                        setOverridePlan(nextPlan);
+                        setOverrideRate(String(SAAS_PLAN_PRICING_INR[nextPlan]));
+                      }}
+                      className={`${inputClass} h-9`}
+                    >
+                      <option value="starter">Starter (₹999)</option>
+                      <option value="growth">Growth (₹1,499)</option>
+                      <option value="pro">Pro Chain (₹2,500)</option>
+                    </select>
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-xs font-medium">Billing Status</label>
+                    <select
+                      value={overrideSubStatus}
+                      onChange={(e) => setOverrideSubStatus(e.target.value as SubscriptionStatus)}
+                      className={`${inputClass} h-9`}
+                    >
+                      <option value="trialing">Trialing (14-day)</option>
+                      <option value="active">Active (Paid)</option>
+                      <option value="expired">Expired</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="space-y-1">
+                    <label className="text-xs font-medium">Monthly Rate (₹)</label>
                     <input
                       type="number"
                       min={0}

@@ -553,6 +553,40 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         'Gym Owner'
       ).slice(0, SCHEMA_LIMITS.userNameMaxLength);
 
+      try {
+        const token = await currentUser.getIdToken();
+        const apiRes = await fetch('/api/onboarding/register-gym', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({
+            name: cleanName,
+            city: cleanCity,
+            currency: input.currency,
+            saasPlan: 'starter',
+            ownerName: displayName,
+          }),
+        });
+        if (apiRes.ok) {
+          const data = (await apiRes.json().catch(() => ({}))) as { tenant?: Tenant };
+          if (data.tenant) {
+            return data.tenant;
+          }
+        } else if (apiRes.status < 500 && apiRes.status !== 404) {
+          const errBody = (await apiRes.json().catch(() => ({}))) as { error?: string };
+          throw new Error(errBody.error || 'Unable to register gym.');
+        }
+      } catch (err) {
+        if (err instanceof Error && err.message !== 'Failed to fetch' && !(err instanceof TypeError)) {
+          // Only rethrow explicit API validation/auth errors; fall back on network/missing Admin SDK
+          if (!err.message.includes('Firebase Admin') && !err.message.includes('Unexpected')) {
+            throw err;
+          }
+        }
+      }
+
       const batch = writeBatch(db);
       const tenantRef = doc(db, 'tenants', tenantId);
       const slugRef = doc(db, 'tenantSlugs', finalSlug);

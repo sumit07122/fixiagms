@@ -8,9 +8,16 @@ import {
   MapPin,
   ShieldAlert,
   ShieldCheck,
+  Trash2,
 } from 'lucide-react';
 import type { SuperAdminOutletContext } from './SuperAdminLayout';
-import type { AuditLogRecord, TenantFeatureFlags } from '../../types/schema';
+import type {
+  AuditLogRecord,
+  SaasPlan,
+  SubscriptionStatus,
+  TenantFeatureFlags,
+} from '../../types/schema';
+import { SAAS_PLAN_PRICING_INR } from '../../types/schema';
 import {
   ActionButton,
   EmptyState,
@@ -41,11 +48,15 @@ export function SuperAdminTenantDetailPage() {
     updatingId,
     toggleTenantStatus,
     extendTenantSubscription,
+    deleteTenant,
     fetchAuditLogs,
     inspectTenantAsOwner,
   } = useOutletContext<SuperAdminOutletContext>();
 
   const [tenantLogs, setTenantLogs] = useState<AuditLogRecord[]>([]);
+  const [selectedPlan, setSelectedPlan] = useState<SaasPlan>('growth');
+  const [selectedSubStatus, setSelectedSubStatus] = useState<SubscriptionStatus>('active');
+  const [customRateInput, setCustomRateInput] = useState<string>('');
 
   const tenant = useMemo(
     () => tenants.find((t) => t.id === id) ?? null,
@@ -61,6 +72,15 @@ export function SuperAdminTenantDetailPage() {
     if (!id) return;
     void fetchAuditLogs(id).then(setTenantLogs);
   }, [id, fetchAuditLogs]);
+
+  useEffect(() => {
+    if (!tenant) return;
+    setSelectedPlan(tenant.saasPlan ?? 'starter');
+    setSelectedSubStatus(tenant.subscriptionStatus ?? 'trialing');
+    setCustomRateInput(
+      typeof tenant.customMonthlyRateInr === 'number' ? String(tenant.customMonthlyRateInr) : '',
+    );
+  }, [tenant]);
 
   if (!tenant) {
     return (
@@ -182,9 +202,95 @@ export function SuperAdminTenantDetailPage() {
             >
               Inspect as Owner
             </ActionButton>
+            <ActionButton
+              variant="danger"
+              size="sm"
+              icon={Trash2}
+              disabled={isBusy}
+              onClick={() => {
+                if (!window.confirm(`Permanently delete "${tenant.name}" and all its workspace data?`)) {
+                  return;
+                }
+                void deleteTenant(tenant)
+                  .then(() => toast.success(`Deleted ${tenant.name}.`))
+                  .catch((err) =>
+                    toast.error(err instanceof Error ? err.message : 'Unable to delete gym.'),
+                  );
+              }}
+            >
+              Delete Gym
+            </ActionButton>
           </>
         }
       />
+
+      <SolidPanel
+        title="Manual Subscription & Plan Assignment"
+        subtitle="Assign ₹999 Starter, ₹1,499 Growth, or ₹2,500 Pro Chain package or custom monthly rate"
+      >
+        <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 items-end">
+          <div className="space-y-1">
+            <label className="text-xs font-semibold">SaaS Package</label>
+            <select
+              value={selectedPlan}
+              onChange={(e) => {
+                const nextPlan = e.target.value as SaasPlan;
+                setSelectedPlan(nextPlan);
+                setCustomRateInput(String(SAAS_PLAN_PRICING_INR[nextPlan]));
+              }}
+              className="w-full h-10 rounded-xl border border-black/10 dark:border-white/10 bg-white dark:bg-[#0A0C10] px-3 text-sm"
+            >
+              <option value="starter">Starter — ₹999/mo</option>
+              <option value="growth">Growth — ₹1,499/mo</option>
+              <option value="pro">Pro Chain — ₹2,500/mo</option>
+            </select>
+          </div>
+          <div className="space-y-1">
+            <label className="text-xs font-semibold">Subscription Status</label>
+            <select
+              value={selectedSubStatus}
+              onChange={(e) => setSelectedSubStatus(e.target.value as SubscriptionStatus)}
+              className="w-full h-10 rounded-xl border border-black/10 dark:border-white/10 bg-white dark:bg-[#0A0C10] px-3 text-sm"
+            >
+              <option value="trialing">Trialing (14-day)</option>
+              <option value="active">Active (Paid)</option>
+              <option value="expired">Expired</option>
+            </select>
+          </div>
+          <div className="space-y-1">
+            <label className="text-xs font-semibold">Monthly Rate (₹)</label>
+            <input
+              type="number"
+              min={0}
+              value={customRateInput}
+              onChange={(e) => setCustomRateInput(e.target.value)}
+              placeholder={String(SAAS_PLAN_PRICING_INR[selectedPlan])}
+              className="w-full h-10 rounded-xl border border-black/10 dark:border-white/10 bg-white dark:bg-[#0A0C10] px-3 text-sm font-mono"
+            />
+          </div>
+          <ActionButton
+            variant="primary"
+            size="md"
+            disabled={isBusy}
+            onClick={() => {
+              const rate = customRateInput.trim()
+                ? Number(customRateInput)
+                : SAAS_PLAN_PRICING_INR[selectedPlan];
+              void extendTenantSubscription({
+                tenantId: tenant.id,
+                action: 'update_overrides',
+                saasPlan: selectedPlan,
+                subscriptionStatus: selectedSubStatus,
+                onboardingFeePaid: selectedSubStatus === 'active',
+                monthlyRateInr: rate,
+                customMonthlyRateInr: rate,
+              }).then(() => toast.success(`Assigned ${selectedPlan} (₹${rate}/mo) to ${tenant.name}.`));
+            }}
+          >
+            Save Plan &amp; Status
+          </ActionButton>
+        </div>
+      </SolidPanel>
 
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
         <MetricCard

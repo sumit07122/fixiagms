@@ -2,7 +2,14 @@ import { Timestamp, type Firestore } from 'firebase-admin/firestore';
 import { z } from 'zod';
 import { isCloudSqlConfigured } from '../../db/index.js';
 import { insertAuditLog } from '../../db/erpRepositories.js';
-import type { OwnerClaimInvite, Plan, Tenant } from '../../types/schema.js';
+import {
+  SAAS_FLAT_PRICING_INR,
+  SAAS_PLAN_PRICING_INR,
+  type OwnerClaimInvite,
+  type Plan,
+  type Tenant,
+} from '../../types/schema.js';
+import { buildSampleSeedPlans, slugifyGymName } from '../../utils/tenant.js';
 import { sanitizePlainText } from '../../utils/securityHelpers.js';
 import { writeAuditLog } from '../auditLog.js';
 import { getAdminDb, verifyRequestTokenOnly } from '../firebaseAdmin.js';
@@ -317,3 +324,143 @@ export async function handleSubmitClubTrialLead(
     body: { ok: true, leadId: leadRef.id, message: 'Free trial pass request received!' },
   };
 }
+
+const RegisterGymSchema = z.object({
+  name: z.string().trim().min(2).max(120),
+  city: z.string().trim().min(2).max(80),
+  currency: z.enum(['INR', 'USD', 'AED', 'GBP', 'EUR']).default('INR'),
+  saasPlan: z.enum(['starter', 'growth', 'pro', 'all_in_one']).default('starter'),
+  ownerName: z.string().trim().min(1).max(120).optional(),
+});
+
+export async function handleRegisterGym(
+  ctx: RouteContext,
+  deps?: OnboardingRouteDeps,
+): Promise<RouteResult> {
+  const inspectBlocked = assertNotInspectReadOnly(ctx);
+  if (inspectBlocked) return inspectBlocked;
+
+  let tokenUser: { uid: string; email: string; emailVerified: boolean };
+  try {
+    const verifyFn = deps?.verifyTokenOnly ?? verifyRequestTokenOnly;
+    tokenUser = await verifyFn(ctx.authHeader);
+  } catch (err) {
+    const status = (err as Error & { statusCode?: number }).statusCode || 401;
+    return { status, body: { error: err instanceof Error ? err.message : 'Unauthorized.' } };
+  }
+
+  if (!tokenUser.emailVerified) {
+    return { status: 403, body: { error: 'Please verify your email address before creating a gym.' } };
+  }
+
+  const parsed = RegisterGymSchema.safeParse(ctx.body);
+  if (!parsed.success) {
+    return {
+      status: 400,
+      body: { error: parsed.error.issues[0]?.message || 'Invalid gym details.' },
+    };
+  }
+
+  const db = deps?.db ?? getAdminDb();
+  const now = (deps?.now ?? (() => new Date()))();
+  const cleanName = sanitizePlainText(parsed.data.name, 120);
+  const cleanCity = sanitizePlainText(parsed.data.city, 80);
+  const baseSlug = slugifyGymName(cleanName) || 'gym-club';
+  let finalSlug = baseSlug;
+
+  const existingSlug = await db.collection('tenantSlugs').doc(baseSlug).get();
+  if (existingSlug.exists) {
+    finalSlug = `${baseSlug.slice(0, 72)}-${Math.random().toString(36).slice(2, 6)}`;
+  }
+
+  const tenantId = finalSlug;
+  const trialEndDate = new Date(
+    now.getTime() + SAAS_FLAT_PRICING_INR.trialDays * 24 * 60 * 60 * 1000,
+  );
+  const monthlyRate = SAAS_PLAN_PRICING_INR[parsed.data.saasPlan] ?? 999;
+  const displayName = sanitizePlainText(
+    parsed.data.ownerName || tokenUser.email.split('@')[0] || 'Gym Owner',
+    120,
+  );
+  const tsNow = Timestamp.fromDate(now);
+
+  const firestoreTenantDoc: Record<string, unknown> = {
+    name: cleanName,
+    slug: finalSlug,
+    city: cleanCity,
+    currency: parsed.data.currency,
+    saasPlan: parsed.data.saasPlan,
+    status: 'active',
+    subscriptionStatus: 'trialing',
+    onboardingFeePaid: false,
+    onboardingFeeInr: SAAS_FLAT_PRICING_INR.onboardingFeeInr,
+    monthlyRateInr: monthlyRate,
+    trialEndsAt: Timestamp.fromDate(trialEndDate),
+    ownerUid: tokenUser.uid,
+    primaryColor: '#82cb15',
+    createdAt: tsNow,
+  };
+
+  const tenantPayload: Omit<Tenant, 'id'> = {
+    name: cleanName,
+    slug: finalSlug,
+    city: cleanCity,
+    currency: parsed.data.currency,
+    saasPlan: parsed.data.saasPlan,
+    status: 'active',
+    subscriptionStatus: 'trialing',
+    onboardingFeePaid: false,
+    onboardingFeeInr: SAAS_FLAT_PRICING_INR.onboardingFeeInr,
+    monthlyRateInr: monthlyRate,
+    trialEndsAt: trialEndDate.toISOString(),
+    ownerUid: tokenUser.uid,
+    primaryColor: '#82cb15',
+    createdAt: now.toISOString(),
+  };
+
+  const batch = db.batch();
+  batch.set(db.collection('tenants').doc(tenantId), firestoreTenantDoc);
+  batch.set(db.collection('tenantSlugs').doc(finalSlug), {
+    tenantId,
+    slug: finalSlug,
+    name: cleanName,
+    ownerUid: tokenUser.uid,
+    createdAt: tsNow,
+  });
+  batch.set(
+    db.collection('users').doc(tokenUser.uid),
+    {
+      uid: tokenUser.uid,
+      name: displayName,
+      email: tokenUser.email,
+      role: 'owner',
+      tenantId,
+      createdAt: tsNow,
+    },
+    { merge: true },
+  );
+
+  for (const plan of buildSampleSeedPlans(tenantId, parsed.data.currency)) {
+    batch.set(db.collection('tenants').doc(tenantId).collection('plans').doc(plan.id), {
+      tenantId: plan.tenantId,
+      name: plan.name,
+      durationDays: plan.durationDays,
+      price: plan.price,
+      currency: plan.currency,
+      description: plan.description,
+      isActive: plan.isActive,
+      createdAt: tsNow,
+    });
+  }
+
+  await batch.commit();
+
+  return {
+    status: 201,
+    body: {
+      ok: true,
+      tenant: { id: tenantId, ...tenantPayload },
+    },
+  };
+}
+

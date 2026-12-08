@@ -177,7 +177,7 @@ service cloud.firestore {
         && isValidSlug(data.slug)
         && data.city is string && data.city.size() >= 2 && data.city.size() <= 80
         && isValidCurrency(data.currency)
-        && data.saasPlan is string && data.saasPlan in ['all_in_one', 'starter', 'pro']
+        && data.saasPlan is string && data.saasPlan in ['all_in_one', 'starter', 'growth', 'pro']
         && data.status is string && data.status in ['active', 'suspended']
         && (!('subscriptionStatus' in data) || data.subscriptionStatus in ['trialing', 'active', 'expired'])
         && (!('onboardingFeePaid' in data) || data.onboardingFeePaid is bool)
@@ -918,7 +918,7 @@ service cloud.firestore {
         ])
         && (request.auth.uid == uid || isSuperAdmin());
 
-      allow delete: if false;
+      allow delete: if isSuperAdmin();
     }
 
     // --- /tenants/{tenantId} ---
@@ -942,7 +942,7 @@ service cloud.firestore {
         && (
           isSuperAdmin() || (
             incoming().ownerUid == request.auth.uid
-            && incoming().saasPlan in ['all_in_one', 'starter']
+            && incoming().saasPlan in ['all_in_one', 'starter', 'growth']
             && incoming().status == 'active'
             && incoming().onboardingFeePaid == false
             && incoming().subscriptionStatus == 'trialing'
@@ -1048,6 +1048,11 @@ service cloud.firestore {
         );
 
       allow delete: if isSuperAdmin() && isValidId(tenantId);
+
+      // Allow Super Admin recursive client-side cleanup when deleting a gym workspace
+      match /{subcollection}/{docId} {
+        allow delete: if isSuperAdmin() && isValidId(tenantId);
+      }
 
       // --- /tenants/{tenantId}/auditLogs/{logId} (Server-Write-Only & Immutable) ---
       match /auditLogs/{logId} {

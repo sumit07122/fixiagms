@@ -61,7 +61,12 @@ export function isTenantSuspended(tenant?: Pick<Tenant, 'status'> | null): boole
 
 export function computeSubscriptionCheckoutAmount(
   tenant:
-    | Pick<Tenant, 'onboardingFeePaid' | 'onboardingFeeInr' | 'monthlyRateInr'>
+    | Partial<
+        Pick<
+          Tenant,
+          'onboardingFeePaid' | 'onboardingFeeInr' | 'monthlyRateInr' | 'saasPlan' | 'customMonthlyRateInr'
+        >
+      >
     | null
     | undefined,
 ): {
@@ -80,10 +85,13 @@ export function computeSubscriptionCheckoutAmount(
     };
   }
 
+  const planRate = tenant?.saasPlan ? SAAS_PLAN_PRICING_INR[tenant.saasPlan] : undefined;
   const monthlyRate =
-    typeof tenant?.monthlyRateInr === 'number' && tenant.monthlyRateInr > 0
-      ? Math.round(tenant.monthlyRateInr)
-      : SAAS_FLAT_PRICING_INR.monthlyFeeInr;
+    typeof tenant?.customMonthlyRateInr === 'number' && tenant.customMonthlyRateInr >= 0
+      ? Math.round(tenant.customMonthlyRateInr)
+      : typeof tenant?.monthlyRateInr === 'number' && tenant.monthlyRateInr > 0
+        ? Math.round(tenant.monthlyRateInr)
+        : planRate ?? SAAS_FLAT_PRICING_INR.monthlyFeeInr;
   return {
     amountInr: monthlyRate,
     paymentType: 'monthly_renewal',
