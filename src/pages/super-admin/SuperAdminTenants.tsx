@@ -428,7 +428,7 @@ export function SuperAdminTenants() {
             </button>
             <button
               type="button"
-              onClick={() => void inspectTenantAsOwner(t)}
+              onClick={() => void inspectTenantAsOwner(t).catch(() => {})}
               className="h-8 px-2.5 rounded-lg border border-black/10 dark:border-white/10 text-xs font-semibold inline-flex items-center gap-1 hover:border-[#82CB15]/50 cursor-pointer"
             >
               <Eye className="h-3.5 w-3.5" />
@@ -1027,6 +1027,7 @@ export function SuperAdminTenants() {
                     >
                       <option value="starter">Starter (₹999)</option>
                       <option value="growth">Growth (₹1,499)</option>
+                      <option value="all_in_one">All-in-One (₹1,499)</option>
                       <option value="pro">Pro Chain (₹2,500)</option>
                     </select>
                   </div>

@@ -13,7 +13,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { SaasCheckoutModal } from '../../components/billing/SaasCheckoutModal';
-import type { SaasPayment } from '../../types/schema';
+import { SAAS_PLAN_PRICING_INR, type SaasPayment } from '../../types/schema';
 import { computeSubscriptionCheckoutAmount } from '../../utils/tenant';
 import { extractTimestampDate } from '../../utils/gymOperations';
 import type { OwnerOutletContext } from './OwnerLayout';
@@ -206,7 +206,12 @@ export function SubscriptionPage() {
       <PageHeader
         eyebrow="Flat Transparent SaaS Pricing · Zero GST"
         title="Fixia GymOS Subscription"
-        subtitle="₹4,999 one-time onboarding (incl. Month 1) + ₹999/month for unlimited members & staff."
+        subtitle={`₹${(
+          tenant.customMonthlyRateInr ??
+          tenant.monthlyRateInr ??
+          SAAS_PLAN_PRICING_INR[tenant.saasPlan] ??
+          999
+        ).toLocaleString('en-IN')}/month for unlimited members & staff.`}
         actions={
           <ActionButton
             variant="primary"
@@ -222,8 +227,8 @@ export function SubscriptionPage() {
             }}
           >
             {nextCharge.paymentType === 'onboarding_and_month_1'
-              ? 'Activate Plan (₹4,999)'
-              : 'Renew +30 Days (₹999)'}
+              ? `Activate Plan (₹${nextCharge.amountInr.toLocaleString('en-IN')})`
+              : `Renew +30 Days (₹${nextCharge.amountInr.toLocaleString('en-IN')})`}
           </ActionButton>
         }
       />
@@ -245,7 +250,13 @@ export function SubscriptionPage() {
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
         <MetricCard
           label="Current Plan"
-          value="All-Inclusive"
+          value={
+            tenant.saasPlan === 'starter'
+              ? 'Starter'
+              : tenant.saasPlan === 'pro'
+                ? 'Pro'
+                : 'Growth & All-in-One'
+          }
           hint={`Status: ${tenant.subscriptionStatus || 'active'}`}
           delta="Unlimited"
           deltaTone="lime"
@@ -277,7 +288,13 @@ export function SubscriptionPage() {
           deltaTone="green"
           icon={CreditCard}
           accent
-          onClick={() => setCheckoutOpen(true)}
+          onClick={() => {
+            if (isInspectReadOnly) {
+              toast.error('Read & Assist Only: Super-admin inspection blocks billing changes.');
+              return;
+            }
+            setCheckoutOpen(true);
+          }}
         />
       </div>
 

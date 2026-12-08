@@ -190,6 +190,7 @@ export async function handleGenerateAiPlan(
   }
 
   let tenant: Tenant | null = null;
+  let isStarterChecked = false;
   if (actor.tenantId && actor.role !== 'super_admin') {
     const tenantSnap = await db.collection('tenants').doc(actor.tenantId).get();
     if (!tenantSnap.exists) {
@@ -217,35 +218,56 @@ export async function handleGenerateAiPlan(
     }
 
     if (tenant.saasPlan === 'starter') {
-      const [workoutsSnap, usageSnap] = await Promise.all([
-        db
-          .collection('tenants')
-          .doc(actor.tenantId)
-          .collection('workouts')
-          .select('createdAt')
-          .get(),
-        db
-          .collection('tenants')
-          .doc(actor.tenantId)
-          .collection('aiMonthlyUsage')
-          .doc(monthKey)
-          .get(),
-      ]);
+      isStarterChecked = true;
+      const usageRef = db
+        .collection('tenants')
+        .doc(actor.tenantId)
+        .collection('aiMonthlyUsage')
+        .doc(monthKey);
+      const workoutsSnap = await db
+        .collection('tenants')
+        .doc(actor.tenantId)
+        .collection('workouts')
+        .select('createdAt')
+        .get();
       const workoutEntries = workoutsSnap.docs.map((doc) => ({
         createdAt: doc.data().createdAt as string,
       }));
       const quota = canCreateAiWorkoutPlan(tenant, workoutEntries, now);
-      const usageCount = usageSnap.exists
-        ? Number((usageSnap.data() as { generatedCount?: number }).generatedCount ?? 0)
-        : 0;
-
-      if (!quota.allowed || usageCount >= STARTER_PLAN_LIMITS.maxMonthlyAiPlans) {
+      if (!quota.allowed) {
         return {
           status: 403,
           body: {
             error:
               quota.reason ||
               `Starter plan limit reached (${STARTER_PLAN_LIMITS.maxMonthlyAiPlans} AI plans/month). Upgrade to Pro for unlimited plans.`,
+          },
+        };
+      }
+
+      // Reserve quota atomically BEFORE invoking Gemini to prevent concurrent TOCTOU bypass
+      const reserved = await db.runTransaction(async (tx) => {
+        const snap = await tx.get(usageRef);
+        const currentCount = snap.exists
+          ? Number((snap.data() as { generatedCount?: number }).generatedCount ?? 0)
+          : 0;
+        if (currentCount >= STARTER_PLAN_LIMITS.maxMonthlyAiPlans) {
+          return false;
+        }
+        tx.set(usageRef, {
+          tenantId: actor.tenantId,
+          monthKey,
+          generatedCount: currentCount + 1,
+          updatedAt: Timestamp.fromDate(now),
+        });
+        return true;
+      });
+
+      if (!reserved) {
+        return {
+          status: 403,
+          body: {
+            error: `Starter plan limit reached (${STARTER_PLAN_LIMITS.maxMonthlyAiPlans} AI plans/month). Upgrade to Pro for unlimited plans.`,
           },
         };
       }
@@ -349,7 +371,8 @@ export async function handleGenerateAiPlan(
       generatedPlan = validatedPlan.data;
     }
 
-    if (actor.tenantId && actor.role !== 'super_admin') {
+    if (actor.tenantId && actor.role !== 'super_admin' && !isStarterChecked) {
+      // Non-starter tenants still track monthly usage; starter tenants already reserved atomically above
       const usageRef = db
         .collection('tenants')
         .doc(actor.tenantId)

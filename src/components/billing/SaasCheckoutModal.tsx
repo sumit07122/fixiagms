@@ -15,7 +15,7 @@ import QRCode from 'qrcode';
 import { useAuth } from '../../context/AuthContext';
 import { db } from '../../lib/firebase';
 import { WhatsAppIcon } from '../WhatsAppIcon';
-import type { SaasPaymentType, Tenant } from '../../types/schema';
+import { SAAS_PLAN_PRICING_INR, type SaasPaymentType, type Tenant } from '../../types/schema';
 import { computeSubscriptionCheckoutAmount } from '../../utils/tenant';
 
 declare global {
@@ -174,10 +174,14 @@ export function SaasCheckoutModal({
             body: JSON.stringify({ tenantId: tenant.id }),
           });
           if (orderRes.ok) {
-            const orderData = (await orderRes.json()) as UpiOrderState;
+            const orderData = (await orderRes.json()) as UpiOrderState & { expiresAt?: string };
             if (!cancelled) {
               setUpiOrder(orderData);
-              setSecondsLeft(600);
+              const expMs = orderData.expiresAt ? new Date(orderData.expiresAt).getTime() : NaN;
+              const remaining = Number.isFinite(expMs)
+                ? Math.max(0, Math.floor((expMs - Date.now()) / 1000))
+                : 600;
+              setSecondsLeft(remaining);
             }
             return;
           }
@@ -428,7 +432,11 @@ export function SaasCheckoutModal({
       aria-modal="true"
       aria-labelledby="saas-checkout-title"
       className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-xs overflow-y-auto"
-      onClick={onClose}
+      onClick={() => {
+        if (!pendingOrderId && !submittingUtr) {
+          onClose();
+        }
+      }}
     >
       <div
         className="w-full max-w-lg rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#12151c] p-6 sm:p-7 shadow-2xl space-y-5 my-auto text-zinc-950 dark:text-zinc-50"
@@ -447,7 +455,11 @@ export function SaasCheckoutModal({
           </div>
           <button
             type="button"
-            onClick={onClose}
+            onClick={() => {
+        if (!pendingOrderId && !submittingUtr) {
+          onClose();
+        }
+      }}
             aria-label="Close payment modal"
             className="h-9 w-9 rounded-lg flex items-center justify-center text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800 cursor-pointer"
           >
@@ -461,7 +473,12 @@ export function SaasCheckoutModal({
             <p className="text-xs text-zinc-600 dark:text-zinc-300">{tenant.name}</p>
             <p className="text-xs text-zinc-500 dark:text-zinc-400">
               {preview.paymentType === 'onboarding_and_month_1'
-                ? 'Includes full onboarding + 30 days active · Then ₹999/mo'
+                ? `Includes full onboarding + 30 days active · Then ₹${(
+                    tenant.customMonthlyRateInr ??
+                    tenant.monthlyRateInr ??
+                    SAAS_PLAN_PRICING_INR[tenant.saasPlan] ??
+                    999
+                  ).toLocaleString('en-IN')}/mo`
                 : 'Extends club workspace by +30 days'}
             </p>
           </div>
@@ -645,7 +662,11 @@ export function SaasCheckoutModal({
                   </div>
                   <button
                     type="button"
-                    onClick={onClose}
+                    onClick={() => {
+        if (!pendingOrderId && !submittingUtr) {
+          onClose();
+        }
+      }}
                     className="h-9 px-3 rounded-lg border border-zinc-200 dark:border-zinc-700 font-semibold cursor-pointer"
                   >
                     Close

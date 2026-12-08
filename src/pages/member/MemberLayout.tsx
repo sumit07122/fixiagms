@@ -1687,14 +1687,12 @@ function MemberLayoutInner() {
       await addDoc(collection(db, 'tenants', tenantId, 'bodyMetrics'), {
         tenantId,
         memberId: memberRecord.id,
-        memberName: memberRecord.name,
-        recordedByUid: firebaseUser.uid,
-        recordedAt: todayIso,
+        recordedDate: todayIso,
         weightKg: input.weightKg ?? null,
         bodyFatPct: input.bodyFatPct ?? null,
-        squat1RmKg: input.squat1RmKg ?? null,
-        bench1RmKg: input.bench1RmKg ?? null,
-        deadlift1RmKg: input.deadlift1RmKg ?? null,
+        squatPrKg: input.squat1RmKg ?? null,
+        benchPrKg: input.bench1RmKg ?? null,
+        deadliftPrKg: input.deadlift1RmKg ?? null,
         notes: input.notes?.trim() || null,
         createdAt: serverTimestamp(),
       });
@@ -1727,7 +1725,7 @@ function MemberLayoutInner() {
         waterLitres: input.waterLitres,
         stepsCount: input.stepsCount,
         sleepHours: input.sleepHours,
-        workoutDone: input.workoutDone,
+        proteinMet: Boolean(input.workoutDone),
         updatedAt: serverTimestamp(),
       });
     },

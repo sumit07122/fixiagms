@@ -21,6 +21,7 @@ import {
   collection,
   deleteDoc,
   doc,
+  increment,
   onSnapshot,
   query,
   serverTimestamp,
@@ -624,6 +625,8 @@ export function OwnerLayout() {
   const canReadOwnerCollections =
     realRole === 'owner' ||
     realRole === 'super_admin' ||
+    realRole === 'manager' ||
+    realRole === 'receptionist' ||
     (Boolean(firebaseUser?.uid) && tenant?.ownerUid === firebaseUser?.uid);
 
   const rolePermissions = useMemo(() => resolveRolePermissions(tenant), [tenant]);
@@ -1428,6 +1431,47 @@ export function OwnerLayout() {
         throw new Error('Staff session required to record check-in.');
       }
 
+      const token = await firebaseUser.getIdToken();
+      let serverAttempted = false;
+      try {
+        const res = await fetch('/api/attendance/checkin', {
+          method: 'POST',
+          headers: buildAuthHeaders(token),
+          body: JSON.stringify({
+            tenantId,
+            memberId: member.id,
+            method: safeMethod,
+          }),
+        });
+        serverAttempted = true;
+        if (res.ok) {
+          const payload = (await res.json().catch(() => ({}))) as {
+            attendanceId?: string;
+            dateIso?: string;
+          };
+          return {
+            id: payload.attendanceId || `att_${Date.now().toString(36)}`,
+            tenantId,
+            memberId: member.id,
+            memberName: member.name,
+            method: safeMethod,
+            status: 'checked_in',
+            dateIso: payload.dateIso || todayIso,
+            checkInTime: nowIso,
+            checkedInAt: nowIso,
+            createdAt: nowIso,
+          };
+        }
+        if (res.status < 500 && res.status !== 404) {
+          const errData = (await res.json().catch(() => ({}))) as { error?: string };
+          throw new Error(errData.error || 'Could not record check-in.');
+        }
+      } catch (err) {
+        if (serverAttempted || (err instanceof Error && !(err instanceof TypeError))) {
+          throw err;
+        }
+      }
+
       const attRef = doc(collection(db, 'tenants', tenantId, 'attendance'));
       try {
         await setDoc(attRef, {
@@ -1767,24 +1811,7 @@ export function OwnerLayout() {
       });
       const data = (await res.json().catch(() => ({}))) as { error?: string };
       if (!res.ok) {
-        // Fallback to direct Firestore tenant update when owner/manager permissions permit
-        try {
-          const { geofenceAttendance, ...rest } = patch;
-          await updateDoc(doc(db, 'tenants', tenantId), {
-            ...rest,
-            ...(geofenceAttendance !== undefined
-              ? {
-                  featureFlags: {
-                    ...(tenant?.featureFlags ?? {}),
-                    geofenceAttendance,
-                  },
-                }
-              : {}),
-          });
-          return;
-        } catch {
-          throw new Error(data.error || 'Could not update ERP settings.');
-        }
+        throw new Error(data.error || 'Could not update ERP settings.');
       }
     },
     [
@@ -2928,7 +2955,7 @@ export function OwnerLayout() {
           const item = storeItems.find((it) => it.id === line.itemId);
           if (item) {
             batch.update(doc(db, 'tenants', tenantId, 'storeItems', item.id), {
-              stockQty: Math.max(0, item.stockQty - line.qty),
+              stockQty: increment(-line.qty),
               updatedAt: serverTimestamp(),
             });
           }

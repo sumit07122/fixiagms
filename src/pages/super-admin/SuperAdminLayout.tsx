@@ -933,7 +933,7 @@ export function SuperAdminLayout() {
             throw new Error(data.error || 'Could not update tenant overrides.');
           }
         } catch (err) {
-          if (err instanceof Error && err.message === 'Could not update tenant overrides.') {
+          if (err instanceof Error && !(err instanceof TypeError) && err.message !== 'Failed to fetch') {
             throw err;
           }
         }
@@ -1018,7 +1018,7 @@ export function SuperAdminLayout() {
             throw new Error(errData.error || 'Could not delete gym workspace.');
           }
         } catch (err) {
-          if (err instanceof Error && err.message === 'Could not delete gym workspace.') {
+          if (err instanceof Error && !(err instanceof TypeError) && err.message !== 'Failed to fetch') {
             throw err;
           }
         }

@@ -534,38 +534,26 @@ export async function handleRedeemMemberClaimCode(
     }
 
     if (evaluation.status === 'invalid_code') {
-      const lockedIso = evaluation.nextLockedUntilMs
-        ? new Date(evaluation.nextLockedUntilMs).toISOString()
-        : null;
-      tx.update(claimRef, {
-        failedAttempts: evaluation.nextFailedAttempts,
-        lockedUntil: lockedIso,
-      });
-
-      const nextActorFailures = Math.max(
-        evaluation.nextFailedAttempts,
-        (actorLockData?.failedAttempts ?? 0) + 1,
-      );
+      const nextActorFailures = (actorLockData?.failedAttempts ?? 0) + 1;
       const actorTriggeredLock = nextActorFailures >= MEMBER_CLAIM_POLICY.maxAttempts;
+      const actorLockedUntilIso = actorTriggeredLock
+        ? new Date(nowMs + MEMBER_CLAIM_POLICY.lockoutMinutes * 60 * 1000).toISOString()
+        : null;
       tx.set(actorLockRef, {
         actorUid: tokenUser.uid,
         tenantId,
         failedAttempts: nextActorFailures,
-        lockedUntil: actorTriggeredLock
-          ? new Date(nowMs + MEMBER_CLAIM_POLICY.lockoutMinutes * 60 * 1000).toISOString()
-          : null,
+        lockedUntil: actorLockedUntilIso,
         updatedAt: nowIso,
       });
 
+      const actorAttemptsRemaining = Math.max(0, MEMBER_CLAIM_POLICY.maxAttempts - nextActorFailures);
       return {
         ok: false,
-        status: evaluation.triggeredLockout || actorTriggeredLock ? 423 : 400,
-        code:
-          evaluation.triggeredLockout || actorTriggeredLock
-            ? 'CLAIM_LOCKED'
-            : 'INVALID_CLAIM_CODE',
-        attemptsRemaining: evaluation.attemptsRemaining,
-        lockedUntil: lockedIso,
+        status: actorTriggeredLock ? 423 : 400,
+        code: actorTriggeredLock ? 'CLAIM_LOCKED' : 'INVALID_CLAIM_CODE',
+        attemptsRemaining: actorAttemptsRemaining,
+        lockedUntil: actorLockedUntilIso,
         error: evaluation.message,
       };
     }
@@ -950,6 +938,21 @@ export async function handleDeleteMyAccount(
 
       // Remove any pending claim code for this member
       await tenantRef.collection('memberClaimCodes').doc(mid).delete().catch(() => {});
+
+      // Erase or anonymize member activity & health subcollections per DPDP
+      const [attSnap, workoutsSnap, ptSnap, metricsSnap, nutritionSnap] = await Promise.all([
+        tenantRef.collection('attendance').where('memberId', '==', mid).get(),
+        tenantRef.collection('workouts').where('memberId', '==', mid).get(),
+        tenantRef.collection('ptSessions').where('memberId', '==', mid).get(),
+        tenantRef.collection('bodyMetrics').where('memberId', '==', mid).get(),
+        tenantRef.collection('nutritionLogs').where('memberId', '==', mid).get(),
+      ]);
+      for (const d of attSnap.docs) {
+        await d.ref.update({ memberName: 'Deleted Member' }).catch(() => {});
+      }
+      for (const d of [...workoutsSnap.docs, ...ptSnap.docs, ...metricsSnap.docs, ...nutritionSnap.docs]) {
+        await d.ref.delete().catch(() => {});
+      }
 
       // Retain statutory GST invoices & payment records verbatim, replacing only memberName
       const paySnap = await tenantRef

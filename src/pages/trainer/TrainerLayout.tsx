@@ -501,7 +501,23 @@ export function TrainerLayout() {
     const unsubPtPacks = onSnapshot(
       collection(db, 'tenants', tenantId, 'ptPacks'),
       (snap) => {
-        setPtPacks(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<PtPack, 'id'>) })));
+        setPtPacks(
+          snap.docs.map((d) => {
+            const raw = d.data() as Omit<PtPack, 'id'> & { usedSessions?: number };
+            const total = Number(raw.totalSessions) || 0;
+            const used = Number(raw.usedSessions) || 0;
+            const remaining =
+              typeof raw.remainingSessions === 'number'
+                ? raw.remainingSessions
+                : Math.max(0, total - used);
+            return {
+              ...raw,
+              id: d.id,
+              packName: raw.packName || `${total}-Session PT Pack`,
+              remainingSessions: remaining,
+            };
+          }),
+        );
       },
       () => {},
     );
@@ -710,7 +726,7 @@ export function TrainerLayout() {
         createdAt: nowIso,
       };
     },
-    [tenantId, tenant, firebaseUser, profile?.name, isDevPreviewSession],
+    [tenantId, tenant, firebaseUser, profile?.name, isInspectReadOnly, isDevPreviewSession],
   );
 
   const updatePtSessionStatus = useCallback(
@@ -760,9 +776,18 @@ export function TrainerLayout() {
         setBodyMetrics((prev) => [entry, ...prev]);
         return entry;
       }
-      const { id: _ignored, ...fields } = entry;
       const ref = await addDoc(collection(db, 'tenants', tenantId, 'bodyMetrics'), {
-        ...fields,
+        tenantId,
+        memberId: input.memberId,
+        recordedDate: entry.recordedAt,
+        weightKg: input.weightKg ?? null,
+        bodyFatPct: input.bodyFatPct ?? null,
+        chestCm: input.chestCm ?? null,
+        waistCm: input.waistCm ?? null,
+        squatPrKg: input.squat1RmKg ?? null,
+        benchPrKg: input.bench1RmKg ?? null,
+        deadliftPrKg: input.deadlift1RmKg ?? null,
+        notes: input.notes?.trim() || null,
         createdAt: serverTimestamp(),
       });
       return { ...entry, id: ref.id };
@@ -798,9 +823,16 @@ export function TrainerLayout() {
         setPtPacks((prev) => [entry, ...prev]);
         return entry;
       }
-      const { id: _ignored, ...fields } = entry;
       const ref = await addDoc(collection(db, 'tenants', tenantId, 'ptPacks'), {
-        ...fields,
+        tenantId,
+        memberId: input.memberId,
+        memberName: input.memberName,
+        trainerUid: firebaseUser?.uid || null,
+        trainerName: profile?.name || 'Coach',
+        totalSessions: total,
+        usedSessions: 0,
+        priceInr: entry.priceInr,
+        status: 'active',
         createdAt: serverTimestamp(),
       });
       return { ...entry, id: ref.id };
@@ -817,6 +849,7 @@ export function TrainerLayout() {
       const target = ptPacks.find((p) => p.id === packId);
       if (!target || target.remainingSessions <= 0) return;
       const nextRemaining = Math.max(0, target.remainingSessions - 1);
+      const nextUsed = Math.min(target.totalSessions, Math.max(0, target.totalSessions - nextRemaining));
       const nextStatus: PtPack['status'] = nextRemaining === 0 ? 'exhausted' : 'active';
 
       if (isDevPreviewSession) {
@@ -830,7 +863,7 @@ export function TrainerLayout() {
         return;
       }
       await updateDoc(doc(db, 'tenants', tenantId, 'ptPacks', packId), {
-        remainingSessions: nextRemaining,
+        usedSessions: nextUsed,
         status: nextStatus,
       });
     },
@@ -860,9 +893,18 @@ export function TrainerLayout() {
         setWorkoutTemplates((prev) => [tpl, ...prev]);
         return tpl;
       }
-      const { id: _ignored, ...fields } = tpl;
+      const cleanPlan = sanitizePlanForFirestore(input.planPayload);
       const ref = await addDoc(collection(db, 'tenants', tenantId, 'workoutTemplates'), {
-        ...fields,
+        tenantId,
+        title: input.title.trim(),
+        goal: input.goal,
+        daysPerWeek: input.daysPerWeek,
+        dailyCalories: cleanPlan.dailyCalories,
+        macros: cleanPlan.macros,
+        workoutDays: cleanPlan.workoutDays,
+        dietMeals: cleanPlan.dietMeals,
+        coachTips: cleanPlan.coachTips,
+        createdByUid: firebaseUser?.uid || 'dev-preview-user',
         createdAt: serverTimestamp(),
       });
       return { ...tpl, id: ref.id };

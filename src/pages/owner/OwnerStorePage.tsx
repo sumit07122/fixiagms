@@ -768,31 +768,37 @@ export function OwnerStorePage() {
                           </div>
 
                           <div className="flex items-center gap-1.5">
-                            <div
-                              className="inline-flex items-center rounded-xl border border-black/10 dark:border-white/10 bg-black/[0.02] dark:bg-white/[0.03]"
-                              aria-label={`Adjust stock for ${item.name}`}
-                            >
-                              <button
-                                type="button"
-                                onClick={() => void adjustStoreItemStock(item.id, -1)}
-                                disabled={item.stockQty <= 0}
-                                aria-label="Decrease stock"
-                                className="h-8 w-8 inline-flex items-center justify-center hover:text-[#82CB15] disabled:opacity-35 cursor-pointer"
+                            {canManageCatalog ? (
+                              <div
+                                className="inline-flex items-center rounded-xl border border-black/10 dark:border-white/10 bg-black/[0.02] dark:bg-white/[0.03]"
+                                aria-label={`Adjust stock for ${item.name}`}
                               >
-                                <Minus className="h-3.5 w-3.5" />
-                              </button>
-                              <span className="px-2 font-mono text-xs font-bold tabular-nums min-w-[2rem] text-center">
-                                {item.stockQty}
+                                <button
+                                  type="button"
+                                  onClick={() => void adjustStoreItemStock(item.id, -1)}
+                                  disabled={item.stockQty <= 0}
+                                  aria-label="Decrease stock"
+                                  className="h-8 w-8 inline-flex items-center justify-center hover:text-[#82CB15] disabled:opacity-35 cursor-pointer"
+                                >
+                                  <Minus className="h-3.5 w-3.5" />
+                                </button>
+                                <span className="px-2 font-mono text-xs font-bold tabular-nums min-w-[2rem] text-center">
+                                  {item.stockQty}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => void adjustStoreItemStock(item.id, 1)}
+                                  aria-label="Increase stock"
+                                  className="h-8 w-8 inline-flex items-center justify-center hover:text-[#82CB15] cursor-pointer"
+                                >
+                                  <Plus className="h-3.5 w-3.5" />
+                                </button>
+                              </div>
+                            ) : (
+                              <span className="px-2.5 py-1 rounded-xl border border-black/10 dark:border-white/10 font-mono text-xs font-bold tabular-nums">
+                                Qty: {item.stockQty}
                               </span>
-                              <button
-                                type="button"
-                                onClick={() => void adjustStoreItemStock(item.id, 1)}
-                                aria-label="Increase stock"
-                                className="h-8 w-8 inline-flex items-center justify-center hover:text-[#82CB15] cursor-pointer"
-                              >
-                                <Plus className="h-3.5 w-3.5" />
-                              </button>
-                            </div>
+                            )}
 
                             {canManageCatalog && (
                               <>
@@ -1163,7 +1169,7 @@ export function OwnerStorePage() {
                     )}
 
                     {/* Fulfillment Action Bar */}
-                    {!isClosed && (
+                    {!isClosed && canManageCatalog && (
                       <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
                         {order.paymentMethod === 'direct_upi' &&
                           order.paymentStatus === 'pending_verification' && (

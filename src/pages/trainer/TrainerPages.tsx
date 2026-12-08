@@ -181,43 +181,51 @@ export function TrainerSessionsPage() {
     e.preventDefault();
     const sourcePlan = workouts[0];
     if (!sourcePlan || !templateTitle.trim()) return;
-    await saveWorkoutTemplate({
-      title: templateTitle.trim(),
-      goal: sourcePlan.goal || 'Body Recomp',
-      daysPerWeek: sourcePlan.workoutDays.length,
-      summary: `${sourcePlan.dailyCalories} kcal · ${sourcePlan.macros.proteinG}g protein`,
-      planPayload: {
-        planTitle: templateTitle.trim(),
-        dailyCalories: sourcePlan.dailyCalories,
-        macros: sourcePlan.macros,
-        workoutDays: sourcePlan.workoutDays,
-        dietMeals: sourcePlan.dietMeals,
-        coachTips: sourcePlan.coachTips,
-      },
-    });
-    setTemplateTitle('');
-    pushToast({ tone: 'success', title: 'Reusable workout template saved' });
+    try {
+      await saveWorkoutTemplate({
+        title: templateTitle.trim(),
+        goal: sourcePlan.goal || 'Body Recomp',
+        daysPerWeek: sourcePlan.workoutDays.length,
+        summary: `${sourcePlan.dailyCalories} kcal · ${sourcePlan.macros.proteinG}g protein`,
+        planPayload: {
+          planTitle: templateTitle.trim(),
+          dailyCalories: sourcePlan.dailyCalories,
+          macros: sourcePlan.macros,
+          workoutDays: sourcePlan.workoutDays,
+          dietMeals: sourcePlan.dietMeals,
+          coachTips: sourcePlan.coachTips,
+        },
+      });
+      setTemplateTitle('');
+      pushToast({ tone: 'success', title: 'Reusable workout template saved' });
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Unable to save workout template.');
+    }
   };
 
   const handleAssignTemplate = async (planJson: string) => {
     const target = members.find((m) => m.id === (templateTargetMemberId || members[0]?.id));
     if (!target) return;
-    const parsed = JSON.parse(planJson) as GeneratedWorkoutPlan;
-    await assignWorkoutPlan({
-      member: target,
-      plan: parsed,
-      meta: {
-        goal: 'Body Recomp',
-        experienceLevel: 'Intermediate',
-        daysPerWeek: parsed.workoutDays.length || 4,
-        dietPreference: 'Indian Non-Vegetarian',
-      },
-    });
-    pushToast({
-      tone: 'success',
-      title: 'Template assigned',
-      detail: `Assigned "${parsed.planTitle}" to ${target.name}.`,
-    });
+    try {
+      const parsed = JSON.parse(planJson) as GeneratedWorkoutPlan;
+      await assignWorkoutPlan({
+        member: target,
+        plan: parsed,
+        meta: {
+          goal: 'Body Recomp',
+          experienceLevel: 'Intermediate',
+          daysPerWeek: parsed.workoutDays.length || 4,
+          dietPreference: 'Indian Non-Vegetarian',
+        },
+      });
+      pushToast({
+        tone: 'success',
+        title: 'Template assigned',
+        detail: `Assigned "${parsed.planTitle}" to ${target.name}.`,
+      });
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Unable to assign template.');
+    }
   };
 
   const rosterBookings = useMemo(() => {
@@ -546,19 +554,25 @@ export function TrainerSessionsPage() {
                   ) : (
                     <button
                       type="button"
-                      onClick={() => {
-                        void recordClassCheckIn({
-                          memberId: booking.memberId,
-                          memberName: booking.memberName,
-                        });
-                        setCheckedInMemberIds((prev) => ({
-                          ...prev,
-                          [booking.memberId]: true,
-                        }));
-                        pushToast({
-                          tone: 'success',
-                          title: `${booking.memberName} checked in`,
-                        });
+                      onClick={async () => {
+                        try {
+                          await recordClassCheckIn({
+                            memberId: booking.memberId,
+                            memberName: booking.memberName,
+                          });
+                          setCheckedInMemberIds((prev) => ({
+                            ...prev,
+                            [booking.memberId]: true,
+                          }));
+                          pushToast({
+                            tone: 'success',
+                            title: `${booking.memberName} checked in`,
+                          });
+                        } catch (err) {
+                          setActionError(
+                            err instanceof Error ? err.message : 'Unable to check in member.',
+                          );
+                        }
                       }}
                       className="h-8 px-3 rounded-lg bg-[#82CB15] text-[#0A0C10] font-bold cursor-pointer"
                     >

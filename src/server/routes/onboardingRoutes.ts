@@ -8,6 +8,7 @@ import {
   type OwnerClaimInvite,
   type Plan,
   type Tenant,
+  type UserProfile,
 } from '../../types/schema.js';
 import { buildSampleSeedPlans, slugifyGymName } from '../../utils/tenant.js';
 import { sanitizePlainText } from '../../utils/securityHelpers.js';
@@ -109,20 +110,51 @@ export async function handleClaimOwnerInvite(
 
   await db.runTransaction(async (tx) => {
     const userRef = db.collection('users').doc(tokenUser.uid);
-    const liveInviteSnap = await tx.get(inviteDoc.ref);
+    const [liveInviteSnap, existingUserSnap] = await Promise.all([
+      tx.get(inviteDoc.ref),
+      tx.get(userRef),
+    ]);
     const liveInvite = liveInviteSnap.data() as OwnerClaimInvite | undefined;
     if (!liveInvite || liveInvite.status !== 'pending') {
       throw new Error('CONFLICT:Owner invite has already been claimed.');
     }
 
-    tx.set(userRef, {
-      uid: tokenUser.uid,
-      name: parsed.data.ownerName || invite.ownerName || tokenUser.email.split('@')[0] || 'Gym Owner',
-      email: tokenUser.email,
-      role: 'owner',
+    const existingUser = existingUserSnap.exists
+      ? (existingUserSnap.data() as Partial<UserProfile>)
+      : null;
+    const prevJoined = Array.isArray(existingUser?.joinedTenants) ? existingUser.joinedTenants : [];
+    const newEntry = {
       tenantId: invite.tenantId,
-      createdAt: tsNow,
-    });
+      gymName: tenant.name,
+      gymSlug: tenant.slug,
+      role: 'owner' as const,
+      memberId: null,
+      joinedAt: now.toISOString(),
+    };
+    const mergedJoinedTenants = [
+      newEntry,
+      ...prevJoined.filter((j) => j.tenantId !== invite.tenantId),
+    ];
+
+    tx.set(
+      userRef,
+      {
+        uid: tokenUser.uid,
+        name:
+          parsed.data.ownerName ||
+          invite.ownerName ||
+          existingUser?.name ||
+          tokenUser.email.split('@')[0] ||
+          'Gym Owner',
+        email: tokenUser.email,
+        role: existingUser?.role === 'super_admin' ? 'super_admin' : 'owner',
+        tenantId: invite.tenantId,
+        memberId: null,
+        joinedTenants: mergedJoinedTenants,
+        createdAt: existingUser?.createdAt ?? tsNow,
+      },
+      { merge: true },
+    );
 
     tx.update(tenantRef, { ownerUid: tokenUser.uid });
     if (tenant.slug) {
@@ -460,6 +492,105 @@ export async function handleRegisterGym(
     body: {
       ok: true,
       tenant: { id: tenantId, ...tenantPayload },
+    },
+  };
+}
+
+const SwitchWorkspaceSchema = z.object({
+  tenantId: z.string().trim().min(2).max(128),
+});
+
+export async function handleSwitchWorkspace(
+  ctx: RouteContext,
+  deps?: OnboardingRouteDeps,
+): Promise<RouteResult> {
+  const inspectBlocked = assertNotInspectReadOnly(ctx);
+  if (inspectBlocked) return inspectBlocked;
+
+  let tokenUser: { uid: string; email: string; emailVerified: boolean };
+  try {
+    tokenUser = await (deps?.verifyTokenOnly ?? verifyRequestTokenOnly)(ctx.authHeader);
+  } catch (err) {
+    return {
+      status: 401,
+      body: { error: err instanceof Error ? err.message : 'Authentication required.' },
+    };
+  }
+
+  const parsed = SwitchWorkspaceSchema.safeParse(ctx.body ?? {});
+  if (!parsed.success) {
+    return { status: 400, body: { error: 'Valid target tenantId is required.' } };
+  }
+
+  const db = deps?.db ?? getAdminDb();
+  const targetTenantId = parsed.data.tenantId;
+  const userRef = db.collection('users').doc(tokenUser.uid);
+
+  const outcome = await db.runTransaction(async (tx) => {
+    const userSnap = await tx.get(userRef);
+    if (!userSnap.exists) {
+      return { status: 404 as const, error: 'User profile not found.' };
+    }
+    const user = userSnap.data() as Partial<UserProfile>;
+    const joined = Array.isArray(user.joinedTenants) ? user.joinedTenants : [];
+    const targetEntry = joined.find((j) => j.tenantId === targetTenantId);
+
+    if (!targetEntry && user.role !== 'super_admin' && user.tenantId !== targetTenantId) {
+      return { status: 403 as const, error: 'You do not belong to that gym workspace.' };
+    }
+
+    const nextRole =
+      user.role === 'super_admin'
+        ? 'super_admin'
+        : targetEntry?.role || user.role || 'member';
+    const nextMemberId = targetEntry?.memberId ?? (user.tenantId === targetTenantId ? user.memberId ?? null : null);
+
+    const currentEntry =
+      user.tenantId && user.tenantId !== targetTenantId
+        ? [
+            {
+              tenantId: user.tenantId,
+              gymName: user.tenantId,
+              gymSlug: user.tenantId,
+              role: user.role || 'member',
+              memberId: user.memberId ?? null,
+              joinedAt: new Date().toISOString(),
+            },
+          ]
+        : [];
+
+    const merged = [
+      ...(targetEntry ? [targetEntry] : []),
+      ...currentEntry,
+      ...joined.filter((j) => j.tenantId !== targetTenantId && j.tenantId !== user.tenantId),
+    ];
+
+    tx.update(userRef, {
+      tenantId: targetTenantId,
+      role: nextRole,
+      memberId: nextMemberId,
+      joinedTenants: merged,
+    });
+
+    return {
+      status: 200 as const,
+      tenantId: targetTenantId,
+      role: nextRole,
+      memberId: nextMemberId,
+    };
+  });
+
+  if (outcome.status !== 200) {
+    return { status: outcome.status, body: { error: outcome.error } };
+  }
+
+  return {
+    status: 200,
+    body: {
+      ok: true,
+      tenantId: outcome.tenantId,
+      role: outcome.role,
+      memberId: outcome.memberId,
     },
   };
 }

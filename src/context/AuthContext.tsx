@@ -112,6 +112,7 @@ export interface RegisterGymInput {
   name: string;
   city: string;
   currency: CurrencyCode;
+  saasPlan?: SaasPlan;
 }
 
 export interface JoinGymInput {
@@ -595,12 +596,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const trialEndMs =
         Date.now() + SAAS_FLAT_PRICING_INR.trialDays * 24 * 60 * 60 * 1000;
 
+      const selectedPlan = input.saasPlan || 'all_in_one';
       const tenantPayload = {
         name: cleanName,
         slug: finalSlug,
         city: cleanCity,
         currency: input.currency,
-        saasPlan: 'all_in_one' as const,
+        saasPlan: selectedPlan,
         status: 'active' as const,
         subscriptionStatus: 'trialing' as const,
         onboardingFeePaid: false,
@@ -621,15 +623,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         createdAt: serverTimestamp(),
       });
       const pendingConsent = readPendingDpdpConsent() ?? buildDpdpConsentRecord();
-      batch.set(userRef, {
-        uid: currentUser.uid,
-        name: displayName,
-        email: currentUser.email,
-        role: 'owner',
-        tenantId,
-        ...pendingConsent,
-        createdAt: serverTimestamp(),
-      });
+      batch.set(
+        userRef,
+        {
+          uid: currentUser.uid,
+          name: displayName,
+          email: currentUser.email,
+          role: 'owner',
+          tenantId,
+          ...pendingConsent,
+          createdAt: serverTimestamp(),
+        },
+        { merge: true },
+      );
 
       const seedPlans = buildSampleSeedPlans(tenantId, input.currency);
       for (const plan of seedPlans) {
@@ -658,7 +664,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         slug: finalSlug,
         city: cleanCity,
         currency: input.currency,
-        saasPlan: 'all_in_one',
+        saasPlan: selectedPlan,
         status: 'active',
         subscriptionStatus: 'trialing',
         onboardingFeePaid: false,
@@ -1146,6 +1152,29 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const currentUser = auth.currentUser;
       if (!currentUser) {
         throw new Error('Sign in to switch active gym.');
+      }
+
+      try {
+        const idToken = await currentUser.getIdToken();
+        const res = await fetch('/api/onboarding/switch-workspace', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${idToken}`,
+          },
+          body: JSON.stringify({ tenantId: cleanTarget }),
+        });
+        if (res.ok) {
+          return;
+        }
+        if (res.status < 500 && res.status !== 404) {
+          const errBody = (await res.json().catch(() => ({}))) as { error?: string };
+          throw new Error(errBody.error || 'Could not switch gym workspace.');
+        }
+      } catch (err) {
+        if (err instanceof Error && err.message !== 'Failed to fetch' && !(err instanceof TypeError)) {
+          throw err;
+        }
       }
 
       const existingJoined = Array.isArray(profile?.joinedTenants) ? profile.joinedTenants : [];

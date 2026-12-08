@@ -30,6 +30,7 @@ export function computeGstTaxSplit(input: {
   taxRate?: number | null;
   clubStateCode?: string | null;
   recipientStateCode?: string | null;
+  taxSplitMode?: 'cgst_sgst' | 'igst' | null;
 }): GstTaxSplit {
   const total =
     Number.isFinite(input.amount) && input.amount > 0
@@ -57,7 +58,9 @@ export function computeGstTaxSplit(input: {
   const taxAmount = Math.round((total - subtotal) * 100) / 100;
   const clubState = (input.clubStateCode || '').trim().toUpperCase();
   const recipientState = (input.recipientStateCode || '').trim().toUpperCase();
-  const isInterState = Boolean(clubState && recipientState && clubState !== recipientState);
+  const isInterState =
+    input.taxSplitMode === 'igst' ||
+    Boolean(clubState && recipientState && clubState !== recipientState);
 
   if (isInterState) {
     return {
@@ -96,7 +99,10 @@ function escapeCsvCell(value: string | number | null | undefined): string {
 
 export function generateGstr1Csv(
   payments: Payment[],
-  tenant: Pick<Tenant, 'name' | 'taxNumber' | 'taxRate' | 'stateCode'> | null | undefined,
+  tenant:
+    | Pick<Tenant, 'name' | 'taxNumber' | 'taxRate' | 'stateCode' | 'taxSplitMode'>
+    | null
+    | undefined,
 ): string {
   const header = [
     'Invoice Number',
@@ -118,12 +124,25 @@ export function generateGstr1Csv(
     .filter((p) => p.status === 'paid')
     .map((p) => {
       const taxRate = typeof p.taxRate === 'number' ? p.taxRate : tenant?.taxRate ?? 0;
-      const split = computeGstTaxSplit({
+      const computed = computeGstTaxSplit({
         amount: p.amount,
         taxRate,
         clubStateCode: tenant?.stateCode,
+        taxSplitMode: tenant?.taxSplitMode,
       });
-      const paidDate = (p.paidAt || formatLocalDateIso()).slice(0, 10);
+      const hasSnapshottedTax =
+        typeof p.cgstAmount === 'number' ||
+        typeof p.sgstAmount === 'number' ||
+        typeof p.igstAmount === 'number';
+      const cgst = hasSnapshottedTax ? (p.cgstAmount ?? 0) : computed.cgst;
+      const sgst = hasSnapshottedTax ? (p.sgstAmount ?? 0) : computed.sgst;
+      const igst = hasSnapshottedTax ? (p.igstAmount ?? 0) : computed.igst;
+      const subtotal = hasSnapshottedTax
+        ? Math.max(0, Math.round((p.amount - cgst - sgst - igst) * 100) / 100)
+        : computed.subtotal;
+      const split = { ...computed, cgst, sgst, igst, subtotal };
+      const paidDt = extractTimestampDate(p.paidAt) ?? extractTimestampDate(p.createdAt);
+      const paidDate = paidDt ? formatLocalDateIso(paidDt) : formatLocalDateIso();
       return [
         escapeCsvCell(p.invoiceNo || p.id),
         escapeCsvCell(paidDate),

@@ -3,6 +3,7 @@ import { Timestamp, type Firestore } from 'firebase-admin/firestore';
 import { z } from 'zod';
 import {
   SAAS_FLAT_PRICING_INR,
+  SAAS_PLAN_PRICING_INR,
   type OnboardingInquiry,
   type PlatformBillingConfig,
   type SaasPayment,
@@ -18,6 +19,7 @@ import {
   computeSubscriptionCheckoutAmount,
   isTenantAccessBlocked,
 } from '../../utils/tenant.js';
+import { extractTimestampDate } from '../../utils/gymOperations.js';
 import { writeAuditLog } from '../auditLog.js';
 import {
   authenticateRequest,
@@ -359,6 +361,12 @@ export async function handleVerifyUpiUtr(
           `CONFLICT:Order cannot accept a new UTR in status "${order.status}".`,
         );
       }
+      if (order.expiresAt) {
+        const expDate = extractTimestampDate(order.expiresAt);
+        if (expDate && now.getTime() > expDate.getTime()) {
+          throw new Error('CONFLICT:This payment order has expired. Please generate a fresh QR.');
+        }
+      }
 
       const tenantSnap = await tx.get(db.collection('tenants').doc(order.tenantId));
       if (tenantSnap.exists && (tenantSnap.data() as Tenant).status === 'suspended') {
@@ -367,10 +375,11 @@ export async function handleVerifyUpiUtr(
 
       const lockSnap = await tx.get(lockRef);
       if (lockSnap.exists) {
-        const lockData = lockSnap.data() as { orderId?: string };
-        if (lockData.orderId && lockData.orderId !== parsed.data.orderId) {
+        const lockData = lockSnap.data() as { orderId?: string; paymentId?: string };
+        const lockedOrderId = lockData.orderId || lockData.paymentId;
+        if (lockedOrderId && lockedOrderId !== parsed.data.orderId) {
           const lockedOrderSnap = await tx.get(
-            db.collection('saasPayments').doc(lockData.orderId),
+            db.collection('saasPayments').doc(lockedOrderId),
           );
           const lockedStatus = (lockedOrderSnap.data() as SaasPayment | undefined)?.status;
           if (lockedOrderSnap.exists && lockedStatus !== 'rejected') {
@@ -463,7 +472,7 @@ export async function handleUpiWebhook(
 
   const orderId = (payload.orderId || payload.data?.orderId || '').trim();
   const txStatus = (payload.status || payload.txStatus || payload.data?.status || '').toUpperCase();
-  const gatewayRef = (payload.utr || payload.gatewayPaymentRef || payload.data?.utr || orderId).trim();
+  const rawGatewayRef = (payload.utr || payload.gatewayPaymentRef || payload.data?.utr || '').trim();
   const webhookAmount = payload.amount ?? payload.data?.amount;
 
   if (!orderId) {
@@ -481,9 +490,19 @@ export async function handleUpiWebhook(
   }
 
   const order = orderSnap.data() as SaasPayment;
-  if (webhookAmount !== undefined && Number(webhookAmount) !== Number(order.amountInr)) {
-    return { status: 400, body: { error: 'Webhook amount does not match order amount.' } };
+  if (webhookAmount !== undefined) {
+    const parsedAmount =
+      typeof webhookAmount === 'number'
+        ? webhookAmount
+        : typeof webhookAmount === 'string' && webhookAmount.trim() !== ''
+          ? Number(webhookAmount)
+          : NaN;
+    if (!Number.isFinite(parsedAmount) || Math.abs(parsedAmount - Number(order.amountInr)) > 0.01) {
+      return { status: 400, body: { error: 'Webhook amount does not match order amount.' } };
+    }
   }
+
+  const gatewayRef = rawGatewayRef || order.utr || orderId;
 
   try {
     const result = await activateTenantSubscription({
@@ -566,7 +585,8 @@ export async function handleBillingStatus(
       trialEndsAt: tenant.trialEndsAt ?? null,
       currentPeriodEnd: tenant.currentPeriodEnd ?? null,
       nextPayment: checkout,
-      pricing: SAAS_FLAT_PRICING_INR,
+      pricing: SAAS_PLAN_PRICING_INR,
+      flatPricing: SAAS_FLAT_PRICING_INR,
       accessBlocked: access.blocked,
       blockReason: access.reason,
       upiConfig: {
@@ -601,7 +621,10 @@ export async function handleCreateCashfreeOrder(
     return { status: 403, body: { error: 'Only gym owners can create subscription orders.' } };
   }
 
-  const cashfreeEnabled = deps?.cashfreeConfigured ?? isCashfreeConfigured();
+  const db = deps?.db ?? getAdminDb();
+  const billingCfg = await loadPlatformBilling(db);
+  const cashfreeEnabled =
+    deps?.cashfreeConfigured ?? (billingCfg.enableCashfree && isCashfreeConfigured());
   if (!cashfreeEnabled) {
     return {
       status: 503,
@@ -615,7 +638,6 @@ export async function handleCreateCashfreeOrder(
   }
   const bodyObj = parsed.data;
 
-  const db = deps?.db ?? getAdminDb();
   const targetTenantId = getTargetTenantId(actor, bodyObj.tenantId);
   if (!targetTenantId) {
     return { status: 400, body: { error: 'No gym workspace linked to account.' } };
@@ -743,7 +765,10 @@ export async function handleCashfreeVerify(
     };
   }
 
-  if (Math.round(cfStatus.orderAmount) !== Math.round(order.amountInr)) {
+  if (
+    !Number.isFinite(Number(cfStatus.orderAmount)) ||
+    Math.abs(Number(cfStatus.orderAmount) - Number(order.amountInr)) > 0.01
+  ) {
     return { status: 400, body: { error: 'Paid amount mismatch detected.' } };
   }
 
@@ -797,9 +822,7 @@ export async function handleCashfreeWebhook(
 
   const db = deps?.db ?? getAdminDb();
 
-  const isConfirmedRefundWebhook =
-    refundStatus === 'SUCCESS' ||
-    (!refundStatus && (payload.type || '').toUpperCase().includes('REFUND'));
+  const isConfirmedRefundWebhook = refundStatus === 'SUCCESS';
 
   if (isConfirmedRefundWebhook) {
     await db.runTransaction(async (tx) => {
@@ -807,14 +830,27 @@ export async function handleCashfreeWebhook(
       const orderSnap = await tx.get(orderRef);
       if (!orderSnap.exists) return;
       const ord = orderSnap.data() as SaasPayment;
+      if (ord.status !== 'paid') return;
+
+      const tenantRef = ord.tenantId ? db.collection('tenants').doc(ord.tenantId) : null;
+      const tenantSnap = tenantRef ? await tx.get(tenantRef) : null;
+
       tx.update(orderRef, {
         status: 'refunded',
         verifiedAt: (deps?.now ?? (() => new Date()))().toISOString(),
       });
-      if (ord.tenantId) {
-        tx.update(db.collection('tenants').doc(ord.tenantId), {
-          subscriptionStatus: 'expired',
-        });
+
+      if (tenantRef && tenantSnap?.exists) {
+        const tenantData = tenantSnap.data() as Tenant;
+        const lastPaidMs = extractTimestampDate(tenantData.lastPaymentAt)?.getTime() ?? 0;
+        const orderPaidMs =
+          extractTimestampDate(ord.verifiedAt ?? ord.createdAt)?.getTime() ?? 0;
+        if (!lastPaidMs || (orderPaidMs > 0 && lastPaidMs <= orderPaidMs)) {
+          tx.update(tenantRef, {
+            subscriptionStatus: 'expired',
+            ...(ord.paymentType === 'onboarding_and_month_1' ? { onboardingFeePaid: false } : {}),
+          });
+        }
       }
     });
     return { status: 200, body: { ok: true, refunded: true, orderId } };
@@ -830,8 +866,16 @@ export async function handleCashfreeWebhook(
   }
 
   const order = orderSnap.data() as SaasPayment;
-  if (orderAmount !== undefined && Math.round(Number(orderAmount)) !== Math.round(order.amountInr)) {
-    return { status: 400, body: { error: 'Webhook amount mismatch.' } };
+  if (orderAmount !== undefined) {
+    const parsedAmount =
+      typeof orderAmount === 'number'
+        ? orderAmount
+        : typeof orderAmount === 'string' && orderAmount.trim() !== ''
+          ? Number(orderAmount)
+          : NaN;
+    if (!Number.isFinite(parsedAmount) || Math.abs(parsedAmount - Number(order.amountInr)) > 0.01) {
+      return { status: 400, body: { error: 'Webhook amount mismatch.' } };
+    }
   }
 
   try {

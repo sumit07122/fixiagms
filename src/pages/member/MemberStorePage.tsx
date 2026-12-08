@@ -67,6 +67,11 @@ export function MemberStorePage() {
   const [paymentMethod, setPaymentMethod] = useState<StoreOrderPaymentMethod>(
     gymHasUpi ? 'direct_upi' : 'pay_at_desk',
   );
+  useEffect(() => {
+    if (gymHasUpi) {
+      setPaymentMethod('direct_upi');
+    }
+  }, [gymHasUpi]);
   const [upiQrUrl, setUpiQrUrl] = useState<string | null>(null);
   const [upiDeepLinks, setUpiDeepLinks] = useState<{ gpay: string; phonepe: string } | null>(null);
   const [utrReference, setUtrReference] = useState('');
@@ -759,9 +764,16 @@ export function MemberStorePage() {
                   <div className="flex justify-end">
                     <button
                       type="button"
-                      onClick={() => {
-                        void cancelStoreOrder(order.id);
-                        pushToast({ tone: 'info', title: `Cancelled ${order.orderCode}` });
+                      onClick={async () => {
+                        try {
+                          await cancelStoreOrder(order.id);
+                          pushToast({ tone: 'info', title: `Cancelled ${order.orderCode}` });
+                        } catch (err) {
+                          pushToast({
+                            tone: 'error',
+                            title: err instanceof Error ? err.message : 'Unable to cancel order',
+                          });
+                        }
                       }}
                       className="h-9 px-3.5 rounded-xl border border-rose-500/30 text-rose-600 dark:text-rose-400 text-xs font-semibold cursor-pointer hover:bg-rose-500/10 transition-colors"
                     >

@@ -408,12 +408,39 @@ function AppRoutes() {
           <Route path="plans" element={<PlansPage />} />
           <Route path="attendance" element={<AttendancePage />} />
           <Route path="payments" element={<PaymentsPage />} />
-          <Route path="finance" element={<OwnerFinancePage />} />
+          <Route
+            path="finance"
+            element={
+              role === 'receptionist' ? (
+                <Navigate to="/owner/dashboard" replace />
+              ) : (
+                <OwnerFinancePage />
+              )
+            }
+          />
           <Route path="operations" element={<OwnerOperationsPage />} />
           <Route path="leads" element={<LeadsPage />} />
           <Route path="store" element={<OwnerStorePage />} />
-          <Route path="subscription" element={<SubscriptionPage />} />
-          <Route path="settings" element={<SettingsPage />} />
+          <Route
+            path="subscription"
+            element={
+              role === 'owner' || role === 'super_admin' ? (
+                <SubscriptionPage />
+              ) : (
+                <Navigate to="/owner/dashboard" replace />
+              )
+            }
+          />
+          <Route
+            path="settings"
+            element={
+              role === 'receptionist' ? (
+                <Navigate to="/owner/dashboard" replace />
+              ) : (
+                <SettingsPage />
+              )
+            }
+          />
         </Route>
       )}
 

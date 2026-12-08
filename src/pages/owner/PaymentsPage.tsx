@@ -146,8 +146,9 @@ export function PaymentsPage() {
         amount: summary.monthlyRevenue,
         taxRate: tenant?.taxRate ?? 0,
         clubStateCode: tenant?.stateCode,
+        taxSplitMode: tenant?.taxSplitMode,
       }),
-    [summary.monthlyRevenue, tenant?.taxRate, tenant?.stateCode],
+    [summary.monthlyRevenue, tenant?.taxRate, tenant?.stateCode, tenant?.taxSplitMode],
   );
 
   const pendingUpiApprovals = useMemo(

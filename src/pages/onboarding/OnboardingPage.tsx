@@ -79,7 +79,7 @@ export function OnboardingPage() {
   const handleJoinSubmit = async (e: FormEvent) => {
     e.preventDefault();
     setError(null);
-    if (!dpdpConfirmed) {
+    if (joinRole === 'member' && !dpdpConfirmed) {
       setError('Please confirm DPDP consent for optional location check-in and health/body metrics.');
       return;
     }

@@ -133,7 +133,12 @@ export function OwnerFinancePage() {
         headers: { Authorization: `Bearer ${token}` },
       });
       if (!res.ok) {
-        hydrateFromLocalErp();
+        if (res.status === 404) {
+          hydrateFromLocalErp();
+          return;
+        }
+        const errData = (await res.json().catch(() => ({}))) as { error?: string };
+        setError(errData.error || 'Could not load ERP finance data.');
         return;
       }
       const data = (await res.json().catch(() => ({}))) as {
@@ -151,12 +156,16 @@ export function OwnerFinancePage() {
       setPosProducts(data.posProducts ?? []);
       setPosSales(data.posSales ?? []);
       setWalletTxs(data.walletTransactions ?? []);
-    } catch {
-      hydrateFromLocalErp();
+    } catch (err) {
+      if (err instanceof TypeError) {
+        hydrateFromLocalErp();
+      } else {
+        setError(err instanceof Error ? err.message : 'Unable to load ERP finance data.');
+      }
     } finally {
       setLoading(false);
     }
-  }, [firebaseUser, inspectTenantId, isDevPreviewSession, hydrateFromLocalErp]);
+  }, [firebaseUser, hasErpAccess, inspectTenantId, isDevPreviewSession, hydrateFromLocalErp]);
 
   useEffect(() => {
     void loadErp();

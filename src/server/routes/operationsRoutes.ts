@@ -1075,20 +1075,25 @@ export async function handleJoinTrainerWithInvite(
         usedAt: isoNow,
       });
 
-      tx.set(userRef, {
-        uid: tokenUser.uid,
-        name:
-          parsed.data.name ||
-          existingUser?.name ||
-          tokenUser.email.split('@')[0] ||
-          'Staff Member',
-        email: tokenUser.email,
-        role: staffRole,
-        tenantId: invite.tenantId,
-        trainerInviteCode: normalizedCode,
-        joinedTenants: mergedJoinedTenants,
-        createdAt: tsNow,
-      });
+      tx.set(
+        userRef,
+        {
+          uid: tokenUser.uid,
+          name:
+            parsed.data.name ||
+            existingUser?.name ||
+            tokenUser.email.split('@')[0] ||
+            'Staff Member',
+          email: tokenUser.email,
+          role: existingUser?.role === 'super_admin' ? 'super_admin' : staffRole,
+          tenantId: invite.tenantId,
+          memberId: null,
+          trainerInviteCode: normalizedCode,
+          joinedTenants: mergedJoinedTenants,
+          createdAt: existingUser?.createdAt ?? tsNow,
+        },
+        { merge: true },
+      );
     });
 
     const staffRole =

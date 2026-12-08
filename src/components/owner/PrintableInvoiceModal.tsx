@@ -38,11 +38,35 @@ export function PrintableInvoiceModal({
         ? tenant.taxRate
         : 0;
 
-  const gstSplit = computeGstTaxSplit({
+  const computedGst = computeGstTaxSplit({
     amount: payment.amount,
     taxRate,
     clubStateCode: tenant?.stateCode,
+    taxSplitMode: tenant?.taxSplitMode,
   });
+  const hasSnapshottedTax =
+    typeof payment.cgstAmount === 'number' ||
+    typeof payment.sgstAmount === 'number' ||
+    typeof payment.igstAmount === 'number';
+  const gstSplit = hasSnapshottedTax
+    ? {
+        ...computedGst,
+        cgst: payment.cgstAmount ?? 0,
+        sgst: payment.sgstAmount ?? 0,
+        igst: payment.igstAmount ?? 0,
+        taxAmount:
+          (payment.cgstAmount ?? 0) + (payment.sgstAmount ?? 0) + (payment.igstAmount ?? 0),
+        subtotal: Math.max(
+          0,
+          Math.round(
+            (payment.amount -
+              ((payment.cgstAmount ?? 0) + (payment.sgstAmount ?? 0) + (payment.igstAmount ?? 0))) *
+              100,
+          ) / 100,
+        ),
+        supplyType: (payment.igstAmount ?? 0) > 0 ? ('inter_state' as const) : ('intra_state' as const),
+      }
+    : computedGst;
 
   const paidDate =
     extractTimestampDate(payment.paidAt) ?? extractTimestampDate(payment.createdAt);

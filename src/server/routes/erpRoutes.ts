@@ -45,8 +45,7 @@ function isStaffOrOwner(role: string): boolean {
     role === 'super_admin' ||
     role === 'owner' ||
     role === 'manager' ||
-    role === 'receptionist' ||
-    role === 'trainer'
+    role === 'receptionist'
   );
 }
 
@@ -502,6 +501,9 @@ export async function handleErpPos(ctx: RouteContext, deps?: ErpRouteDeps): Prom
   if (error || !actor || !tenantId) return error!;
   if (!isStaffOrOwner(actor.role)) {
     return { status: 403, body: { error: 'Staff access required for POS & Wallet.' } };
+  }
+  if (parsed.data.action === 'upsert_product' && !isOwnerOrManager(actor.role)) {
+    return { status: 403, body: { error: 'Only owners and managers can manage POS products.' } };
   }
 
   const tenantGuard = await checkErpTenantGuard(tenantId, {

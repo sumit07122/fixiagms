@@ -624,6 +624,17 @@ export async function handleDeleteTenant(
     }
   }
 
+  const staffCodesSnap = await db
+    .collection('staffInviteCodes')
+    .where('tenantId', '==', tenantId)
+    .get()
+    .catch(() => null);
+  if (staffCodesSnap && !staffCodesSnap.empty) {
+    for (const d of staffCodesSnap.docs) {
+      await db.collection('staffInviteCodes').doc(d.id).delete().catch(() => {});
+    }
+  }
+
   const usersSnap = await db
     .collection('users')
     .where('tenantId', '==', tenantId)
@@ -631,14 +642,23 @@ export async function handleDeleteTenant(
     .catch(() => null);
   if (usersSnap && !usersSnap.empty) {
     for (const u of usersSnap.docs) {
-      const uData = u.data() as { role?: string };
-      if (uData.role !== 'super_admin') {
-        await db
-          .collection('users')
-          .doc(u.id)
-          .update({ tenantId: null, role: 'member' })
-          .catch(() => {});
-      }
+      const uData = u.data() as {
+        role?: string;
+        joinedTenants?: Array<{ tenantId?: string }>;
+      };
+      const filteredJoined = Array.isArray(uData.joinedTenants)
+        ? uData.joinedTenants.filter((j) => j?.tenantId !== tenantId)
+        : [];
+      await db
+        .collection('users')
+        .doc(u.id)
+        .update({
+          tenantId: null,
+          memberId: null,
+          role: uData.role === 'super_admin' ? 'super_admin' : 'member',
+          joinedTenants: filteredJoined,
+        })
+        .catch(() => {});
     }
   }
 

@@ -1709,38 +1709,59 @@ export function MemberProfilePage() {
 
   const handleSaveHabit = async (e: FormEvent) => {
     e.preventDefault();
-    await saveDailyHabit({ waterLitres, stepsCount, sleepHours, workoutDone });
-    pushToast({ tone: 'success', title: 'Daily habits saved' });
+    try {
+      await saveDailyHabit({ waterLitres, stepsCount, sleepHours, workoutDone });
+      pushToast({ tone: 'success', title: 'Daily habits saved' });
+    } catch (err) {
+      pushToast({
+        tone: 'error',
+        title: err instanceof Error ? err.message : 'Unable to save daily habits',
+      });
+    }
   };
 
   const handleSaveMetric = async (e: FormEvent) => {
     e.preventDefault();
-    await saveBodyMetric({
-      weightKg: weightKg ? Number(weightKg) : null,
-      bodyFatPct: bodyFatPct ? Number(bodyFatPct) : null,
-      squat1RmKg: squat1RmKg ? Number(squat1RmKg) : null,
-      bench1RmKg: bench1RmKg ? Number(bench1RmKg) : null,
-      deadlift1RmKg: deadlift1RmKg ? Number(deadlift1RmKg) : null,
-    });
-    setWeightKg('');
-    setBodyFatPct('');
-    setSquat1RmKg('');
-    setBench1RmKg('');
-    setDeadlift1RmKg('');
-    pushToast({ tone: 'success', title: 'Body stats & 1RM PR logged' });
+    try {
+      await saveBodyMetric({
+        weightKg: weightKg ? Number(weightKg) : null,
+        bodyFatPct: bodyFatPct ? Number(bodyFatPct) : null,
+        squat1RmKg: squat1RmKg ? Number(squat1RmKg) : null,
+        bench1RmKg: bench1RmKg ? Number(bench1RmKg) : null,
+        deadlift1RmKg: deadlift1RmKg ? Number(deadlift1RmKg) : null,
+      });
+      setWeightKg('');
+      setBodyFatPct('');
+      setSquat1RmKg('');
+      setBench1RmKg('');
+      setDeadlift1RmKg('');
+      pushToast({ tone: 'success', title: 'Body stats & 1RM PR logged' });
+    } catch (err) {
+      pushToast({
+        tone: 'error',
+        title: err instanceof Error ? err.message : 'Unable to log body stats',
+      });
+    }
   };
 
   const handleEquipReport = async (e: FormEvent) => {
     e.preventDefault();
     if (!equipName.trim() || !equipIssue.trim()) return;
-    await reportEquipmentIssue({ equipmentName: equipName, issueSummary: equipIssue });
-    setEquipName('');
-    setEquipIssue('');
-    pushToast({
-      tone: 'success',
-      title: 'Maintenance ticket sent',
-      detail: 'Club staff will inspect this equipment shortly.',
-    });
+    try {
+      await reportEquipmentIssue({ equipmentName: equipName, issueSummary: equipIssue });
+      setEquipName('');
+      setEquipIssue('');
+      pushToast({
+        tone: 'success',
+        title: 'Maintenance ticket sent',
+        detail: 'Club staff will inspect this equipment shortly.',
+      });
+    } catch (err) {
+      pushToast({
+        tone: 'error',
+        title: err instanceof Error ? err.message : 'Unable to send maintenance ticket',
+      });
+    }
   };
 
   const handleExportMyData = async () => {
@@ -2284,9 +2305,16 @@ export function MemberProfilePage() {
         <button
           type="button"
           disabled={Boolean(memberRecord?.waiverSignedAt)}
-          onClick={() => {
-            void signWaiver();
-            pushToast({ tone: 'success', title: 'Digital safety waiver signed' });
+          onClick={async () => {
+            try {
+              await signWaiver();
+              pushToast({ tone: 'success', title: 'Digital safety waiver signed' });
+            } catch (err) {
+              pushToast({
+                tone: 'error',
+                title: err instanceof Error ? err.message : 'Unable to sign waiver',
+              });
+            }
           }}
           className="h-9 px-3.5 rounded-xl bg-[#82CB15] text-[#0A0C10] text-xs font-bold cursor-pointer disabled:opacity-60"
         >

@@ -1877,11 +1877,15 @@ export async function handleGetStaffRoster(
   }
 
   const db = deps?.db ?? getAdminDb();
+  const now = (deps?.now ?? (() => new Date()))();
   const tenantSnap = await db.collection('tenants').doc(actor.tenantId).get();
   if (!tenantSnap.exists) {
     return { status: 404, body: { error: 'Gym workspace not found.' } };
   }
   const tenant = tenantSnap.data() as Tenant;
+  if (actor.role !== 'super_admin' && isTenantAccessBlocked(tenant, now).blocked) {
+    return { status: 403, body: { error: 'Gym workspace is suspended or expired.' } };
+  }
   if (actor.role === 'manager' && !resolveRolePermissions(tenant).manager.canManageStaff) {
     return { status: 403, body: { error: 'Manager staff management permission is disabled.' } };
   }
@@ -1946,6 +1950,9 @@ export async function handleManageStaffMember(
     return { status: 404, body: { error: 'Gym workspace not found.' } };
   }
   const tenant = tenantSnap.data() as Tenant;
+  if (actor.role !== 'super_admin' && isTenantAccessBlocked(tenant, now).blocked) {
+    return { status: 403, body: { error: 'Gym workspace is suspended or expired.' } };
+  }
   if (actor.role === 'manager' && !resolveRolePermissions(tenant).manager.canManageStaff) {
     return { status: 403, body: { error: 'Manager staff management permission is disabled.' } };
   }

@@ -233,7 +233,17 @@ export function formatCurrency(
 export function calculatePlatformMetrics(
   tenants: Array<
     Pick<Tenant, 'status' | 'saasPlan'> &
-      Partial<Pick<Tenant, 'subscriptionStatus' | 'onboardingFeePaid' | 'monthlyRateInr' | 'trialEndsAt' | 'currentPeriodEnd'>>
+      Partial<
+        Pick<
+          Tenant,
+          | 'subscriptionStatus'
+          | 'onboardingFeePaid'
+          | 'monthlyRateInr'
+          | 'customMonthlyRateInr'
+          | 'trialEndsAt'
+          | 'currentPeriodEnd'
+        >
+      >
   >,
   now: Date = new Date(),
 ): {
@@ -253,9 +263,11 @@ export function calculatePlatformMetrics(
     if (tenant.status === 'active' && !access.blocked) {
       activeSubscriptions += 1;
       const rate =
-        typeof tenant.monthlyRateInr === 'number' && tenant.monthlyRateInr > 0
-          ? tenant.monthlyRateInr
-          : SAAS_PLAN_PRICING_INR[tenant.saasPlan] ?? SAAS_FLAT_PRICING_INR.monthlyFeeInr;
+        typeof tenant.customMonthlyRateInr === 'number' && tenant.customMonthlyRateInr >= 0
+          ? tenant.customMonthlyRateInr
+          : typeof tenant.monthlyRateInr === 'number' && tenant.monthlyRateInr > 0
+            ? tenant.monthlyRateInr
+            : SAAS_PLAN_PRICING_INR[tenant.saasPlan] ?? SAAS_FLAT_PRICING_INR.monthlyFeeInr;
       platformMrrInr += rate;
     } else {
       suspendedGyms += 1;

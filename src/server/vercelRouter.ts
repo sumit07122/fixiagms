@@ -10,10 +10,12 @@ import {
 import {
   handleBillingStatus,
   handleCashfreeVerify,
+  handleCashfreeWebhook,
   handleCreateCashfreeOrder,
   handleCreateUpiOrder,
   handlePublicContactSubmit,
   handleSuperAdminReviewUtr,
+  handleUpiWebhook,
   handleVerifyUpiUtr,
 } from './routes/billingRoutes.js';
 import {
@@ -29,6 +31,7 @@ import {
   handleGetPublicClub,
   handleRegisterGym,
   handleSubmitClubTrialLead,
+  handleSwitchWorkspace,
 } from './routes/onboardingRoutes.js';
 import {
   handleAssignWorkoutPlan,
@@ -92,6 +95,7 @@ export interface VercelDispatchRequest {
   headers?: Record<string, string | string[] | undefined>;
   query?: Record<string, string | string[] | undefined>;
   body?: unknown;
+  rawBody?: string;
   ip?: string;
   rateLimitStore?: DistributedRateLimitStore;
 }
@@ -378,10 +382,46 @@ const ROUTES: Record<string, RouteDefinition> = {
         ip: getClientIp(req),
       }),
   },
+  '/api/webhooks/upi': {
+    method: 'POST',
+    handler: async (req) =>
+      handleUpiWebhook({
+        headers: req.headers ?? {},
+        rawBody:
+          typeof req.rawBody === 'string'
+            ? req.rawBody
+            : typeof req.body === 'string'
+              ? req.body
+              : JSON.stringify(req.body ?? {}),
+      }),
+  },
+  '/api/webhooks/cashfree': {
+    method: 'POST',
+    handler: async (req) =>
+      handleCashfreeWebhook({
+        headers: req.headers ?? {},
+        rawBody:
+          typeof req.rawBody === 'string'
+            ? req.rawBody
+            : typeof req.body === 'string'
+              ? req.body
+              : JSON.stringify(req.body ?? {}),
+      }),
+  },
   '/api/onboarding/register-gym': {
     method: 'POST',
     handler: async (req) =>
       handleRegisterGym({
+        authHeader: getAuthHeader(req.headers),
+        inspectSessionId: getInspectHeader(req.headers),
+        body: req.body,
+        ip: getClientIp(req),
+      }),
+  },
+  '/api/onboarding/switch-workspace': {
+    method: 'POST',
+    handler: async (req) =>
+      handleSwitchWorkspace({
         authHeader: getAuthHeader(req.headers),
         inspectSessionId: getInspectHeader(req.headers),
         body: req.body,
@@ -799,19 +839,27 @@ export async function dispatchVercelApiRequest(
 
   if (pathname !== '/api/health') {
     const clientIp = getClientIp(req) || 'unknown';
-    const rate = await enforceRateLimit({
-      policy: RATE_LIMIT_POLICIES.apiGlobal,
-      ip: clientIp,
-      store: req.rateLimitStore,
-    });
-    if (!rate.allowed) {
+    try {
+      const rate = await enforceRateLimit({
+        policy: RATE_LIMIT_POLICIES.apiGlobal,
+        ip: clientIp,
+        store: req.rateLimitStore,
+      });
+      if (!rate.allowed) {
+        return finalize({
+          status: 429,
+          headers: { 'Retry-After': String(rate.retryAfterSec) },
+          body: {
+            error: `Rate limit exceeded. Please wait ${rate.retryAfterSec}s before retrying.`,
+            requestId,
+          },
+        });
+      }
+    } catch (rateErr) {
+      captureServerException(rateErr, { path: pathname, method, requestId, subsystem: 'rate_limit' });
       return finalize({
-        status: 429,
-        headers: { 'Retry-After': String(rate.retryAfterSec) },
-        body: {
-          error: `Rate limit exceeded. Please wait ${rate.retryAfterSec}s before retrying.`,
-          requestId,
-        },
+        status: 503,
+        body: { error: 'Rate limit service temporarily unavailable.', requestId },
       });
     }
   }

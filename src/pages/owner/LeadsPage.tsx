@@ -204,9 +204,11 @@ export function LeadsPage() {
             aria-label={`Change stage for ${l.name}`}
             value={stage}
             onChange={(e) =>
-              void updateLeadStage(l.id, e.target.value as LeadStage).then(() =>
-                toast.info(`Moved ${l.name} to ${e.target.value}.`),
-              )
+              void updateLeadStage(l.id, e.target.value as LeadStage)
+                .then(() => toast.info(`Moved ${l.name} to ${e.target.value}.`))
+                .catch((err) =>
+                  toast.error(err instanceof Error ? err.message : 'Unable to update lead stage.'),
+                )
             }
             className="h-8 rounded-lg border border-black/10 dark:border-white/10 bg-white dark:bg-[#0A0C10] px-2 text-xs font-semibold"
           >
@@ -400,9 +402,15 @@ export function LeadsPage() {
                                 <button
                                   type="button"
                                   onClick={() =>
-                                    void updateLeadStage(lead.id, nextStage).then(() =>
-                                      toast.info(`Moved ${lead.name} to ${LEAD_STAGE_LABELS[nextStage]}.`),
-                                    )
+                                    void updateLeadStage(lead.id, nextStage)
+                                      .then(() =>
+                                        toast.info(`Moved ${lead.name} to ${LEAD_STAGE_LABELS[nextStage]}.`),
+                                      )
+                                      .catch((err) =>
+                                        toast.error(
+                                          err instanceof Error ? err.message : 'Unable to update lead stage.',
+                                        ),
+                                      )
                                   }
                                   className="h-8 px-2 rounded-lg border border-black/10 dark:border-white/10 text-[11px] font-semibold inline-flex items-center gap-1 hover:border-[#C6FF3D]/60 cursor-pointer"
                                 >
@@ -434,9 +442,15 @@ export function LeadsPage() {
                                 value={stage}
                                 onChange={(e) => {
                                   const target = e.target.value as LeadStage;
-                                  void updateLeadStage(lead.id, target).then(() =>
-                                    toast.info(`Moved ${lead.name} to ${LEAD_STAGE_LABELS[target]}.`),
-                                  );
+                                  void updateLeadStage(lead.id, target)
+                                    .then(() =>
+                                      toast.info(`Moved ${lead.name} to ${LEAD_STAGE_LABELS[target]}.`),
+                                    )
+                                    .catch((err) =>
+                                      toast.error(
+                                        err instanceof Error ? err.message : 'Unable to update lead stage.',
+                                      ),
+                                    );
                                 }}
                                 className="w-full h-7 rounded-lg border border-black/10 dark:border-white/10 bg-white dark:bg-[#0B0F14] px-2 text-[11px] font-medium"
                               >

@@ -40,7 +40,7 @@ service cloud.firestore {
     // Note: No client rule allows setting role == 'super_admin' (Admin SDK / Console only).
     function isBootstrappedSuperAdmin() {
       return isVerifiedUser()
-        && request.auth.token.email == 'krishna0202thakur@gmail.com';
+        && request.auth.token.email.lower() == 'krishna0202thakur@gmail.com';
     }
 
     function isSuperAdmin() {
@@ -330,7 +330,7 @@ service cloud.firestore {
         && (!('email' in data) || data.email == null || (data.email is string && data.email.size() <= 254))
         && (!('source' in data) || data.source == null || (data.source is string && data.source.size() <= 60))
         && data.status is string && data.status in [
-          'New Inquiry', 'Trial Scheduled', 'Follow-Up', 'Converted',
+          'New Inquiry', 'Trial Scheduled', 'Visited', 'Follow-Up', 'Converted', 'Lost',
           'new', 'contacted', 'trial', 'converted', 'lost'
         ]
         && (!('interestPlanId' in data) || data.interestPlanId == null || (data.interestPlanId is string && data.interestPlanId.size() <= 128))
