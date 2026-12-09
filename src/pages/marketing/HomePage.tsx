@@ -205,12 +205,16 @@ export function HomePage() {
 
   return (
     <MotionConfig reducedMotion="user">
-      <div className="bg-[#F5F7FA] dark:bg-[#0B0F14] text-[#0B0F14] dark:text-[#F5F7FA]">
+      <div className="bg-transparent text-[#0B0F14] dark:text-[#F5F7FA]">
         {/* 1–5. 5-SECOND HERO + REALISTIC DESKTOP & MOBILE PRODUCT PREVIEW */}
-        <section className="relative overflow-hidden bg-[#0B0F14] text-[#F5F7FA] border-b border-white/[0.08]">
+        <section className="relative overflow-hidden bg-[#121316]/95 backdrop-blur-2xl text-[#F5F7FA] border-b border-white/[0.08]">
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute inset-0 fixia-hero-glow opacity-90"
+            className="pointer-events-none absolute -top-32 left-1/4 h-[380px] w-[380px] rounded-full bg-[#D3F36B]/18 blur-[120px]"
+          />
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute top-16 right-1/4 h-[340px] w-[340px] rounded-full bg-[#BDB5F7]/18 blur-[120px]"
           />
           <div
             aria-hidden="true"
@@ -219,9 +223,13 @@ export function HomePage() {
 
           <div className="relative max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 pt-14 sm:pt-20 lg:pt-24 pb-18 sm:pb-24 space-y-12 sm:space-y-14">
             <div className="max-w-3xl mx-auto text-center space-y-5">
+              <div className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/[0.07] backdrop-blur-md px-3.5 py-1.5 text-xs font-semibold text-white/90">
+                <span className="h-2 w-2 rounded-full bg-[#D3F36B]" />
+                <span>FIXIA GymOS · Run your gym, not the paperwork</span>
+              </div>
               <h1 className="font-display text-4xl sm:text-6xl lg:text-[4.25rem] font-extrabold tracking-[-0.035em] leading-[1.03] text-[#F5F7FA]">
                 Your gym. Your members.{' '}
-                <span className="text-[#C6FF3D]">Everything under control.</span>
+                <span className="text-[#D3F36B]">Everything under control.</span>
               </h1>
 
               <p className="text-base sm:text-xl text-[#A9B4C2] max-w-2xl mx-auto leading-relaxed">
@@ -232,14 +240,14 @@ export function HomePage() {
                 <button
                   type="button"
                   onClick={() => openAuthModal('signup', 'all_in_one')}
-                  className="w-full sm:w-auto h-12 px-7 rounded-xl bg-[#C6FF3D] hover:bg-[#A8E01F] text-[#0B0F14] font-bold text-sm sm:text-base inline-flex items-center justify-center gap-2 transition-colors cursor-pointer whitespace-nowrap shadow-lg shadow-[#C6FF3D]/20"
+                  className="w-full sm:w-auto h-12 px-7 rounded-full bg-[#D3F36B] hover:bg-[#c5ea52] text-[#121316] font-bold text-sm sm:text-base inline-flex items-center justify-center gap-2 transition-colors cursor-pointer whitespace-nowrap shadow-lg shadow-[#D3F36B]/20"
                 >
                   Start Free Trial
                   <ArrowRight className="h-4 w-4" aria-hidden="true" />
                 </button>
                 <a
                   href="#features"
-                  className="w-full sm:w-auto h-12 px-7 rounded-xl border border-white/15 bg-white/[0.04] hover:bg-white/[0.08] text-[#F5F7FA] font-semibold text-sm sm:text-base inline-flex items-center justify-center transition-colors whitespace-nowrap"
+                  className="w-full sm:w-auto h-12 px-7 rounded-full border border-white/15 bg-white/[0.06] backdrop-blur-md hover:bg-white/[0.12] text-[#F5F7FA] font-semibold text-sm sm:text-base inline-flex items-center justify-center transition-colors whitespace-nowrap"
                 >
                   Explore Features
                 </a>
@@ -284,10 +292,10 @@ export function HomePage() {
               return (
                 <div
                   key={item.title}
-                  className="glass-card rounded-2xl p-5 flex flex-col justify-between gap-4 hover:border-[#C6FF3D]/45 transition-colors"
+                  className="glass-card rounded-[24px] p-5 flex flex-col justify-between gap-4 hover:border-[#D3F36B]/55 transition-colors"
                 >
                   <div className="space-y-3">
-                    <div className="h-10 w-10 rounded-xl bg-[#0B0F14] dark:bg-[#C6FF3D]/15 text-[#C6FF3D] flex items-center justify-center">
+                    <div className="h-10 w-10 rounded-xl bg-[#121316] dark:bg-[#D3F36B]/18 text-[#D3F36B] flex items-center justify-center">
                       <Icon className="h-5 w-5" aria-hidden="true" />
                     </div>
                     <h3 className="font-display text-lg font-bold tracking-tight">
@@ -498,11 +506,19 @@ export function HomePage() {
         {/* 9. PRICING */}
         <section
           id="pricing"
-          className="border-y border-black/8 dark:border-white/8 bg-[#0B0F14] text-[#F5F7FA] py-16 sm:py-22"
+          className="relative overflow-hidden border-y border-black/8 dark:border-white/8 bg-[#121316]/95 backdrop-blur-2xl text-[#F5F7FA] py-16 sm:py-22"
         >
-          <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 space-y-10">
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute -top-24 right-1/4 h-[320px] w-[320px] rounded-full bg-[#D3F36B]/14 blur-[120px]"
+          />
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute -bottom-24 left-1/4 h-[320px] w-[320px] rounded-full bg-[#BDB5F7]/14 blur-[120px]"
+          />
+          <div className="relative max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 space-y-10">
             <div className="text-center max-w-2xl mx-auto space-y-2">
-              <p className="font-mono text-xs uppercase tracking-[0.16em] text-[#C6FF3D]">
+              <p className="font-mono text-xs uppercase tracking-[0.16em] text-[#D3F36B]">
                 Simple, Transparent Pricing
               </p>
               <h2 className="font-display text-3xl sm:text-4xl font-extrabold tracking-tight">
@@ -515,10 +531,10 @@ export function HomePage() {
                 <div
                   key={tier.name}
                   className={[
-                    'rounded-3xl p-6 sm:p-8 flex flex-col justify-between gap-6 border',
+                    'bento-dark-card rounded-[28px] p-6 sm:p-8 flex flex-col justify-between gap-6 border',
                     tier.highlighted
-                      ? 'bg-[#11171F] border-[#C6FF3D]/55 shadow-xl shadow-[#C6FF3D]/10'
-                      : 'bg-[#11171F]/70 border-white/10',
+                      ? 'border-[#D3F36B]/60 shadow-xl shadow-[#D3F36B]/10'
+                      : 'border-white/10',
                   ].join(' ')}
                 >
                   <div className="space-y-4">
@@ -528,7 +544,7 @@ export function HomePage() {
                         <p className="text-xs text-[#8B97A6]">{tier.tag}</p>
                       </div>
                       {tier.highlighted && (
-                        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#C6FF3D] text-[#0B0F14] text-[11px] font-bold">
+                        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#D3F36B] text-[#121316] text-[11px] font-bold">
                           <Sparkles className="h-3 w-3" aria-hidden="true" />
                           Most Popular
                         </span>
@@ -546,7 +562,7 @@ export function HomePage() {
                     <ul className="space-y-2.5 pt-2">
                       {tier.features.map((feat) => (
                         <li key={feat} className="flex items-start gap-2.5 text-sm text-[#D3DCE6]">
-                          <Check className="h-4 w-4 text-[#C6FF3D] shrink-0 mt-0.5" aria-hidden="true" />
+                          <Check className="h-4 w-4 text-[#D3F36B] shrink-0 mt-0.5" aria-hidden="true" />
                           <span>{feat}</span>
                         </li>
                       ))}
@@ -557,10 +573,10 @@ export function HomePage() {
                     type="button"
                     onClick={() => openAuthModal('signup', tier.planKey)}
                     className={[
-                      'w-full h-11 rounded-xl font-bold text-sm inline-flex items-center justify-center gap-2 transition-colors cursor-pointer',
+                      'w-full h-11 rounded-full font-bold text-sm inline-flex items-center justify-center gap-2 transition-colors cursor-pointer',
                       tier.highlighted
-                        ? 'bg-[#C6FF3D] hover:bg-[#A8E01F] text-[#0B0F14]'
-                        : 'bg-white/10 hover:bg-white/15 text-white',
+                        ? 'bg-[#D3F36B] hover:bg-[#c5ea52] text-[#121316]'
+                        : 'bg-white/10 hover:bg-white/16 text-white border border-white/10',
                     ].join(' ')}
                   >
                     {tier.cta}

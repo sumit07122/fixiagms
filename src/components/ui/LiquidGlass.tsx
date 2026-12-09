@@ -10,7 +10,7 @@ const PANEL_PADDING = {
 } as const;
 
 const CLEAN_CARD_CLASS =
-  'bg-white dark:bg-[#12151c] border border-zinc-200 dark:border-zinc-800';
+  'glass-card rounded-[24px] transition-all duration-200';
 
 export function GlassSurface({
   children,
@@ -203,7 +203,7 @@ export type BadgeTone =
   | 'neutral';
 
 const BADGE_STYLES: Record<BadgeTone, string> = {
-  lime: 'bg-[#82cb15]/15 text-[#4d7c0f] dark:text-[#82cb15]',
+  lime: 'bg-[#D3F36B] text-[#121316] font-bold',
   green: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300',
   emerald: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300',
   amber: 'bg-amber-500/15 text-amber-700 dark:text-amber-300',
@@ -303,11 +303,11 @@ export interface ActionButtonProps extends ButtonHTMLAttributes<HTMLButtonElemen
 
 const BUTTON_VARIANTS = {
   primary:
-    'bg-[#82cb15] hover:bg-[#75b812] text-[#0a0c10] font-semibold border border-[#82cb15]',
+    'bg-[#D3F36B] hover:bg-[#c5ea52] text-[#121316] font-semibold border border-[#c5ea52] shadow-xs',
   secondary:
-    'bg-zinc-100 hover:bg-zinc-200 dark:bg-zinc-800 dark:hover:bg-zinc-700 text-zinc-950 dark:text-zinc-50 font-medium border border-zinc-200 dark:border-zinc-700',
+    'bg-white/80 hover:bg-white dark:bg-zinc-800/80 dark:hover:bg-zinc-800 text-zinc-950 dark:text-zinc-50 font-medium border border-zinc-200/80 dark:border-zinc-700/80 backdrop-blur-md',
   glass:
-    'bg-white dark:bg-[#12151c] hover:border-[#82cb15]/50 text-zinc-950 dark:text-zinc-50 font-medium border border-zinc-200 dark:border-zinc-800',
+    'glass-chrome hover:border-[#82cb15]/50 text-zinc-950 dark:text-zinc-50 font-medium',
   ghost:
     'bg-transparent hover:bg-zinc-100 dark:hover:bg-zinc-800/70 text-zinc-600 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-zinc-50 font-medium border border-transparent',
   danger: 'bg-red-600 hover:bg-red-700 text-white font-semibold border border-red-600',

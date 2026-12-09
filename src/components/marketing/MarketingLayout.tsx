@@ -119,15 +119,23 @@ export function MarketingLayout() {
   };
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#f8fafc] dark:bg-[#0a0c10] text-zinc-950 dark:text-zinc-50">
+    <div className="min-h-screen flex flex-col bg-[#EEF0F3] dark:bg-[#0B0D11] text-zinc-950 dark:text-zinc-50 relative overflow-x-clip">
+      <div
+        aria-hidden="true"
+        className="pointer-events-none fixed -top-32 right-0 h-96 w-96 rounded-full bg-[#D3F36B]/20 dark:bg-[#D3F36B]/10 blur-3xl"
+      />
+      <div
+        aria-hidden="true"
+        className="pointer-events-none fixed top-64 -left-24 h-80 w-80 rounded-full bg-[#BDB5F7]/22 dark:bg-[#BDB5F7]/10 blur-3xl"
+      />
       <a
         href="#main-content"
-        className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:px-4 focus:py-2 focus:rounded-lg focus:bg-[#82cb15] focus:text-[#0a0c10] focus:font-semibold focus:shadow-lg"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:px-4 focus:py-2 focus:rounded-lg focus:bg-[#D3F36B] focus:text-[#121316] focus:font-semibold focus:shadow-lg"
       >
         Skip to main content
       </a>
       {/* Top Navbar */}
-      <header className="sticky top-0 z-40 h-16 border-b border-zinc-200/80 dark:border-zinc-800/80 bg-white/90 dark:bg-[#0a0c10]/90 backdrop-blur-md">
+      <header className="sticky top-0 z-40 h-16 border-b border-white/60 dark:border-white/10 bg-white/75 dark:bg-[#121316]/75 backdrop-blur-xl">
         <div className="max-w-7xl mx-auto h-full px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-6">
           <Link to="/" className="flex items-center gap-2.5 shrink-0 focus:outline-none">
             <span className="h-9 w-9 rounded-lg bg-[#0a0c10] dark:bg-[#82cb15] text-[#82cb15] dark:text-[#0a0c10] flex items-center justify-center shrink-0">

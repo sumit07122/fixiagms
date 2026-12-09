@@ -1320,18 +1320,82 @@ export function DashboardPage() {
 
           {widgets.payment_mix && (
             <div className={widgets.revenue_trend ? 'xl:col-span-5' : 'xl:col-span-12'}>
-              <ChartPanel
-                title="Payment Mode Split"
-                subtitle="Distribution across UPI, Cash & Card collections"
-              >
-                <AnimatedDonutChart
-                  slices={paymentMix}
-                  centerLabel="Paid Total"
-                  centerValue={formatCurrency(kpis.totalPaidVolume, currency)}
-                  formatValue={(v) => formatCurrency(v, currency)}
-                  emptyMessage="Record your first member payment to see mode breakdown."
-                />
-              </ChartPanel>
+              <div className="bento-dark-card rounded-[24px] p-5 sm:p-6 text-white h-full flex flex-col justify-between gap-5">
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <h3 className="font-display text-base sm:text-lg font-bold tracking-tight text-white">
+                      Payment Mode Split
+                    </h3>
+                    <p className="text-xs text-white/60 mt-0.5">
+                      Distribution across UPI, Cash &amp; Card collections
+                    </p>
+                  </div>
+                  <span className="inline-flex items-center rounded-full bg-[#D3F36B] text-[#121316] px-2.5 py-1 text-[11px] font-bold tabular-nums shrink-0">
+                    {formatCurrency(kpis.totalPaidVolume, currency)}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-2 gap-4">
+                  <div className="flex items-start gap-2.5">
+                    <span className="mt-1 h-8 w-1.5 rounded-full bg-[#D3F36B] shrink-0" />
+                    <div className="min-w-0">
+                      <p className="font-display text-xl font-bold tabular-nums text-white leading-none truncate">
+                        {formatCurrency(paymentMix.find((s) => s.id === 'upi')?.value ?? 0, currency)}
+                      </p>
+                      <p className="text-[11px] text-white/60 mt-1">UPI Direct</p>
+                    </div>
+                  </div>
+                  <div className="flex items-start gap-2.5">
+                    <span className="mt-1 h-8 w-1.5 rounded-full bg-[#BDB5F7] shrink-0" />
+                    <div className="min-w-0">
+                      <p className="font-display text-xl font-bold tabular-nums text-white leading-none truncate">
+                        {formatCurrency(paymentMix.find((s) => s.id === 'cash')?.value ?? 0, currency)}
+                      </p>
+                      <p className="text-[11px] text-white/60 mt-1">Cash Desk</p>
+                    </div>
+                  </div>
+                </div>
+
+                {paymentMix.length === 0 ? (
+                  <p className="text-xs text-white/55">
+                    Record your first member payment to see mode breakdown.
+                  </p>
+                ) : (
+                  <div className="space-y-3">
+                    {paymentMix.map((slice, idx) => {
+                      const total = Math.max(kpis.totalPaidVolume, 1);
+                      const pct = Math.round((slice.value / total) * 100);
+                      const fillColor =
+                        slice.id === 'upi'
+                          ? '#D3F36B'
+                          : slice.id === 'cash'
+                            ? '#BDB5F7'
+                            : idx % 2 === 0
+                              ? '#38BDF8'
+                              : '#F59E0B';
+                      return (
+                        <div key={slice.id} className="space-y-1.5">
+                          <div className="flex items-center justify-between text-xs">
+                            <span className="text-white/85 font-medium">{slice.label}</span>
+                            <span className="font-mono text-white/70 tabular-nums">
+                              {formatCurrency(slice.value, currency)} ({pct}%)
+                            </span>
+                          </div>
+                          <div className="h-3 w-full rounded-full flux-striped-bar overflow-hidden p-0.5">
+                            <div
+                              className="h-full rounded-full transition-all duration-500"
+                              style={{
+                                width: `${Math.max(pct, slice.value > 0 ? 8 : 0)}%`,
+                                backgroundColor: fillColor,
+                              }}
+                            />
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
             </div>
           )}
         </div>

@@ -194,17 +194,78 @@ export function SuperAdminOverview() {
         </div>
 
         <div className="lg:col-span-5">
-          <ChartPanel
-            title="Workspace Lifecycle Mix"
-            subtitle="Distribution of paid, trialing & suspended clubs"
-          >
-            <AnimatedDonutChart
-              segments={tenantMix}
-              centerLabel="Gyms"
-              centerValue={String(tenants.length)}
-              emptyMessage="Provision or register a gym workspace to see lifecycle breakdown."
-            />
-          </ChartPanel>
+          <div className="bento-dark-card rounded-[24px] p-5 sm:p-6 text-white h-full flex flex-col justify-between gap-5">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3 className="font-display text-base sm:text-lg font-bold tracking-tight text-white">
+                  Workspace Lifecycle Mix
+                </h3>
+                <p className="text-xs text-white/60 mt-0.5">
+                  Distribution of paid, trialing &amp; suspended clubs
+                </p>
+              </div>
+              <span className="inline-flex items-center rounded-full bg-[#D3F36B] text-[#121316] px-2.5 py-1 text-[11px] font-bold tabular-nums shrink-0">
+                {tenants.length} Clubs
+              </span>
+            </div>
+
+            {/* Flux-style Lime & Lavender metric callouts */}
+            <div className="grid grid-cols-2 gap-4">
+              <div className="flex items-start gap-2.5">
+                <span className="mt-1 h-8 w-1.5 rounded-full bg-[#D3F36B] shrink-0" />
+                <div>
+                  <p className="font-display text-2xl font-bold tabular-nums text-white leading-none">
+                    {tenantMix[0]?.value ?? 0}
+                  </p>
+                  <p className="text-[11px] text-white/60 mt-1">Active Paid</p>
+                </div>
+              </div>
+              <div className="flex items-start gap-2.5">
+                <span className="mt-1 h-8 w-1.5 rounded-full bg-[#BDB5F7] shrink-0" />
+                <div>
+                  <p className="font-display text-2xl font-bold tabular-nums text-white leading-none">
+                    {tenantMix[1]?.value ?? 0}
+                  </p>
+                  <p className="text-[11px] text-white/60 mt-1">14-Day Trial</p>
+                </div>
+              </div>
+            </div>
+
+            {/* Striped Bento bar tracks */}
+            <div className="space-y-3">
+              {tenantMix.map((seg, idx) => {
+                const total = Math.max(tenants.length, 1);
+                const pct = Math.round((seg.value / total) * 100);
+                const fillColor =
+                  idx === 0 ? '#D3F36B' : idx === 1 ? '#BDB5F7' : '#F59E0B';
+                return (
+                  <div key={seg.label} className="space-y-1.5">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="text-white/80 font-medium">{seg.label}</span>
+                      <span className="font-mono text-white/70 tabular-nums">
+                        {seg.value} ({pct}%)
+                      </span>
+                    </div>
+                    <div className="h-3 w-full rounded-full flux-striped-bar overflow-hidden p-0.5">
+                      <div
+                        className="h-full rounded-full transition-all duration-500"
+                        style={{
+                          width: `${Math.max(pct, seg.value > 0 ? 8 : 0)}%`,
+                          backgroundColor: fillColor,
+                        }}
+                      />
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            {tenants.length === 0 && (
+              <p className="text-xs text-white/55">
+                Provision or register a gym workspace to see lifecycle breakdown.
+              </p>
+            )}
+          </div>
         </div>
       </div>
 
