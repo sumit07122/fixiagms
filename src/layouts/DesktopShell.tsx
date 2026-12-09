@@ -303,16 +303,12 @@ export function DesktopShell({
       )}
 
       {/* Main rounded Bento workspace frame */}
-      <div className="flex-1 flex flex-col min-w-0 bg-[#EEF0F3] dark:bg-[#0D0F13] lg:rounded-[28px] overflow-x-clip relative">
+      <div className="flex-1 flex flex-col min-w-0 bg-[#EEF0F3] dark:bg-[#0D0F13] lg:rounded-[28px] overflow-x-clip relative shadow-[inset_0_1px_0_rgba(255,255,255,0.8)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]">
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute -top-24 right-10 h-72 w-72 rounded-full bg-[#D3F36B]/18 dark:bg-[#D3F36B]/10 blur-3xl"
+          className="pointer-events-none absolute inset-x-0 top-0 h-56 bg-[radial-gradient(ellipse_75%_60%_at_50%_0%,rgba(255,255,255,0.72),transparent_75%)] dark:bg-[radial-gradient(ellipse_75%_60%_at_50%_0%,rgba(211,243,107,0.055),transparent_75%)]"
         />
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute top-32 left-1/3 h-64 w-64 rounded-full bg-[#BDB5F7]/20 dark:bg-[#BDB5F7]/10 blur-3xl"
-        />
-        <header className="sticky top-0 z-30 h-16 bg-white/75 dark:bg-[#121316]/75 backdrop-blur-xl border-b border-black/6 dark:border-white/8 lg:rounded-t-[28px] px-4 sm:px-6 flex items-center justify-between gap-3">
+        <header className="sticky top-0 z-30 h-16 bg-white/82 dark:bg-[#121316]/82 backdrop-blur-xl border-b border-black/6 dark:border-white/8 lg:rounded-t-[28px] px-4 sm:px-6 flex items-center justify-between gap-3">
           <div className="flex flex-1 items-center gap-3 min-w-0 overflow-hidden">
             <button
               type="button"

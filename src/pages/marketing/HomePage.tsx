@@ -207,18 +207,18 @@ export function HomePage() {
     <MotionConfig reducedMotion="user">
       <div className="bg-transparent text-[#0B0F14] dark:text-[#F5F7FA]">
         {/* 1–5. 5-SECOND HERO + REALISTIC DESKTOP & MOBILE PRODUCT PREVIEW */}
-        <section className="relative overflow-hidden bg-[#121316]/95 backdrop-blur-2xl text-[#F5F7FA] border-b border-white/[0.08]">
+        <section className="relative overflow-hidden bg-[#121316] text-[#F5F7FA] border-b border-white/[0.08]">
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute -top-32 left-1/4 h-[380px] w-[380px] rounded-full bg-[#D3F36B]/18 blur-[120px]"
+            className="pointer-events-none absolute inset-0 fixia-hero-glow"
           />
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute top-16 right-1/4 h-[340px] w-[340px] rounded-full bg-[#BDB5F7]/18 blur-[120px]"
+            className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-white/25 to-transparent"
           />
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute inset-0 bg-[linear-gradient(to_right,rgba(255,255,255,0.03)_1px,transparent_1px),linear-gradient(to_bottom,rgba(255,255,255,0.03)_1px,transparent_1px)] bg-[size:72px_72px] [mask-image:radial-gradient(ellipse_70%_55%_at_50%_18%,black_20%,transparent_100%)]"
+            className="pointer-events-none absolute inset-0 bg-[linear-gradient(to_right,rgba(255,255,255,0.028)_1px,transparent_1px),linear-gradient(to_bottom,rgba(255,255,255,0.028)_1px,transparent_1px)] bg-[size:72px_72px] [mask-image:radial-gradient(ellipse_70%_55%_at_50%_18%,black_20%,transparent_100%)]"
           />
 
           <div className="relative max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 pt-14 sm:pt-20 lg:pt-24 pb-18 sm:pb-24 space-y-12 sm:space-y-14">
@@ -506,15 +506,15 @@ export function HomePage() {
         {/* 9. PRICING */}
         <section
           id="pricing"
-          className="relative overflow-hidden border-y border-black/8 dark:border-white/8 bg-[#121316]/95 backdrop-blur-2xl text-[#F5F7FA] py-16 sm:py-22"
+          className="relative overflow-hidden border-y border-black/8 dark:border-white/8 bg-[#121316] text-[#F5F7FA] py-16 sm:py-22"
         >
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute -top-24 right-1/4 h-[320px] w-[320px] rounded-full bg-[#D3F36B]/14 blur-[120px]"
+            className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_65%_45%_at_50%_0%,rgba(211,243,107,0.08),transparent_70%)]"
           />
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute -bottom-24 left-1/4 h-[320px] w-[320px] rounded-full bg-[#BDB5F7]/14 blur-[120px]"
+            className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-white/20 to-transparent"
           />
           <div className="relative max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 space-y-10">
             <div className="text-center max-w-2xl mx-auto space-y-2">

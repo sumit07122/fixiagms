@@ -122,11 +122,7 @@ export function MarketingLayout() {
     <div className="min-h-screen flex flex-col bg-[#EEF0F3] dark:bg-[#0B0D11] text-zinc-950 dark:text-zinc-50 relative overflow-x-clip">
       <div
         aria-hidden="true"
-        className="pointer-events-none fixed -top-32 right-0 h-96 w-96 rounded-full bg-[#D3F36B]/20 dark:bg-[#D3F36B]/10 blur-3xl"
-      />
-      <div
-        aria-hidden="true"
-        className="pointer-events-none fixed top-64 -left-24 h-80 w-80 rounded-full bg-[#BDB5F7]/22 dark:bg-[#BDB5F7]/10 blur-3xl"
+        className="pointer-events-none fixed inset-x-0 top-0 h-72 bg-[radial-gradient(ellipse_80%_60%_at_50%_0%,rgba(255,255,255,0.65),transparent_75%)] dark:bg-[radial-gradient(ellipse_75%_55%_at_50%_0%,rgba(211,243,107,0.05),transparent_75%)]"
       />
       <a
         href="#main-content"
@@ -135,7 +131,7 @@ export function MarketingLayout() {
         Skip to main content
       </a>
       {/* Top Navbar */}
-      <header className="sticky top-0 z-40 h-16 border-b border-white/60 dark:border-white/10 bg-white/75 dark:bg-[#121316]/75 backdrop-blur-xl">
+      <header className="sticky top-0 z-40 h-16 border-b border-black/6 dark:border-white/10 bg-white/84 dark:bg-[#121316]/84 backdrop-blur-xl shadow-[inset_0_1px_0_rgba(255,255,255,0.9)] dark:shadow-none">
         <div className="max-w-7xl mx-auto h-full px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-6">
           <Link to="/" className="flex items-center gap-2.5 shrink-0 focus:outline-none">
             <span className="h-9 w-9 rounded-lg bg-[#0a0c10] dark:bg-[#82cb15] text-[#82cb15] dark:text-[#0a0c10] flex items-center justify-center shrink-0">
