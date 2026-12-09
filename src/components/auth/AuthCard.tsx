@@ -4,6 +4,8 @@ import {
   ArrowLeft,
   ArrowRight,
   CheckCircle2,
+  Eye,
+  EyeOff,
   KeyRound,
   Loader2,
   Mail,
@@ -66,6 +68,7 @@ export function AuthCard({
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [dpdpConsentAccepted, setDpdpConsentAccepted] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [googleLoading, setGoogleLoading] = useState(false);
@@ -505,17 +508,27 @@ export function AuthCard({
               </button>
             )}
           </div>
-          <input
-            id="auth-password"
-            type="password"
-            required
-            minLength={6}
-            autoComplete={mode === 'signin' ? 'current-password' : 'new-password'}
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            placeholder="Minimum 6 characters"
-            className="w-full h-11 rounded-lg border border-black/15 dark:border-white/15 bg-white dark:bg-[#0B0E0C] px-3.5 text-sm text-[#0B0D0C] dark:text-[#F4F6F4] placeholder:text-[#525B55]/60 dark:placeholder:text-[#939D96]/60 focus:outline-none focus:border-[#82CB15]"
-          />
+          <div className="relative">
+            <input
+              id="auth-password"
+              type={showPassword ? 'text' : 'password'}
+              required
+              minLength={6}
+              autoComplete={mode === 'signin' ? 'current-password' : 'new-password'}
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              placeholder="Minimum 6 characters"
+              className="w-full h-11 rounded-lg border border-black/15 dark:border-white/15 bg-white dark:bg-[#0B0E0C] pl-3.5 pr-11 text-sm text-[#0B0D0C] dark:text-[#F4F6F4] placeholder:text-[#525B55]/60 dark:placeholder:text-[#939D96]/60 focus:outline-none focus:border-[#82CB15]"
+            />
+            <button
+              type="button"
+              onClick={() => setShowPassword((prev) => !prev)}
+              aria-label={showPassword ? 'Hide password' : 'Show password'}
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 h-8 w-8 rounded-md flex items-center justify-center text-[#525B55] dark:text-[#939D96] hover:text-[#0B0D0C] dark:hover:text-[#F4F6F4] cursor-pointer"
+            >
+              {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+            </button>
+          </div>
         </div>
 
         {mode === 'signup' && (

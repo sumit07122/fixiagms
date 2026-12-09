@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { useOutletContext } from 'react-router-dom';
-import { CalendarClock, Loader2, Plus, Users, XCircle } from 'lucide-react';
+import { CalendarClock, Loader2, Pencil, Plus, Users, XCircle } from 'lucide-react';
 import type { GymClass, GymClassCategory } from '../../types/schema';
 import { formatLocalDateIso } from '../../utils/gymOperations';
 import type { OwnerOutletContext } from './OwnerLayout';
@@ -45,6 +45,19 @@ export function ClassesPage() {
     setStartTime('18:30');
     setDurationMin(45);
     setCapacity(15);
+    setError(null);
+    setModalOpen(true);
+  };
+
+  const openEditModal = (cls: GymClass) => {
+    setSelectedClass(cls);
+    setTitle(cls.title);
+    setCategory(cls.category);
+    setInstructorName(cls.instructorName);
+    setDateIso(cls.dateIso);
+    setStartTime(cls.startTime);
+    setDurationMin(cls.durationMin);
+    setCapacity(cls.capacity);
     setError(null);
     setModalOpen(true);
   };
@@ -156,16 +169,30 @@ export function ClassesPage() {
                 </div>
 
                 {cls.status !== 'cancelled' && (
-                  <ActionButton
-                    variant="secondary"
-                    size="sm"
-                    icon={XCircle}
-                    onClick={() =>
-                      void cancelClass(cls.id).then(() => toast.info(`Cancelled ${cls.title}.`))
-                    }
-                  >
-                    Cancel Class
-                  </ActionButton>
+                  <div className="flex items-center gap-2">
+                    <ActionButton
+                      variant="secondary"
+                      size="sm"
+                      icon={Pencil}
+                      onClick={() => openEditModal(cls)}
+                    >
+                      Edit
+                    </ActionButton>
+                    <ActionButton
+                      variant="secondary"
+                      size="sm"
+                      icon={XCircle}
+                      onClick={() =>
+                        void cancelClass(cls.id)
+                          .then(() => toast.info(`Cancelled ${cls.title}.`))
+                          .catch((err) =>
+                            toast.error(err instanceof Error ? err.message : 'Unable to cancel class.'),
+                          )
+                      }
+                    >
+                      Cancel
+                    </ActionButton>
+                  </div>
                 )}
               </SolidPanel>
             );

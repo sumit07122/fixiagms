@@ -21,6 +21,7 @@ import {
 import { useAuth } from '../../context/AuthContext';
 import type { OwnerOutletContext } from './OwnerLayout';
 import type { Payment } from '../../types/schema';
+import { resolveRolePermissions } from '../../utils/tenant';
 import {
   ActionButton,
   EmptyState,
@@ -66,19 +67,31 @@ function build35DayCalendar(visitedDates: Set<string>): Array<{ iso: string; vis
 export function MemberDetailPage() {
   const { id } = useParams<{ id: string }>();
   const location = useLocation();
-  const { tenant } = useAuth();
+  const { tenant, role, realRole } = useAuth();
   const toast = useToast();
   const {
     members,
     plans,
     payments,
     attendance,
+    rolePermissions: contextPermissions,
     renewMember,
     freezeMember,
     recordCheckIn,
     markReminderSent,
     issueMemberClaimCode,
   } = useOutletContext<OwnerOutletContext>();
+
+  const effectiveRole = role ?? realRole ?? 'owner';
+  const rolePermissions = contextPermissions ?? resolveRolePermissions(tenant);
+  const canViewPhones =
+    effectiveRole !== 'receptionist' || rolePermissions.receptionist.canViewMemberPhones;
+  const canFreeze =
+    effectiveRole === 'owner' ||
+    effectiveRole === 'super_admin' ||
+    (effectiveRole === 'manager'
+      ? rolePermissions.manager.canFreezeMembers
+      : rolePermissions.receptionist.canFreezeMembers);
 
   const currency = tenant?.currency ?? 'INR';
   const [activeTab, setActiveTab] = useState<ProfileTab>('overview');
@@ -242,7 +255,9 @@ export function MemberDetailPage() {
       <PageHeader
         eyebrow={`Member 360 · ${member.id}`}
         title={member.name}
-        subtitle={`${member.planName || 'Unassigned Plan'} · ${member.phone || member.email || 'No contact on file'}`}
+        subtitle={`${member.planName || 'Unassigned Plan'} · ${
+          canViewPhones ? member.phone || member.email || 'No contact on file' : member.email || 'Contact masked'
+        }`}
         actions={
           <>
             <ActionButton
@@ -250,31 +265,41 @@ export function MemberDetailPage() {
               size="sm"
               icon={UserCheck}
               onClick={() =>
-                void recordCheckIn(member, 'Manual').then(() =>
-                  toast.success(`Checked in ${member.name} at front desk.`),
-                )
+                void recordCheckIn(member, 'Manual')
+                  .then(() => toast.success(`Checked in ${member.name} at front desk.`))
+                  .catch((err) =>
+                    toast.error(err instanceof Error ? err.message : 'Unable to check in member.'),
+                  )
               }
             >
               Check In
             </ActionButton>
-            <ActionButton
-              variant="secondary"
-              size="sm"
-              icon={PauseCircle}
-              onClick={() =>
-                void freezeMember(member.id, 7, 'Desk vacation freeze').then(() =>
-                  toast.info(`Paused ${member.name} for 7 days.`),
-                )
-              }
-            >
-              Freeze 7d
-            </ActionButton>
-            {waUrl && (
+            {canFreeze && (
+              <ActionButton
+                variant="secondary"
+                size="sm"
+                icon={PauseCircle}
+                onClick={() =>
+                  void freezeMember(member.id, 7, 'Desk vacation freeze')
+                    .then(() => toast.info(`Paused ${member.name} for 7 days.`))
+                    .catch((err) =>
+                      toast.error(err instanceof Error ? err.message : 'Unable to freeze membership.'),
+                    )
+                }
+              >
+                Freeze 7d
+              </ActionButton>
+            )}
+            {canViewPhones && waUrl && (
               <a
                 href={waUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                onClick={() => void markReminderSent(member.id)}
+                onClick={() =>
+                  void markReminderSent(member.id).catch((err) =>
+                    toast.error(err instanceof Error ? err.message : 'Unable to mark reminder.'),
+                  )
+                }
                 className="h-9 px-3 rounded-xl bg-[#22C55E]/15 text-[#15803D] dark:text-[#22C55E] text-xs font-semibold inline-flex items-center gap-1.5"
               >
                 <MessageCircle className="h-3.5 w-3.5" />
