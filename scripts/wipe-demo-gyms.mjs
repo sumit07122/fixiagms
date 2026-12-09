@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import { getApps, initializeApp, cert } from 'firebase-admin/app';
 import { getFirestore } from 'firebase-admin/firestore';
 
@@ -28,7 +29,13 @@ if (!getApps().length) {
   }
 }
 
-const db = getFirestore();
+const app = getApps()[0];
+const appletCfg = JSON.parse(
+  fs.readFileSync(new URL('../firebase-applet-config.json', import.meta.url), 'utf8'),
+);
+const db = appletCfg.firestoreDatabaseId
+  ? getFirestore(app, appletCfg.firestoreDatabaseId)
+  : getFirestore(app);
 
 async function clearCollection(colName, filterFn) {
   const snap = await db.collection(colName).get();
@@ -44,6 +51,9 @@ async function clearCollection(colName, filterFn) {
 async function main() {
   await clearCollection('tenants');
   await clearCollection('tenantSlugs');
+  await clearCollection('staffInviteCodes');
+  await clearCollection('utrLocks');
+  await clearCollection('rateLimits');
   await clearCollection('saasPayments');
   await clearCollection('onboardingInquiries');
   await clearCollection('ownerClaimInvites');

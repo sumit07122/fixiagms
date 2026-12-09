@@ -16,7 +16,7 @@ import type { EquipmentTicketRecord, LockerRecord } from '../../types/schema';
 import { buildWhatsAppUrl } from '../../utils/billing';
 import { loadLocalErpSnapshot, patchLocalErpSnapshot } from '../../utils/erpLocalStore';
 import { computeChurnRiskMembers } from '../../utils/gstReports';
-import { formatCurrency } from '../../utils/tenant';
+import { formatCurrency, isTrialExpiredReadOnly } from '../../utils/tenant';
 import {
   LoadingSkeleton,
   PageHeader,
@@ -24,7 +24,7 @@ import {
 } from '../../components/ui/LiquidGlass';
 
 export function OwnerOperationsPage() {
-  const { firebaseUser, tenant, tenantId, inspectTenantId, isDevPreviewSession } = useAuth();
+  const { firebaseUser, tenant, tenantId, inspectTenantId, isInspectReadOnly, isDevPreviewSession } = useAuth();
   const { members, attendance } = useOutletContext<OwnerOutletContext>();
   const currency = tenant?.currency ?? 'INR';
   const gymName = tenant?.name || 'our gym';
@@ -114,7 +114,13 @@ export function OwnerOperationsPage() {
   }, [loadOperations]);
 
   const postOpsOrFallback = async (body: Record<string, unknown>, localFallback: () => void) => {
-    if (!firebaseUser) {
+    if (isInspectReadOnly) {
+      throw new Error('Read & Assist Only: Super-admin inspection blocks edits.');
+    }
+    if (isTrialExpiredReadOnly(tenant)) {
+      throw new Error('14-Day Free Trial ended. Upgrade your Fixia plan to resume operations edits.');
+    }
+    if (isDevPreviewSession || !firebaseUser) {
       localFallback();
       return;
     }
@@ -135,7 +141,7 @@ export function OwnerOperationsPage() {
         await loadOperations();
         return;
       }
-      if (res.status < 500 && res.status !== 404 && res.status !== 401) {
+      if (res.status !== 404) {
         const data = (await res.json().catch(() => ({}))) as { error?: string };
         throw new Error(data.error || 'Operations update failed.');
       }

@@ -26,7 +26,7 @@ import {
   normalizeSixDigitClaimCode,
 } from '../../utils/privacyAndClaim.js';
 import { sanitizePlainText } from '../../utils/securityHelpers.js';
-import { normalizeGymCodeInput } from '../../utils/tenant.js';
+import { isTenantAccessBlocked, normalizeGymCodeInput } from '../../utils/tenant.js';
 import { writeAuditLog } from '../auditLog.js';
 import {
   authenticateRequest,
@@ -350,8 +350,12 @@ export async function handleRedeemMemberClaimCode(
     };
   }
   const { tenantId, tenant } = resolved;
-  if (tenant.status !== 'active') {
-    return { status: 403, body: { error: 'This gym workspace is currently paused.' } };
+  const blocked = isTenantAccessBlocked(tenant, now);
+  if (blocked.blocked) {
+    return {
+      status: 403,
+      body: { error: 'This gym workspace is currently paused or subscription-expired.' },
+    };
   }
 
   const claimCollection = db.collection('tenants').doc(tenantId).collection('memberClaimCodes');
@@ -623,15 +627,20 @@ export async function handleRedeemMemberClaimCode(
       120,
     );
 
+    const hasHigherRole =
+      existingUser?.role &&
+      ['super_admin', 'owner', 'manager', 'receptionist', 'trainer'].includes(existingUser.role);
     tx.set(
       userRef,
       {
         uid: tokenUser.uid,
         name: displayName,
         email: tokenUser.email,
-        role: existingUser?.role === 'super_admin' ? 'super_admin' : 'member',
-        tenantId,
-        memberId: candidateMemberId,
+        role: hasHigherRole ? existingUser.role : 'member',
+        tenantId: hasHigherRole && existingUser.tenantId ? existingUser.tenantId : tenantId,
+        memberId: hasHigherRole && existingUser.tenantId && existingUser.tenantId !== tenantId
+          ? (existingUser.memberId ?? null)
+          : candidateMemberId,
         joinedTenants: mergedJoined,
         ...(consentRecord ?? {}),
         createdAt: existingUser?.createdAt ?? Timestamp.fromDate(now),

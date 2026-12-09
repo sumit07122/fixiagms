@@ -356,6 +356,9 @@ export async function handleVerifyUpiUtr(
       if (order.status === 'paid') {
         return { alreadyPaid: true, utr: order.utr };
       }
+      if (order.gateway && order.gateway !== 'manual_upi') {
+        throw new Error('CONFLICT:UTR submission is only allowed for manual UPI orders.');
+      }
       if (order.status !== 'pending_payment' && order.status !== 'rejected') {
         throw new Error(
           `CONFLICT:Order cannot accept a new UTR in status "${order.status}".`,
@@ -754,6 +757,12 @@ export async function handleCashfreeVerify(
   if (order.status === 'paid') {
     return { status: 200, body: { ok: true, status: 'paid', orderId } };
   }
+  if (order.gateway && order.gateway !== 'cashfree') {
+    return { status: 409, body: { error: 'Order is not a Cashfree payment order.' } };
+  }
+  if (order.status === 'rejected' || order.status === 'refunded') {
+    return { status: 409, body: { error: `Order cannot be verified in status "${order.status}".` } };
+  }
 
   const fetchFn = deps?.fetchCashfreeOrderFn ?? fetchCashfreeOrder;
   const cfStatus = await fetchFn(orderId);
@@ -935,6 +944,9 @@ export async function handleSuperAdminReviewUtr(
 
   const reviewNow = (deps?.now ?? (() => new Date()))();
   if (parsed.data.decision === 'approve') {
+    if (order.gateway === 'manual_upi' && !order.utr) {
+      return { status: 400, body: { error: 'Manual UPI order has no 12-digit UTR submitted yet.' } };
+    }
     try {
       const result = await activateTenantSubscription({
         db,

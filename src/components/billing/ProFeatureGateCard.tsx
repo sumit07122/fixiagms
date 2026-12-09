@@ -10,7 +10,7 @@ const FEATURE_META: Record<
 > = {
   erpFinance: {
     title: 'Financial ERP, PT Payroll & EMI Ledger',
-    subtitle: 'Included in Fixia GMS Pro (₹4,999 setup + ₹999/mo).',
+    subtitle: 'Included in Fixia GMS Growth (₹1,499/mo) and Pro Chain (₹2,500/mo).',
     bullets: [
       'Real-time expense P&L ledger and vendor tracking',
       'Automated trainer PT commission splits & payout statements',

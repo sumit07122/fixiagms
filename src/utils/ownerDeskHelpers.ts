@@ -65,7 +65,7 @@ export function buildPhoneLookupKey(phone: string | null | undefined): string | 
 
 export function computePaymentTaxSnapshot(
   amount: number,
-  tenant: Pick<Tenant, 'taxLabel' | 'taxNumber' | 'taxRate'> | null | undefined,
+  tenant: Pick<Tenant, 'taxLabel' | 'taxNumber' | 'taxRate' | 'taxSplitMode'> | null | undefined,
 ): PaymentTaxSnapshot {
   const safeAmount = Math.max(0, Number.isFinite(amount) ? Number(amount) : 0);
   const rawRate = Number(tenant?.taxRate ?? 0);
@@ -89,6 +89,18 @@ export function computePaymentTaxSnapshot(
   // Tax-inclusive calculation standard for Indian gym memberships
   const subtotal = Number((safeAmount / (1 + taxRate / 100)).toFixed(2));
   const taxAmount = Number((safeAmount - subtotal).toFixed(2));
+  if (tenant?.taxSplitMode === 'igst') {
+    return {
+      taxLabel,
+      taxNumber,
+      taxRate,
+      subtotal,
+      taxAmount,
+      cgstAmount: 0,
+      sgstAmount: 0,
+      igstAmount: taxAmount,
+    };
+  }
   const halfTax = Number((taxAmount / 2).toFixed(2));
   return {
     taxLabel,
@@ -157,7 +169,7 @@ export function computeTodayDayBook(
     upiTotal,
     cardTotal,
     otherTotal,
-    totalCollected: cashTotal + upiTotal + cardTotal + otherTotal,
+    totalCollected: Number((cashTotal + upiTotal + cardTotal + otherTotal).toFixed(2)),
     paidCount,
     pendingUpiCount,
     todayCheckIns,

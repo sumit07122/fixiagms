@@ -229,7 +229,7 @@ export function OwnerFinancePage() {
         await loadErp();
         return;
       }
-      if (res.status < 500 && res.status !== 404 && res.status !== 401) {
+      if (res.status !== 404) {
         const data = (await res.json().catch(() => ({}))) as { error?: string };
         throw new Error(data.error || 'Operation failed.');
       }

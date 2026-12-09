@@ -63,7 +63,7 @@ const PRESET_OPTIONS: Array<{ value: StoreImagePreset; label: string }> = [
 ];
 
 export function OwnerStorePage() {
-  const { tenant, realRole } = useAuth();
+  const { tenant, role, realRole } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
   const toast = useToast();
   const {
@@ -81,7 +81,8 @@ export function OwnerStorePage() {
   } = useOutletContext<OwnerOutletContext>();
 
   const currency = tenant?.currency ?? 'INR';
-  const canManageCatalog = realRole !== 'receptionist';
+  const effectiveActorRole = role ?? realRole ?? 'owner';
+  const canManageCatalog = effectiveActorRole !== 'receptionist';
 
   const initialTab = (searchParams.get('tab') as StoreTab) || 'items';
   const [activeTab, setActiveTab] = useState<StoreTab>(

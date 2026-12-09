@@ -490,7 +490,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         await updateProfile(cred.user, { displayName: trimmedName });
       }
       await sendEmailVerification(cred.user);
-      setFirebaseUser({ ...cred.user });
+      setFirebaseUser(cred.user);
     },
     [],
   );
@@ -512,7 +512,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
     await reload(auth.currentUser);
     await auth.currentUser.getIdToken(true);
-    setFirebaseUser({ ...auth.currentUser });
+    setFirebaseUser(auth.currentUser);
     return auth.currentUser.emailVerified;
   }, []);
 
@@ -566,7 +566,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             name: cleanName,
             city: cleanCity,
             currency: input.currency,
-            saasPlan: 'starter',
+            saasPlan: input.saasPlan || 'all_in_one',
             ownerName: displayName,
           }),
         });

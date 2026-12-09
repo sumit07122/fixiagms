@@ -30,9 +30,16 @@ export function OnboardingPage() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
 
-  const initialClaim =
-    searchParams.get('claim')?.trim() ||
-    (typeof window !== 'undefined' ? sessionStorage.getItem('fixia_pending_claim_code') || '' : '');
+  const initialClaim = (() => {
+    const param = searchParams.get('claim')?.trim();
+    if (param) return param;
+    if (typeof window === 'undefined') return '';
+    try {
+      return sessionStorage.getItem('fixia_pending_claim_code') || '';
+    } catch {
+      return '';
+    }
+  })();
 
   const [step, setStep] = useState<OnboardingStep>(initialClaim ? 'claim' : 'choose');
   const [gymName, setGymName] = useState('');
@@ -46,7 +53,7 @@ export function OnboardingPage() {
   const [joinPhone, setJoinPhone] = useState('');
   const [trainerInviteCode, setTrainerInviteCode] = useState('');
   const [claimCode, setClaimCode] = useState(initialClaim.toUpperCase());
-  const [dpdpConfirmed, setDpdpConfirmed] = useState(true);
+  const [dpdpConfirmed, setDpdpConfirmed] = useState(false);
 
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -54,7 +61,11 @@ export function OnboardingPage() {
   useEffect(() => {
     const paramClaim = searchParams.get('claim')?.trim();
     if (paramClaim) {
-      sessionStorage.setItem('fixia_pending_claim_code', paramClaim.toUpperCase());
+      try {
+        sessionStorage.setItem('fixia_pending_claim_code', paramClaim.toUpperCase());
+      } catch {
+        // ignore storage quota/security errors
+      }
       setClaimCode(paramClaim.toUpperCase());
       setStep('claim');
     }

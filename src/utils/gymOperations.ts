@@ -19,14 +19,23 @@ export function formatLocalDateIso(date: Date = new Date()): string {
 }
 
 export function parseIsoDateParts(
-  isoDate: string,
+  isoDate: string | undefined | null,
 ): { year: number; month: number; day: number } | null {
+  if (typeof isoDate !== 'string') return null;
   const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(isoDate.trim());
   if (!match) return null;
   const year = Number(match[1]);
   const month = Number(match[2]);
   const day = Number(match[3]);
-  if (!Number.isInteger(year) || !Number.isInteger(month) || !Number.isInteger(day)) {
+  if (
+    !Number.isInteger(year) ||
+    !Number.isInteger(month) ||
+    !Number.isInteger(day) ||
+    month < 1 ||
+    month > 12 ||
+    day < 1 ||
+    day > 31
+  ) {
     return null;
   }
   return { year, month, day };
@@ -143,11 +152,19 @@ export function generateInvoiceNumber(now: Date = new Date(), randomSuffix?: str
 }
 
 export function extractTimestampDate(
-  raw: Timestamp | string | { seconds?: number } | undefined | null,
+  raw: Timestamp | Date | string | { seconds?: number; _seconds?: number } | undefined | null,
 ): Date | null {
   if (!raw) return null;
+  if (raw instanceof Date) {
+    return Number.isNaN(raw.getTime()) ? null : raw;
+  }
   if (typeof raw === 'string') {
-    const dt = new Date(raw);
+    const trimmed = raw.trim();
+    if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+      const [y, m, d] = trimmed.split('-').map(Number);
+      return new Date(y!, m! - 1, d!);
+    }
+    const dt = new Date(trimmed);
     return Number.isNaN(dt.getTime()) ? null : dt;
   }
   if (typeof raw === 'object' && 'toDate' in raw && typeof raw.toDate === 'function') {
@@ -156,6 +173,9 @@ export function extractTimestampDate(
   }
   if (typeof raw === 'object' && 'seconds' in raw && typeof raw.seconds === 'number') {
     return new Date(raw.seconds * 1000);
+  }
+  if (typeof raw === 'object' && '_seconds' in raw && typeof raw._seconds === 'number') {
+    return new Date(raw._seconds * 1000);
   }
   return null;
 }
@@ -266,9 +286,13 @@ export function computeCurrentMonthRevenue(
 
   for (const payment of payments) {
     if (payment.status !== 'paid' || !Number.isFinite(payment.amount)) continue;
+    if (payment.paidAt == null && payment.createdAt == null) {
+      total += payment.amount;
+      continue;
+    }
     const dt =
       extractTimestampDate(payment.paidAt) ?? extractTimestampDate(payment.createdAt);
-    if (!dt || formatLocalDateIso(dt).slice(0, 7) === monthPrefix) {
+    if (dt && formatLocalDateIso(dt).slice(0, 7) === monthPrefix) {
       total += payment.amount;
     }
   }

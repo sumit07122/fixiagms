@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import {
   ArrowLeft,
@@ -60,6 +60,9 @@ export function AuthCard({
   } = useAuth();
 
   const [mode, setMode] = useState<'signin' | 'signup' | 'reset'>(initialMode);
+  useEffect(() => {
+    setMode(initialMode);
+  }, [initialMode]);
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -339,7 +342,7 @@ export function AuthCard({
           {mode === 'signin'
             ? 'Continue with Google or your club email credentials.'
             : selectedPlanHint
-              ? 'Start your 14-day free trial — ₹4,999 one-time setup, then ₹999/mo (Zero GST).'
+              ? 'Start your 14-day free trial — plans start at ₹999/mo (Starter), ₹1,499/mo (Growth), ₹2,500/mo (Pro).'
               : 'Launch a new gym workspace or join your club with a Gym Code.'}
         </p>
       </div>

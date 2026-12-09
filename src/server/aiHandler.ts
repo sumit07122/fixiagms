@@ -245,6 +245,22 @@ export async function handleGenerateAiPlan(
         };
       }
 
+      const parsedRequestCheck = GeneratePlanRequestSchema.safeParse(params.body);
+      if (!parsedRequestCheck.success) {
+        return {
+          status: 400,
+          body: {
+            error: parsedRequestCheck.error.issues[0]?.message || 'Invalid workout generation input.',
+          },
+        };
+      }
+      if (!deps?.generatePlanFn && !createGeminiClient()) {
+        return {
+          status: 503,
+          body: { error: 'AI Coach service is not configured on the server yet.' },
+        };
+      }
+
       // Reserve quota atomically BEFORE invoking Gemini to prevent concurrent TOCTOU bypass
       const reserved = await db.runTransaction(async (tx) => {
         const snap = await tx.get(usageRef);

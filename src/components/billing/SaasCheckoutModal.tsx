@@ -416,10 +416,14 @@ export function SaasCheckoutModal({
       if (verifyRes.ok && verifyData.status === 'paid') {
         setSuccessMsg('Cashfree payment confirmed! Unlocking your workspace...');
         window.setTimeout(() => onSuccessRef.current(), 700);
+      } else if (verifyData.status === 'active' || verifyData.status === 'expired' || verifyData.status === 'cancelled') {
+        setPendingOrderId(null);
+        setError('Cashfree checkout was closed before payment completed. You can retry or pay via UPI QR.');
       } else {
         setSuccessMsg('Checking Cashfree payment confirmation...');
       }
     } catch (err) {
+      setPendingOrderId(null);
       setError(err instanceof Error ? err.message : 'Cashfree checkout unavailable.');
     } finally {
       setSubmittingUtr(false);
@@ -662,11 +666,7 @@ export function SaasCheckoutModal({
                   </div>
                   <button
                     type="button"
-                    onClick={() => {
-        if (!pendingOrderId && !submittingUtr) {
-          onClose();
-        }
-      }}
+                    onClick={onClose}
                     className="h-9 px-3 rounded-lg border border-zinc-200 dark:border-zinc-700 font-semibold cursor-pointer"
                   >
                     Close

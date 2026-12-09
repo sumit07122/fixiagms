@@ -40,6 +40,8 @@ service cloud.firestore {
     // Note: No client rule allows setting role == 'super_admin' (Admin SDK / Console only).
     function isBootstrappedSuperAdmin() {
       return isVerifiedUser()
+        && 'email' in request.auth.token
+        && request.auth.token.email is string
         && request.auth.token.email.lower() == 'krishna0202thakur@gmail.com';
     }
 
@@ -1048,11 +1050,6 @@ service cloud.firestore {
         );
 
       allow delete: if isSuperAdmin() && isValidId(tenantId);
-
-      // Allow Super Admin recursive client-side cleanup when deleting a gym workspace
-      match /{subcollection}/{docId} {
-        allow delete: if isSuperAdmin() && isValidId(tenantId);
-      }
 
       // --- /tenants/{tenantId}/auditLogs/{logId} (Server-Write-Only & Immutable) ---
       match /auditLogs/{logId} {

@@ -74,11 +74,7 @@ export function PaymentsPage() {
   const canApproveUpi =
     effectiveActorRole === 'owner' ||
     effectiveActorRole === 'super_admin' ||
-    (effectiveActorRole === 'manager'
-      ? rolePermissions.manager.canApprovePayments
-      : effectiveActorRole === 'receptionist'
-        ? rolePermissions.receptionist.canApproveMemberUpi
-        : false);
+    (effectiveActorRole === 'manager' ? rolePermissions.manager.canApprovePayments : false);
   const canExportGstr =
     effectiveActorRole === 'owner' ||
     effectiveActorRole === 'super_admin' ||

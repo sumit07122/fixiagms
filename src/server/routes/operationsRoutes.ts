@@ -328,7 +328,16 @@ export async function handleMemberUpiVerifyUtr(
 
       const lockSnap = await tx.get(lockRef);
       if (lockSnap.exists) {
-        const lockData = lockSnap.data() as { paymentId?: string };
+        const lockData = lockSnap.data() as {
+          paymentId?: string;
+          orderId?: string;
+          orderType?: string;
+        };
+        if (lockData.orderId && !lockData.paymentId) {
+          throw new Error(
+            'CONFLICT:This 12-digit UTR has already been used for a store order inside this gym.',
+          );
+        }
         if (lockData.paymentId && lockData.paymentId !== parsed.data.orderId) {
           const lockedPaySnap = await tx.get(paymentsCol.doc(lockData.paymentId));
           const lockedStatus = (lockedPaySnap.data() as Payment | undefined)?.status;
@@ -481,7 +490,13 @@ export async function handleOwnerReviewMemberPayment(
       const prevLock = lockSnap?.exists ? (lockSnap.data() as Record<string, unknown>) : undefined;
 
       if (lockRef && lockSnap?.exists && prevLock) {
+        const lockedOrderId = typeof prevLock.orderId === 'string' ? prevLock.orderId : null;
         const lockedPayId = typeof prevLock.paymentId === 'string' ? prevLock.paymentId : null;
+        if (lockedOrderId && !lockedPayId) {
+          throw new Error(
+            'CONFLICT:This 12-digit UTR has already been locked to a store order inside this gym.',
+          );
+        }
         if (lockedPayId && lockedPayId !== parsed.data.paymentId) {
           const otherPaySnap = await tx.get(tenantSub(db, tenantId, 'payments').doc(lockedPayId));
           const otherStatus = (otherPaySnap.data() as Payment | undefined)?.status;
@@ -1524,6 +1539,9 @@ export async function handleBiometricCheckIn(
     if (error || !actor) return error!;
     if (!['super_admin', 'owner', 'manager', 'receptionist'].includes(actor.role)) {
       return { status: 403, body: { error: 'Front desk staff or bridge secret required.' } };
+    }
+    if (tenantId && actor.role !== 'super_admin' && tenantId !== actor.tenantId) {
+      return { status: 403, body: { error: 'Cross-tenant biometric check-in is forbidden.' } };
     }
     tenantId = tenantId || actor.tenantId || undefined;
   }

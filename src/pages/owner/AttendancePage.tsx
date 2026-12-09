@@ -188,6 +188,18 @@ export function AttendancePage() {
     if (!raw) return;
 
     const parts = raw.startsWith('FIXIA-PASS:') ? raw.split(':') : [];
+    if (tenant?.qrMode === 'dynamic_60s') {
+      if (parts.length < 4 || !/^\d{10,13}$/.test(parts[3] ?? '')) {
+        toast.error('Dynamic 60s QR Pass required. Ask the member to show their live app QR.');
+        return;
+      }
+      const tokenTs = Number(parts[3]);
+      const tokenMs = tokenTs < 1e12 ? tokenTs * 1000 : tokenTs;
+      if (Math.abs(Date.now() - tokenMs) > 75_000) {
+        toast.error('Dynamic QR Pass expired (>60s). Ask the member to refresh their QR.');
+        return;
+      }
+    }
     const lookupToken = (parts.length >= 3 ? parts[2] : raw).trim().toLowerCase();
     const match = members.find(
       (m) =>

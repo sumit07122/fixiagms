@@ -15,6 +15,7 @@ import {
   formatLocalDateIso,
   getAttendanceDate,
 } from './gymOperations.js';
+import { sanitizeCsvFormulaCell } from './securityHelpers.js';
 
 export interface RenewalRadarItem {
   member: Member;
@@ -639,7 +640,7 @@ export function buildOwnerCommandEntries(input: {
 }
 
 export function escapeCsvCell(value: unknown): string {
-  const str = String(value ?? '');
+  const str = sanitizeCsvFormulaCell(value as string | number | null | undefined);
   if (/[",\r\n]/.test(str)) {
     return `"${str.replace(/"/g, '""')}"`;
   }

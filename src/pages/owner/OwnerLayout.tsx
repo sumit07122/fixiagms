@@ -635,7 +635,7 @@ export function OwnerLayout() {
     (items: DesktopNavItem[]) => {
       if (effectiveActorRole === 'receptionist') {
         const rp = rolePermissions.receptionist;
-        const hidden = new Set<string>(['/owner/finance', '/owner/settings', '/owner/subscription']);
+        const hidden = new Set<string>(['/owner/finance', '/owner/settings', '/owner/subscription', '/owner/plans']);
         if (!rp.canApproveMemberUpi && !rp.canRecordCashPayments) hidden.add('/owner/payments');
         if (!rp.canCheckInMembers) hidden.add('/owner/attendance');
         if (!rp.canManageLeads) hidden.add('/owner/leads');
@@ -644,7 +644,7 @@ export function OwnerLayout() {
       }
       if (effectiveActorRole === 'manager') {
         const mp = rolePermissions.manager;
-        const hidden = new Set<string>(['/owner/subscription']);
+        const hidden = new Set<string>(['/owner/subscription', '/owner/plans']);
         if (!mp.canViewFinancePnl) hidden.add('/owner/finance');
         if (!mp.canManageStore) hidden.add('/owner/store');
         if (!mp.canEditErpSettings && !mp.canManageStaff) hidden.add('/owner/settings');
@@ -803,7 +803,9 @@ export function OwnerLayout() {
       (err) => handleFirestoreError(err, OperationType.LIST, `tenants/${tenantId}/members`),
     );
 
-    const unsubPayments = canReadOwnerCollections
+    const canReadPaymentsAndInvites =
+      realRole === 'owner' || realRole === 'super_admin' || realRole === 'manager';
+    const unsubPayments = canReadPaymentsAndInvites
       ? onSnapshot(
           collection(db, 'tenants', tenantId, 'payments'),
           (snap) => {
@@ -851,17 +853,18 @@ export function OwnerLayout() {
       () => {},
     );
 
-    const unsubInvites = canReadOwnerCollections
-      ? onSnapshot(
-          collection(db, 'tenants', tenantId, 'trainerInvites'),
-          (snap) => {
-            setTrainerInvites(
-              snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<TrainerInvite, 'id'>) })),
-            );
-          },
-          () => {},
-        )
-      : () => {};
+    const unsubInvites =
+      realRole === 'owner' || realRole === 'super_admin'
+        ? onSnapshot(
+            collection(db, 'tenants', tenantId, 'trainerInvites'),
+            (snap) => {
+              setTrainerInvites(
+                snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<TrainerInvite, 'id'>) })),
+              );
+            },
+            () => {},
+          )
+        : () => {};
 
     const unsubBranches = onSnapshot(
       collection(db, 'tenants', tenantId, 'branches'),
@@ -872,7 +875,7 @@ export function OwnerLayout() {
     );
 
     const unsubSaasPayments =
-      canReadOwnerCollections && !inspectTenantId
+      (realRole === 'owner' || realRole === 'super_admin') && !inspectTenantId
         ? onSnapshot(
             realRole === 'super_admin'
               ? query(collection(db, 'saasPayments'), where('tenantId', '==', tenantId))

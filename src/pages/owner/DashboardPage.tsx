@@ -110,7 +110,7 @@ const WIDGET_LABELS: Array<{ key: WidgetKey; label: string; desc: string }> = [
 type RadarTab = 'today' | 'within_3_days' | 'within_7_days' | 'overdue';
 
 export function DashboardPage() {
-  const { firebaseUser, tenant, realRole } = useAuth();
+  const { firebaseUser, tenant, role, realRole } = useAuth();
   const navigate = useNavigate();
   const toast = useToast();
   const {
@@ -131,7 +131,7 @@ export function DashboardPage() {
   } = useOutletContext<OwnerOutletContext>();
 
   const currency = tenant?.currency ?? 'INR';
-  const isReceptionist = realRole === 'receptionist';
+  const isReceptionist = (role ?? realRole) === 'receptionist';
   const storageKey = `fixia_owner_widgets_${firebaseUser?.uid || 'preview'}`;
 
   const [widgets, setWidgets] = useState<Record<WidgetKey, boolean>>(() => {
@@ -245,7 +245,7 @@ export function DashboardPage() {
     const monthlyStoreRevenue = storeOrders
       .filter((o) => {
         if (o.paymentStatus !== 'paid') return false;
-        const dt = extractTimestampDate(o.updatedAt ?? o.createdAt);
+        const dt = extractTimestampDate(o.verifiedAt ?? o.createdAt);
         return dt ? dt.getTime() >= thisMonthStart : false;
       })
       .reduce((sum, o) => sum + (Number(o.subtotalInr) || 0), 0);

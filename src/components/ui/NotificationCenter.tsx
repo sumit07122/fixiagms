@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { AlertTriangle, Bell, CalendarCheck2, CheckCheck, CreditCard, Sparkles, Wrench } from 'lucide-react';
 import type { AppNotificationItem, NotificationCategory } from '../../utils/dashboardAnalytics';
@@ -20,6 +20,17 @@ export function NotificationCenter({
   const [open, setOpen] = useState(false);
   const [readIds, setReadIds] = useState<Set<string>>(() => new Set());
   const [filter, setFilter] = useState<'all' | NotificationCategory>('all');
+  const [isMobile, setIsMobile] = useState(() =>
+    typeof window !== 'undefined' ? window.matchMedia('(max-width: 639px)').matches : false,
+  );
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const mq = window.matchMedia('(max-width: 639px)');
+    const onChange = () => setIsMobile(mq.matches);
+    onChange();
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
 
   const unreadCount = useMemo(
     () => items.filter((item) => !readIds.has(item.id)).length,
@@ -148,7 +159,7 @@ export function NotificationCenter({
         onClick={() => setOpen(true)}
       />
 
-      <div className="hidden sm:block">
+      {!isMobile ? (
         <Drawer
           open={open}
           onClose={() => setOpen(false)}
@@ -158,9 +169,7 @@ export function NotificationCenter({
         >
           {content}
         </Drawer>
-      </div>
-
-      <div className="sm:hidden">
+      ) : (
         <BottomSheet
           open={open}
           onClose={() => setOpen(false)}
@@ -169,7 +178,7 @@ export function NotificationCenter({
         >
           {content}
         </BottomSheet>
-      </div>
+      )}
     </>
   );
 }

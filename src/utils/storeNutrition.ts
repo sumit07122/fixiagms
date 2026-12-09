@@ -591,7 +591,7 @@ export function buildChurnRiskWinBackList(
     const validity = computeMemberValidity(member.expiryDate, member.status, referenceDate);
     if (validity.category === 'paused' || validity.category === 'pending') continue;
     // Focus on active, expiring, or recently expired (<= 21 days overdue) members
-    if (validity.daysRemaining < -21) continue;
+    if (validity.isExpired && validity.daysOverdue > 21) continue;
 
     const lastVisit = lastVisitByMember.get(member.id) ?? null;
     const daysSinceLastVisit = lastVisit
@@ -616,9 +616,9 @@ export function buildChurnRiskWinBackList(
       reasons.push(`No visit in ${daysSinceLastVisit}d`);
     }
 
-    if (validity.daysRemaining < 0) {
+    if (validity.isExpired) {
       score += 35;
-      reasons.push(`Overdue ${Math.abs(validity.daysRemaining)}d`);
+      reasons.push(`Overdue ${validity.daysOverdue}d`);
     } else if (validity.daysRemaining <= 5) {
       score += 30;
       reasons.push(`Expires in ${validity.daysRemaining}d`);

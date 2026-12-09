@@ -398,14 +398,6 @@ export async function handleRegisterGym(
   const cleanName = sanitizePlainText(parsed.data.name, 120);
   const cleanCity = sanitizePlainText(parsed.data.city, 80);
   const baseSlug = slugifyGymName(cleanName) || 'gym-club';
-  let finalSlug = baseSlug;
-
-  const existingSlug = await db.collection('tenantSlugs').doc(baseSlug).get();
-  if (existingSlug.exists) {
-    finalSlug = `${baseSlug.slice(0, 72)}-${Math.random().toString(36).slice(2, 6)}`;
-  }
-
-  const tenantId = finalSlug;
   const trialEndDate = new Date(
     now.getTime() + SAAS_FLAT_PRICING_INR.trialDays * 24 * 60 * 60 * 1000,
   );
@@ -416,82 +408,115 @@ export async function handleRegisterGym(
   );
   const tsNow = Timestamp.fromDate(now);
 
-  const firestoreTenantDoc: Record<string, unknown> = {
-    name: cleanName,
-    slug: finalSlug,
-    city: cleanCity,
-    currency: parsed.data.currency,
-    saasPlan: parsed.data.saasPlan,
-    status: 'active',
-    subscriptionStatus: 'trialing',
-    onboardingFeePaid: false,
-    onboardingFeeInr: SAAS_FLAT_PRICING_INR.onboardingFeeInr,
-    monthlyRateInr: monthlyRate,
-    trialEndsAt: Timestamp.fromDate(trialEndDate),
-    ownerUid: tokenUser.uid,
-    primaryColor: '#82cb15',
-    createdAt: tsNow,
-  };
+  const txOutcome = await db.runTransaction(async (tx) => {
+    const baseSlugRef = db.collection('tenantSlugs').doc(baseSlug);
+    const userRef = db.collection('users').doc(tokenUser.uid);
+    const [baseSlugSnap, userSnap] = await Promise.all([
+      tx.get(baseSlugRef),
+      tx.get(userRef),
+    ]);
 
-  const tenantPayload: Omit<Tenant, 'id'> = {
-    name: cleanName,
-    slug: finalSlug,
-    city: cleanCity,
-    currency: parsed.data.currency,
-    saasPlan: parsed.data.saasPlan,
-    status: 'active',
-    subscriptionStatus: 'trialing',
-    onboardingFeePaid: false,
-    onboardingFeeInr: SAAS_FLAT_PRICING_INR.onboardingFeeInr,
-    monthlyRateInr: monthlyRate,
-    trialEndsAt: trialEndDate.toISOString(),
-    ownerUid: tokenUser.uid,
-    primaryColor: '#82cb15',
-    createdAt: now.toISOString(),
-  };
+    let finalSlug = baseSlug;
+    if (baseSlugSnap.exists) {
+      finalSlug = `${baseSlug.slice(0, 72)}-${Math.random().toString(36).slice(2, 6)}`;
+    }
+    const tenantId = finalSlug;
 
-  const batch = db.batch();
-  batch.set(db.collection('tenants').doc(tenantId), firestoreTenantDoc);
-  batch.set(db.collection('tenantSlugs').doc(finalSlug), {
-    tenantId,
-    slug: finalSlug,
-    name: cleanName,
-    ownerUid: tokenUser.uid,
-    createdAt: tsNow,
-  });
-  batch.set(
-    db.collection('users').doc(tokenUser.uid),
-    {
-      uid: tokenUser.uid,
-      name: displayName,
-      email: tokenUser.email,
-      role: 'owner',
+    const existingUser = userSnap.exists ? (userSnap.data() as Partial<UserProfile>) : null;
+    const prevJoined = Array.isArray(existingUser?.joinedTenants)
+      ? existingUser.joinedTenants
+      : [];
+    const newEntry = {
       tenantId,
-      createdAt: tsNow,
-    },
-    { merge: true },
-  );
+      gymName: cleanName,
+      gymSlug: finalSlug,
+      role: 'owner' as const,
+      memberId: null,
+      joinedAt: now.toISOString(),
+    };
+    const mergedJoinedTenants = [
+      newEntry,
+      ...prevJoined.filter((j) => j.tenantId !== tenantId),
+    ];
 
-  for (const plan of buildSampleSeedPlans(tenantId, parsed.data.currency)) {
-    batch.set(db.collection('tenants').doc(tenantId).collection('plans').doc(plan.id), {
-      tenantId: plan.tenantId,
-      name: plan.name,
-      durationDays: plan.durationDays,
-      price: plan.price,
-      currency: plan.currency,
-      description: plan.description,
-      isActive: plan.isActive,
+    const firestoreTenantDoc: Record<string, unknown> = {
+      name: cleanName,
+      slug: finalSlug,
+      city: cleanCity,
+      currency: parsed.data.currency,
+      saasPlan: parsed.data.saasPlan,
+      status: 'active',
+      subscriptionStatus: 'trialing',
+      onboardingFeePaid: false,
+      onboardingFeeInr: SAAS_FLAT_PRICING_INR.onboardingFeeInr,
+      monthlyRateInr: monthlyRate,
+      trialEndsAt: Timestamp.fromDate(trialEndDate),
+      ownerUid: tokenUser.uid,
+      primaryColor: '#82cb15',
+      createdAt: tsNow,
+    };
+
+    const tenantPayload: Omit<Tenant, 'id'> = {
+      name: cleanName,
+      slug: finalSlug,
+      city: cleanCity,
+      currency: parsed.data.currency,
+      saasPlan: parsed.data.saasPlan,
+      status: 'active',
+      subscriptionStatus: 'trialing',
+      onboardingFeePaid: false,
+      onboardingFeeInr: SAAS_FLAT_PRICING_INR.onboardingFeeInr,
+      monthlyRateInr: monthlyRate,
+      trialEndsAt: trialEndDate.toISOString(),
+      ownerUid: tokenUser.uid,
+      primaryColor: '#82cb15',
+      createdAt: now.toISOString(),
+    };
+
+    tx.set(db.collection('tenants').doc(tenantId), firestoreTenantDoc);
+    tx.set(db.collection('tenantSlugs').doc(finalSlug), {
+      tenantId,
+      slug: finalSlug,
+      name: cleanName,
+      ownerUid: tokenUser.uid,
       createdAt: tsNow,
     });
-  }
+    tx.set(
+      userRef,
+      {
+        uid: tokenUser.uid,
+        name: displayName,
+        email: tokenUser.email,
+        role: existingUser?.role === 'super_admin' ? 'super_admin' : 'owner',
+        tenantId,
+        memberId: null,
+        joinedTenants: mergedJoinedTenants,
+        createdAt: existingUser?.createdAt ?? tsNow,
+      },
+      { merge: true },
+    );
 
-  await batch.commit();
+    for (const plan of buildSampleSeedPlans(tenantId, parsed.data.currency)) {
+      tx.set(db.collection('tenants').doc(tenantId).collection('plans').doc(plan.id), {
+        tenantId: plan.tenantId,
+        name: plan.name,
+        durationDays: plan.durationDays,
+        price: plan.price,
+        currency: plan.currency,
+        description: plan.description,
+        isActive: plan.isActive,
+        createdAt: tsNow,
+      });
+    }
+
+    return { tenantId, tenantPayload };
+  });
 
   return {
     status: 201,
     body: {
       ok: true,
-      tenant: { id: tenantId, ...tenantPayload },
+      tenant: { id: txOutcome.tenantId, ...txOutcome.tenantPayload },
     },
   };
 }
@@ -527,9 +552,16 @@ export async function handleSwitchWorkspace(
   const userRef = db.collection('users').doc(tokenUser.uid);
 
   const outcome = await db.runTransaction(async (tx) => {
-    const userSnap = await tx.get(userRef);
+    const targetTenantRef = db.collection('tenants').doc(targetTenantId);
+    const [userSnap, targetTenantSnap] = await Promise.all([
+      tx.get(userRef),
+      tx.get(targetTenantRef),
+    ]);
     if (!userSnap.exists) {
       return { status: 404 as const, error: 'User profile not found.' };
+    }
+    if (!targetTenantSnap.exists) {
+      return { status: 404 as const, error: 'Target gym workspace no longer exists.' };
     }
     const user = userSnap.data() as Partial<UserProfile>;
     const joined = Array.isArray(user.joinedTenants) ? user.joinedTenants : [];
@@ -543,12 +575,16 @@ export async function handleSwitchWorkspace(
       user.role === 'super_admin'
         ? 'super_admin'
         : targetEntry?.role || user.role || 'member';
-    const nextMemberId = targetEntry?.memberId ?? (user.tenantId === targetTenantId ? user.memberId ?? null : null);
+    const nextMemberId =
+      targetEntry?.memberId ?? (user.tenantId === targetTenantId ? user.memberId ?? null : null);
 
+    const existingCurrentJoined = user.tenantId
+      ? joined.find((j) => j.tenantId === user.tenantId)
+      : undefined;
     const currentEntry =
       user.tenantId && user.tenantId !== targetTenantId
         ? [
-            {
+            existingCurrentJoined ?? {
               tenantId: user.tenantId,
               gymName: user.tenantId,
               gymSlug: user.tenantId,
