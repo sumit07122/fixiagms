@@ -92,16 +92,17 @@ export function MemberDetailPage() {
     maxAttempts: number;
     lockoutMinutes: number;
   } | null>(null);
-  const [staffNote, setStaffNote] = useState(
-    'Prefers 6:30 PM strength batch. Right shoulder mobility warm-up recommended before heavy bench.',
-  );
-  const [savedNotes, setSavedNotes] = useState<Array<{ id: string; text: string; createdAt: string }>>([
-    {
-      id: 'note_1',
-      text: 'Completed initial body composition scan. Goal: lean hypertrophy (+2 kg muscle in 12 weeks).',
-      createdAt: formatLocalDateIso(),
-    },
-  ]);
+  const notesStorageKey = `fixia_member_notes_${tenant?.id || 'default'}_${id || 'none'}`;
+  const [staffNote, setStaffNote] = useState('');
+  const [savedNotes, setSavedNotes] = useState<Array<{ id: string; text: string; createdAt: string }>>(() => {
+    if (typeof window === 'undefined' || !id) return [];
+    try {
+      const raw = localStorage.getItem(`fixia_member_notes_${tenant?.id || 'default'}_${id}`);
+      return raw ? (JSON.parse(raw) as Array<{ id: string; text: string; createdAt: string }>) : [];
+    } catch {
+      return [];
+    }
+  });
 
   const member = useMemo(
     () => members.find((m) => m.id === id) ?? null,
@@ -192,10 +193,16 @@ export function MemberDetailPage() {
   const handleSaveNote = () => {
     const trimmed = staffNote.trim();
     if (!trimmed) return;
-    setSavedNotes((prev) => [
+    const nextNotes = [
       { id: `note_${Date.now()}`, text: trimmed, createdAt: formatLocalDateIso() },
-      ...prev,
-    ]);
+      ...savedNotes,
+    ];
+    setSavedNotes(nextNotes);
+    try {
+      localStorage.setItem(notesStorageKey, JSON.stringify(nextNotes));
+    } catch {
+      // ignore storage quota errors
+    }
     setStaffNote('');
     toast.success('Staff note saved to member timeline.');
   };
@@ -591,19 +598,21 @@ export function MemberDetailPage() {
             <div className="rounded-xl border border-black/8 dark:border-white/8 p-4 space-y-1.5">
               <div className="flex items-center gap-2 text-xs font-semibold text-[#5B8500] dark:text-[#C6FF3D]">
                 <Dumbbell className="h-4 w-4" />
-                Active Program
+                Active Membership Plan
               </div>
-              <p className="text-sm font-bold">4-Day Upper / Lower Strength Progression</p>
+              <p className="text-sm font-bold">{member.planName || 'No Plan Assigned'}</p>
               <p className="text-xs text-[#5A6778] dark:text-[#8B97A8]">
-                Target: 4 workouts/week · Progressive overload logged via Member Portal.
+                Status: {member.status} · Valid through {member.expiryDate || 'N/A'}.
               </p>
             </div>
             <div className="rounded-xl border border-black/8 dark:border-white/8 p-4 space-y-1.5">
               <div className="flex items-center gap-2 text-xs font-semibold text-[#3DD6FF]">
                 <CheckCircle2 className="h-4 w-4" />
-                PT Readiness
+                Coach Assignment
               </div>
-              <p className="text-sm font-bold">Eligible for Personal Training Add-On</p>
+              <p className="text-sm font-bold">
+                {member.assignedTrainerUid ? `Coach UID: ${member.assignedTrainerUid.slice(0, 8)}...` : 'No Dedicated Coach Assigned'}
+              </p>
               <p className="text-xs text-[#5A6778] dark:text-[#8B97A8]">
                 Assign a floor coach or AI workout draft from the Trainer workspace.
               </p>

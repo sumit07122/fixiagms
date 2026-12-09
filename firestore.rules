@@ -1825,7 +1825,11 @@ service cloud.firestore {
           && incoming().subtotalInr == existing().subtotalInr
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time
-          && (isSuperAdmin() || (isTenantOwnerOrManager(tenantId) && isTenantActive(tenantId)))
+          && (
+            isSuperAdmin()
+            || (isTenantOwnerOrManager(tenantId) && isTenantActive(tenantId))
+            || (existing().paymentMethod == 'pay_at_desk' && isTenantDeskStaff(tenantId) && isTenantActive(tenantId))
+          )
           && incoming().diff(existing()).affectedKeys().hasOnly([
             'paymentStatus', 'fulfillmentStatus', 'notes',
             'verifiedBy', 'verifiedByEmail', 'verifiedByName', 'verifiedAt', 'verifiedAmount',

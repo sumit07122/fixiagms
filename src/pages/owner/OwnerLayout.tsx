@@ -1218,8 +1218,12 @@ export function OwnerLayout() {
 
       const memberPath = `tenants/${tenantId}/members/${input.memberId}`;
       const memberRef = doc(db, 'tenants', tenantId, 'members', input.memberId);
+      const prevMember = members.find((m) => m.id === input.memberId);
+      const prevPhoneKey = buildPhoneLookupKey(prevMember?.phone ?? undefined);
+      const nextPhoneKey = buildPhoneLookupKey(cleanPhone ?? undefined);
       try {
-        await updateDoc(memberRef, {
+        const batch = writeBatch(db);
+        batch.update(memberRef, {
           name: cleanName,
           phone: cleanPhone,
           email: cleanEmail,
@@ -1233,11 +1237,23 @@ export function OwnerLayout() {
             ? { emergencyContact: input.emergencyContact?.slice(0, 120) || null }
             : {}),
         });
+        if (prevPhoneKey && prevPhoneKey !== nextPhoneKey) {
+          batch.delete(doc(db, 'tenants', tenantId, 'memberLookups', prevPhoneKey));
+        }
+        if (nextPhoneKey && nextPhoneKey !== prevPhoneKey) {
+          batch.set(doc(db, 'tenants', tenantId, 'memberLookups', nextPhoneKey), {
+            tenantId,
+            memberId: input.memberId,
+            phoneLookupKey: nextPhoneKey,
+            updatedAt: serverTimestamp(),
+          });
+        }
+        await batch.commit();
       } catch (err) {
         handleFirestoreError(err, OperationType.UPDATE, memberPath);
       }
     },
-    [tenantId, isDevPreviewSession, assertWorkspaceWritable],
+    [tenantId, members, isDevPreviewSession, assertWorkspaceWritable],
   );
 
   const freezeMember = useCallback(
@@ -1722,6 +1738,14 @@ export function OwnerLayout() {
           : {}),
         ...(input.rolePermissions !== undefined
           ? { rolePermissions: input.rolePermissions }
+          : {}),
+        ...(input.geofenceAttendance !== undefined
+          ? {
+              featureFlags: {
+                ...(tenant?.featureFlags ?? {}),
+                geofenceAttendance: Boolean(input.geofenceAttendance),
+              },
+            }
           : {}),
       };
 
