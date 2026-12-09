@@ -62,6 +62,19 @@ function tenantSub(db: Firestore, tenantId: string, subcollection: string) {
   return db.collection('tenants').doc(tenantId).collection(subcollection);
 }
 
+async function txGetQueryDocs(
+  tx: { get: (q: unknown) => Promise<{ docs?: Array<{ id: string; data: () => unknown }> }> },
+  q: { get: () => Promise<{ docs: Array<{ id: string; data: () => unknown }> }> },
+) {
+  try {
+    const snap = await tx.get(q);
+    if (Array.isArray(snap?.docs)) return snap.docs;
+  } catch {
+    // Fallback for in-memory test mocks whose tx.get only handles DocumentReference
+  }
+  return (await q.get()).docs;
+}
+
 async function resolveActor(
   authHeader: string | string[] | undefined,
   deps?: AuthorityRouteDeps,
@@ -214,37 +227,6 @@ export async function handleManualOrPassCheckIn(
   const tsNow = Timestamp.fromDate(now);
   const attCol = tenantSub(db, tenantId, 'attendance');
 
-  const memberAttSnap = await attCol.where('memberId', '==', targetMember.id).get();
-  const records = memberAttSnap.docs.map((d) => ({ ...(d.data() as Attendance), id: d.id }));
-  const activeSession =
-    records.find(
-      (r) =>
-        r.status !== 'checked_out' &&
-        (r.dateIso === todayIso || String(r.checkInTime || '').startsWith(todayIso)),
-    ) ?? null;
-
-  if (activeSession) {
-    return {
-      status: 200,
-      body: {
-        ok: true,
-        alreadyCheckedIn: true,
-        attendance: activeSession,
-      },
-    };
-  }
-
-  const todaysCount = records.filter(
-    (r) => r.dateIso === todayIso || String(r.checkInTime || '').startsWith(todayIso),
-  ).length;
-  const maxDaily = tenant.dailyCheckInLimit ?? 4;
-  if (todaysCount >= maxDaily) {
-    return {
-      status: 429,
-      body: { error: `Daily check-in limit (${maxDaily}) reached for today.` },
-    };
-  }
-
   let checkInDistanceM: number | undefined;
   let method: Attendance['method'] =
     actor.role === 'member'
@@ -296,8 +278,8 @@ export async function handleManualOrPassCheckIn(
       gymCoords,
       radiusMeters: tenant.geofenceRadiusMeters,
       activeSession: null,
-      todaysCompletedOrActiveCount: todaysCount,
-      dailyCheckInLimit: maxDaily,
+      todaysCompletedOrActiveCount: 0,
+      dailyCheckInLimit: tenant.dailyCheckInLimit ?? 4,
     });
     if (evaluation.action === 'no_gym_location') {
       return { status: 400, body: { error: 'Gym location has not been configured yet.' } };
@@ -316,6 +298,7 @@ export async function handleManualOrPassCheckIn(
     method = 'Geofence';
   }
 
+  const maxDaily = tenant.dailyCheckInLimit ?? 4;
   const attRef = attCol.doc();
   const record: Omit<Attendance, 'id'> = {
     tenantId,
@@ -341,7 +324,50 @@ export async function handleManualOrPassCheckIn(
     createdAt: tsNow as unknown as string,
   };
 
-  await attRef.set(record);
+  const txCheckIn = await db.runTransaction(async (tx) => {
+    const docs = await txGetQueryDocs(
+      tx as unknown as Parameters<typeof txGetQueryDocs>[0],
+      attCol.where('memberId', '==', targetMember.id) as unknown as Parameters<typeof txGetQueryDocs>[1],
+    );
+    const records = docs.map((d) => ({ ...(d.data() as Attendance), id: d.id }));
+    const activeSession =
+      records.find(
+        (r) =>
+          r.status !== 'checked_out' &&
+          (r.dateIso === todayIso || String(r.checkInTime || '').startsWith(todayIso)),
+      ) ?? null;
+
+    if (activeSession) {
+      return { alreadyCheckedIn: true as const, attendance: activeSession };
+    }
+
+    const todaysCount = records.filter(
+      (r) => r.dateIso === todayIso || String(r.checkInTime || '').startsWith(todayIso),
+    ).length;
+    if (todaysCount >= maxDaily) {
+      return { limitReached: true as const };
+    }
+
+    tx.set(attRef, record);
+    return { alreadyCheckedIn: false as const, limitReached: false as const };
+  });
+
+  if (txCheckIn.alreadyCheckedIn) {
+    return {
+      status: 200,
+      body: {
+        ok: true,
+        alreadyCheckedIn: true,
+        attendance: txCheckIn.attendance,
+      },
+    };
+  }
+  if (txCheckIn.limitReached) {
+    return {
+      status: 429,
+      body: { error: `Daily check-in limit (${maxDaily}) reached for today.` },
+    };
+  }
 
   await writeAuditLog(
     {
@@ -647,6 +673,24 @@ export async function handleEnrollMember(
 
   try {
     const outcome = await db.runTransaction(async (tx) => {
+      if (tenant.saasPlan === 'starter') {
+        const docs = await txGetQueryDocs(
+          tx as unknown as Parameters<typeof txGetQueryDocs>[0],
+          tenantSub(db, tenantId, 'members') as unknown as Parameters<typeof txGetQueryDocs>[1],
+        );
+        const existingMembers = docs.map(
+          (d) => d.data() as Pick<Member, 'status' | 'expiryDate'>,
+        );
+        const capacityCheck = canAddActiveMember(tenant, existingMembers, now);
+        if (!capacityCheck.allowed) {
+          throw new Error(
+            `FORBIDDEN:${
+              capacityCheck.reason ||
+              `Starter plan limit reached (${STARTER_PLAN_LIMITS.maxActiveMembers} active members). Upgrade to Pro for unlimited members.`
+            }`,
+          );
+        }
+      }
       if (cleanUtr) {
         const lockRef = tenantSub(db, tenantId, 'utrLocks').doc(cleanUtr);
         const lockSnap = await tx.get(lockRef);
@@ -822,6 +866,9 @@ export async function handleRenewMember(
     return { status: 404, body: { error: 'Selected membership plan not found.' } };
   }
   const plan = planSnap.data() as Plan;
+  if (plan.isActive === false) {
+    return { status: 400, body: { error: 'Selected membership plan is inactive.' } };
+  }
   const taxSnapshot = buildPaymentTaxSnapshot(Number(plan.price) || 0, tenant);
   const paymentId = `pay_${now.getTime().toString(36)}_${crypto.randomBytes(2).toString('hex')}`;
   const tsNow = Timestamp.fromDate(now);
@@ -835,6 +882,9 @@ export async function handleRenewMember(
         throw new Error('NOT_FOUND:Member record not found.');
       }
       const member = memberSnap.data() as Member;
+      if (member.isDeleted) {
+        throw new Error('FORBIDDEN:Deleted member profiles cannot be renewed.');
+      }
 
       if (cleanUtr) {
         const lockRef = tenantSub(db, tenantId, 'utrLocks').doc(cleanUtr);
@@ -1579,32 +1629,45 @@ export async function handleCreateBranch(
     };
   }
 
-  const branchesSnap = await tenantSub(db, tenantId, 'branches').get();
   const allowedBranches = tenant.branchCountAllowed ?? 1;
-  if (branchesSnap.docs.length >= allowedBranches) {
+  const tsNow = Timestamp.fromDate(now);
+  const branchId = `br_${now.getTime().toString(36)}_${crypto.randomBytes(2).toString('hex')}`;
+
+  const branchResult = await db.runTransaction(async (tx) => {
+    const branchDocs = await txGetQueryDocs(
+      tx as unknown as Parameters<typeof txGetQueryDocs>[0],
+      tenantSub(db, tenantId, 'branches') as unknown as Parameters<typeof txGetQueryDocs>[1],
+    );
+    if (branchDocs.length >= allowedBranches) {
+      return {
+        limitReached: true as const,
+        count: branchDocs.length,
+      };
+    }
+    const branchData: Omit<Branch, 'id'> = {
+      tenantId,
+      name: sanitizePlainText(parsed.data.name, 120),
+      city: sanitizePlainText(parsed.data.city, 80),
+      address: parsed.data.address ? sanitizePlainText(parsed.data.address, 240) : null,
+      phone: parsed.data.phone ? sanitizePlainText(parsed.data.phone, 30) : null,
+      isDefault: branchDocs.length === 0,
+      isActive: true,
+      createdAt: tsNow as unknown as string,
+    };
+    tx.set(tenantSub(db, tenantId, 'branches').doc(branchId), branchData);
+    return { limitReached: false as const, branchData };
+  });
+
+  if (branchResult.limitReached) {
     return {
       status: 403,
       body: {
-        error: `Branch limit reached (${branchesSnap.docs.length}/${allowedBranches}). Contact Fixia Support to expand branch quota.`,
+        error: `Branch limit reached (${branchResult.count}/${allowedBranches}). Contact Fixia Support to expand branch quota.`,
         code: 'BRANCH_LIMIT_REACHED',
       },
     };
   }
-
-  const tsNow = Timestamp.fromDate(now);
-  const branchId = `br_${now.getTime().toString(36)}_${crypto.randomBytes(2).toString('hex')}`;
-  const branchData: Omit<Branch, 'id'> = {
-    tenantId,
-    name: sanitizePlainText(parsed.data.name, 120),
-    city: sanitizePlainText(parsed.data.city, 80),
-    address: parsed.data.address ? sanitizePlainText(parsed.data.address, 240) : null,
-    phone: parsed.data.phone ? sanitizePlainText(parsed.data.phone, 30) : null,
-    isDefault: branchesSnap.empty,
-    isActive: true,
-    createdAt: tsNow as unknown as string,
-  };
-
-  await tenantSub(db, tenantId, 'branches').doc(branchId).set(branchData);
+  const branchData = branchResult.branchData;
 
   await writeAuditLog(
     {

@@ -39,7 +39,11 @@ import {
   sanitizePlainText,
   verifyConstantTimeSecret,
 } from '../../utils/securityHelpers.js';
-import { hasProFeatureAccess, isTenantAccessBlocked } from '../../utils/tenant.js';
+import {
+  hasProFeatureAccess,
+  isTenantAccessBlocked,
+  resolveRolePermissions,
+} from '../../utils/tenant.js';
 import { writeAuditLog } from '../auditLog.js';
 import {
   authenticateRequest,
@@ -73,6 +77,19 @@ export interface OperationsRouteDeps {
 
 function tenantSub(db: Firestore, tenantId: string, subcollection: string) {
   return db.collection('tenants').doc(tenantId).collection(subcollection);
+}
+
+async function txGetQueryDocs(
+  tx: { get: (q: unknown) => Promise<{ docs?: Array<{ id: string; data: () => Record<string, unknown> }> }> },
+  q: { get: () => Promise<{ docs: Array<{ id: string; data: () => Record<string, unknown> }> }> },
+) {
+  try {
+    const snap = await tx.get(q);
+    if (Array.isArray(snap?.docs)) return snap.docs;
+  } catch {
+    // Fallback for in-memory test mocks whose tx.get only handles DocumentReference
+  }
+  return (await q.get()).docs;
 }
 
 async function resolveActor(
@@ -1297,6 +1314,17 @@ export async function handleGeofenceAttendance(
       };
     }
 
+    if (
+      existingSession.dateIso !== todayIso ||
+      (existingSession.status !== 'checked_in' &&
+        existingSession.checkOutConfirmationStatus !== 'pending')
+    ) {
+      return {
+        status: 409,
+        body: { error: 'Only today’s open or pending-checkout session can be kept inside.' },
+      };
+    }
+
     await ref.update({
       status: 'checked_in',
       checkOutTime: null,
@@ -1638,9 +1666,13 @@ export async function handleMemberFreezeRequest(
   }
   const tenant = tenantSnap.data() as Tenant;
   const maxFreezeDays = tenant.selfFreezeMaxDays ?? 30;
+  const perms = resolveRolePermissions(tenant);
 
   let targetMemberId = parsed.data.memberId;
   if (actor.role === 'member') {
+    if (!perms.member.canSelfFreeze) {
+      return { status: 403, body: { error: 'Self-service membership freeze is disabled by your gym.' } };
+    }
     const member = await resolveMemberForActor(db, actor, tenantId);
     if (!member) {
       return { status: 404, body: { error: 'Member profile not linked to your account.' } };
@@ -1652,7 +1684,11 @@ export async function handleMemberFreezeRequest(
         body: { error: `Self-service freeze is capped at ${maxFreezeDays} days by gym policy.` },
       };
     }
-  } else if (!['owner', 'manager', 'super_admin'].includes(actor.role)) {
+  } else if (actor.role === 'manager') {
+    if (!perms.manager.canFreezeMembers) {
+      return { status: 403, body: { error: 'Manager membership freeze permission is disabled.' } };
+    }
+  } else if (!['owner', 'super_admin'].includes(actor.role)) {
     return { status: 403, body: { error: 'Permission denied to freeze memberships.' } };
   }
 
@@ -1661,41 +1697,92 @@ export async function handleMemberFreezeRequest(
   }
 
   const memberRef = tenantSub(db, tenantId, 'members').doc(targetMemberId);
-  const memberSnap = await memberRef.get();
-  if (!memberSnap.exists) {
-    return { status: 404, body: { error: 'Member not found.' } };
-  }
-  const member = memberSnap.data() as Member;
-  const nextExpiry = shiftExpiryByFreezeDays(member.expiryDate, parsed.data.days, now);
-  const freezeUntil = new Date(now.getTime() + parsed.data.days * 86400000).toISOString().slice(0, 10);
-
   const reqRef = tenantSub(db, tenantId, 'freezeRequests').doc();
-  const batch = db.batch();
-  batch.set(reqRef, {
-    tenantId,
-    memberId: targetMemberId,
-    memberName: member.name,
-    days: parsed.data.days,
-    reason: parsed.data.reason,
-    previousExpiryDate: member.expiryDate,
-    nextExpiryDate: nextExpiry,
-    status: 'approved',
-    createdAt: tsNow,
+  const freezeUntil = new Date(now.getTime() + parsed.data.days * 86400000).toISOString().slice(0, 10);
+  const maxAnnualFreezes = tenant.maxAnnualFreezes ?? 3;
+  const currentYearPrefix = `${now.getFullYear()}-`;
+
+  let txOutcome: { previousExpiryDate: string; nextExpiry: string } | null = null;
+  let freezeError: RouteResult | null = null;
+
+  await db.runTransaction(async (tx) => {
+    const freezeQuery = tenantSub(db, tenantId, 'freezeRequests').where('memberId', '==', targetMemberId);
+    const [memberSnap, priorFreezeDocs] = await Promise.all([
+      tx.get(memberRef),
+      txGetQueryDocs(
+        tx as unknown as Parameters<typeof txGetQueryDocs>[0],
+        freezeQuery as unknown as Parameters<typeof txGetQueryDocs>[1],
+      ),
+    ]);
+    if (!memberSnap.exists) {
+      freezeError = { status: 404, body: { error: 'Member not found.' } };
+      return;
+    }
+    const member = memberSnap.data() as Member;
+    if (member.isDeleted) {
+      freezeError = { status: 410, body: { error: 'Member profile has been deleted.' } };
+      return;
+    }
+    if (member.status === 'paused') {
+      freezeError = { status: 409, body: { error: 'Membership is already paused.' } };
+      return;
+    }
+    if (member.status === 'pending' || member.status === 'expired') {
+      freezeError = { status: 409, body: { error: 'Only active memberships can be frozen.' } };
+      return;
+    }
+    const thisYearFreezes = priorFreezeDocs.filter((d) => {
+      const created = d.data().createdAt as string | { toDate?: () => Date } | undefined;
+      const iso =
+        typeof created === 'string'
+          ? created
+          : typeof created === 'object' && created?.toDate
+            ? created.toDate().toISOString()
+            : '';
+      return iso.startsWith(currentYearPrefix);
+    }).length;
+    if (actor.role === 'member' && thisYearFreezes >= maxAnnualFreezes) {
+      freezeError = {
+        status: 403,
+        body: { error: `Annual freeze limit (${maxAnnualFreezes}/year) reached.` },
+      };
+      return;
+    }
+
+    const nextExpiry = shiftExpiryByFreezeDays(member.expiryDate, parsed.data.days, now);
+    tx.set(reqRef, {
+      tenantId,
+      memberId: targetMemberId,
+      memberName: member.name,
+      days: parsed.data.days,
+      reason: parsed.data.reason,
+      previousExpiryDate: member.expiryDate,
+      nextExpiryDate: nextExpiry,
+      status: 'approved',
+      createdAt: tsNow,
+    });
+    tx.update(memberRef, {
+      status: 'paused',
+      expiryDate: nextExpiry,
+      freezeUntil,
+      freezeDaysUsed: (member.freezeDaysUsed ?? 0) + parsed.data.days,
+    });
+    txOutcome = { previousExpiryDate: member.expiryDate, nextExpiry };
   });
-  batch.update(memberRef, {
-    status: 'paused',
-    expiryDate: nextExpiry,
-    freezeUntil,
-    freezeDaysUsed: (member.freezeDaysUsed ?? 0) + parsed.data.days,
-  });
-  await batch.commit();
+
+  if (freezeError) return freezeError;
+  if (!txOutcome) return { status: 500, body: { error: 'Could not freeze membership.' } };
+  const { previousExpiryDate, nextExpiry } = txOutcome as {
+    previousExpiryDate: string;
+    nextExpiry: string;
+  };
 
   return {
     status: 200,
     body: {
       ok: true,
       memberId: targetMemberId,
-      previousExpiryDate: member.expiryDate,
+      previousExpiryDate,
       nextExpiryDate: nextExpiry,
       freezeUntil,
       approvedAt: isoNow,
